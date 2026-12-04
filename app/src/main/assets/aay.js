@@ -306,6 +306,24 @@
   // A short transit window drops those involuntary pauses; a real tap on Pause
   // still wins through userPauseEligibleUntil.
   var transitUntil = 0, modeTransitUntil = 0, modeRecoveryTimer = 0;
+  var phoneReturn = null, nativeReturnCap = null;
+  function phoneReturnActive() {
+    return !!(phoneReturn && Date.now() < phoneReturn.until &&
+      phoneReturn.id === qualityVideoId() && phoneReturn.video === getVideo() && !A.isBg);
+  }
+  function fastLayoutRecovery() { return Date.now() < modeTransitUntil || phoneReturnActive(); }
+  function startPhoneReturn() {
+    var v = getVideo(), id = qualityVideoId();
+    if (BROWSE || A.inPip || A.isCar || !A.backgroundAudioMode || nativeAudio.owned ||
+        !v || !id || v.ended || isAd() || PAUSED || bgWatch.explicitPause || bgWatch.held ||
+        (!bgWatch.wanted && v.paused)) return;
+    var entry = { video: v, id: id, until: Date.now() + 1600 };
+    phoneReturn = entry;
+    console.log('[aay] phone foreground return: preserving active web playback');
+    [180, 700].forEach(function (delay) {
+      later(function () { if (phoneReturn === entry && fastLayoutRecovery()) backgroundWatchdog(); }, delay);
+    });
+  }
   A.modeTransit = function () {
     modeTransitUntil = Date.now() + 4000;
     A.transit(4000);
@@ -327,7 +345,7 @@
   };
   A.transit = function (ms) { transitUntil = Math.max(transitUntil, Date.now() + (ms || 1500)); };
   function inTransit() { return Date.now() < transitUntil; }
-  function holding() { return !bgWatch.held && (inTransit() || A.audioOnly || (CFG.backgroundPlay !== false && (A.hold || A.isBg || A.inPip || A.isMini))); }
+  function holding() { return !bgWatch.held && (inTransit() || phoneReturnActive() || A.audioOnly || (CFG.backgroundPlay !== false && (A.hold || A.isBg || A.inPip || A.isMini))); }
 
   // YouTube's on-screen controls are a real Pause even if background/PiP
   // protection is armed. Only trusted playback gestures grant this short window;
@@ -1838,7 +1856,7 @@
     if (v.readyState === 0 && !v.currentSrc && !v.src) return;
     // Let an audio-focus handoff settle: the other app starts its output shortly
     // after Chromium pauses us, so an instant resume would steal focus back.
-    var modeHandoff = Date.now() < modeTransitUntil;
+    var modeHandoff = fastLayoutRecovery();
     // Surface detach during a car mode handoff is our own pause, not another app's focus: resume fast.
     if (bgWatch.pausedAt && Date.now() - bgWatch.pausedAt < (modeHandoff ? 120 : MEDIA_SETTLE_MS)) return;
     try {
@@ -1974,10 +1992,10 @@
         }
         if (ev === 'pause') {
           bgWatch.pausedAt = Date.now(); bgWatch.playingSince = 0;
-          if (Date.now() < modeTransitUntil && !PAUSED && !bgWatch.held && !modeRecoveryTimer) {
+          if (fastLayoutRecovery() && !PAUSED && !bgWatch.held && !modeRecoveryTimer) {
             modeRecoveryTimer = setTimeout(function () {
               modeRecoveryTimer = 0;
-              if (Date.now() < modeTransitUntil) backgroundWatchdog();
+              if (fastLayoutRecovery()) backgroundWatchdog();
             }, 150);
           }
         }
@@ -2391,22 +2409,77 @@
 
   /* on: the native engine owns playback of the current video (pause, lowest quality, no recovery).
    * off: continue at posSec (-1 keeps position), playing only when resume. */
-  A.nativeAudio = function (on, posSec, resume) {
+  var returnPreparation = null;
+  function matchesReturnVideo(id) {
+    var url = urlId();
+    return /^\/(watch|live\/)/.test(location.pathname) && qualityVideoId() === id && (!url || url === id);
+  }
+  function holdNativeReturnQuality(id) {
+    if (!id || A.isCar || A.inPip || A.isBg) return;
+    var cap = { id: id, until: Date.now() + 1200 };
+    nativeReturnCap = cap;
+    later(function () {
+      if (nativeReturnCap !== cap) return;
+      nativeReturnCap = null;
+      applyPreferredQuality();
+    }, 1200);
+  }
+  function keepNativeReturnQuality() {
+    return nativeReturnCap && nativeReturnCap.id === qualityVideoId() && Date.now() < nativeReturnCap.until;
+  }
+  A.prepareNativeWebReturn = function (id, posSec, first) {
+    var v = getVideo();
+    if (first) returnPreparation = null;
+    if (BROWSE || !v || !id || isAd() || v.ended || !nativeAudio.owned ||
+        nativeAudio.id !== id || !matchesReturnVideo(id)) return false;
+    if (!returnPreparation || returnPreparation.video !== v || returnPreparation.id !== id) {
+      if (isFinite(posSec) && posSec >= 0 && Math.abs(v.currentTime - posSec) > 0.25) {
+        try { v.currentTime = posSec; } catch (e) { return false; }
+      }
+      returnPreparation = { video: v, id: id };
+    }
+    return v.paused && !v.seeking && v.readyState >= 3;
+  };
+
+  A.nativeAudio = function (on, posSec, resume, expectedId) {
     var v = getVideo();
     if (on) {
+      returnPreparation = null;
       nativeAudio.owned = true;
       nativeAudio.id = qualityVideoId();
       AUTO = false; PAUSED = true; bgWatch.explicitPause = true; bgWatch.wanted = false; ++skipSerial;
       if (v) enforceExplicitPause(v);
       console.log('[aay] native audio owns playback; web paused');
     } else {
+      var primed = returnPreparation;
+      returnPreparation = null;
+      // Match the document's video at execution time, not just the last
+      // asynchronously reported player state. Never seek or play a new item.
+      if (expectedId && (!matchesReturnVideo(expectedId) || isAd() ||
+          (nativeAudio.owned && nativeAudio.id !== expectedId))) {
+        if (nativeAudio.id === expectedId) { nativeAudio.owned = false; nativeAudio.id = ''; }
+        schedReport(0);
+        return;
+      }
       var was = nativeAudio.owned;
       nativeAudio.owned = false; nativeAudio.id = '';
-      if (v && posSec >= 0 && isFinite(posSec)) v.currentTime = posSec;
-      if (resume) A.cmd('play');
+      // Only a successful, already-buffered warmup may trade a small amount
+      // of drift for avoiding a second seek before the first audible frame.
+      var close = resume && primed && primed.video === v && primed.id === expectedId &&
+        v.paused && !v.seeking && v.readyState >= 3 && Math.abs(v.currentTime - posSec) <= 0.65;
+      if (v && posSec >= 0 && isFinite(posSec) && !close) {
+        try { v.currentTime = posSec; } catch (e) {}
+      }
+      if (resume) {
+        if (was && expectedId) holdNativeReturnQuality(expectedId);
+        A.cmd('play');
+      } else if (v && posSec >= 0) {
+        AUTO = false; PAUSED = true; bgWatch.explicitPause = true; bgWatch.wanted = false; ++skipSerial;
+        enforceExplicitPause(v);
+      }
       if (was) console.log('[aay] web engine owns playback again');
     }
-    qualityApply.key = '';
+    if (!keepNativeReturnQuality()) qualityApply.key = '';
     applyPreferredQuality();
     schedReport(0);
   };
@@ -3174,7 +3247,7 @@
   }
   A.logPlayingFormat = logPlayingFormat;
   function desiredQuality() {
-    if (nativeAudio.owned) return 'tiny';
+    if (nativeAudio.owned || keepNativeReturnQuality()) return 'tiny';
     if (bgSaverActive()) return BG_SAVER_QUALITY;
     var q = capForDevice(savedQuality());
     // Phone mini player shown for a sustained period: decode for its real size (240p-480p).
@@ -3230,7 +3303,7 @@
     // Each video uses its highest available tier at or below the saved
     // maximum. Only Auto is adaptive, including under temporary device/PiP
     // ceilings. A lower-res video must never change the persisted maximum.
-    var adaptive = savedQuality() === 'auto' && !bgSaverActive();
+    var adaptive = savedQuality() === 'auto' && !bgSaverActive() && !nativeAudio.owned && !keepNativeReturnQuality();
     var low = adaptive ? 'tiny' : chosen;
     var high = adaptive ? (chosen === 'auto' ? 'highres' : chosen) : chosen;
     var qualityId = qualityVideoId();
@@ -3459,6 +3532,8 @@
   A.setBg = function (on) {
     var wasBg = A.isBg;
     A.isBg = !!on;
+    if (!A.isBg && wasBg) startPhoneReturn();
+    if (A.isBg) { phoneReturn = null; nativeReturnCap = null; }
     if (A.isBg && !wasBg) {
       bgSaver.since = Date.now();
       armBgSaverTimer();

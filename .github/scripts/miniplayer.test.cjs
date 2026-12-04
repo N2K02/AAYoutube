@@ -2696,6 +2696,78 @@ test('native probe distinguishes SABR, HLS, DASH without recording URL values', 
 });
 
 
+test('late native return cannot seek or resume a different SPA video', () => {
+  const p = playerPage();
+  p.flush();
+  const a = p.window.__aay;
+  assert.equal(a.confirmNativeSilence('86p7SP34qSc'), true);
+  p.location.search = '?v=dQw4w9WgXcQ';
+  p.location.href = 'https://m.youtube.com/watch?v=dQw4w9WgXcQ';
+  const next = p.replaceVideo();
+  next.currentTime = 4;
+  next.paused = true;
+  a.nativeAudio(false, 132, true, '86p7SP34qSc');
+  assert.equal(next.currentTime, 4);
+  assert.equal(next.paused, true);
+  assert.equal(a.nativeOwned(), false);
+});
+
+test('native return primes video in silence and avoids a redundant nearby reseek', () => {
+  const p = playerPage({ quality: true, cfg: { preferredQuality: 'hd720' } });
+  p.flush();
+  const a = p.window.__aay, id = '86p7SP34qSc';
+  assert.equal(a.confirmNativeSilence(id), true);
+  p.video.seeking = true;
+  assert.equal(a.prepareNativeWebReturn(id, 95, true), false);
+  assert.equal(p.video.currentTime, 95);
+  assert.equal(p.video.paused, true);
+  p.video.seeking = false;
+  assert.equal(a.prepareNativeWebReturn(id, 95, false), true);
+  a.nativeAudio(false, 95.4, true, id);
+  assert.equal(p.video.currentTime, 95, 'already buffered within 650 ms');
+  assert.equal(p.video.paused, false);
+});
+
+test('return restores exact position on explicit Pause and pauses unexpected web playback', () => {
+  const p = playerPage();
+  p.flush();
+  const a = p.window.__aay, id = '86p7SP34qSc';
+  assert.equal(a.confirmNativeSilence(id), true);
+  a.prepareNativeWebReturn(id, 95, true);
+  p.video.paused = false;
+  a.nativeAudio(false, 95.4, false, id);
+  assert.equal(p.video.currentTime, 95.4);
+  assert.equal(p.video.paused, true);
+  assert.equal(a.nativeOwned(), false);
+});
+
+test('foreground web-only return tolerates transient page pause, but a real Pause stays paused', () => {
+  const p = playerPage();
+  p.flush();
+  const a = p.window.__aay;
+  a.setBg(true); a.audioMode(false, true);
+  a.setBg(false); a.audioMode(false, false);
+  p.video.pause();
+  assert.equal(p.video.paused, false, 'non-user pause during foreground reattach is ignored');
+  a.cmd('pause');
+  p.advance(200);
+  p.flush();
+  assert.equal(p.video.paused, true, 'real controls still win');
+});
+
+test('foreground web-only return does not take audio back from another player', () => {
+  const p = playerPage({ otherMedia: { active: true } });
+  p.flush();
+  const a = p.window.__aay;
+  a.setBg(true); a.audioMode(false, true);
+  // A Chromium focus pause never passed through the overriden HTML pause method.
+  p.video.paused = true;
+  a.setBg(false); a.audioMode(false, false);
+  p.advance(200);
+  p.flush();
+  assert.equal(p.video.paused, true);
+});
+
 test('background lightweight audio preserves quality saver and restores video on return', () => {
   const p = playerPage({quality: true, cfg: {backgroundPlay: true, lowQuality: true, preferredQuality: 'hd720'}});
   p.flush(); p.window.__aay.setBg(true); p.window.__aay.audioMode(false, true);

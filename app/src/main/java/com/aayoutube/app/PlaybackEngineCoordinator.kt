@@ -9,6 +9,9 @@ internal interface PlaybackEngine {
     fun silence()
     /** Confirm actual source silence before starting the target. */
     fun silenceConfirmed(videoId: String, confirmed: (Boolean) -> Unit) { silence(); confirmed(true) }
+    /** Prepare the matching video silently while native retains playback. */
+    fun prepareReturn(videoId: String, positionMs: Long, ready: (Boolean) -> Unit) { ready(false) }
+    fun cancelReturnPreparation() = Unit
     /** Start (or continue) at [positionMs] (-1 = keep position); play only when [resume]. */
     fun start(videoId: String, positionMs: Long, resume: Boolean)
     fun pause()
@@ -62,6 +65,8 @@ internal class PlaybackEngineCoordinator(
     var userPaused = false
         private set
     private var handoffStartedAt = 0L
+    private var reverseSerial = 0L
+    private var reversePending = false
 
     /** Begin a handoff to native: web keeps playing until native is ready. */
     fun prepareNative(state: HandoffState, stream: AudioStream, offload: OffloadDecision): Boolean {
@@ -130,11 +135,36 @@ internal class PlaybackEngineCoordinator(
         if (phase == Phase.PREPARING && clock() - preparingSince > PlaybackHandoffPolicy.PREPARE_TIMEOUT_MS) abortPreparation("timeout")
     }
 
+    /** Foreground return: warm the matching web element without letting it play yet. */
+    fun prepareWebReturn(reason: String) {
+        if (phase != Phase.NATIVE) { returnToWeb(reason); return }
+        if (reversePending) return
+        val serial = ++reverseSerial
+        val video = nativeVideoId
+        val started = clock()
+        reversePending = true
+        web.prepareReturn(video, native.positionMs()) { ready ->
+            if (!reversePending || serial != reverseSerial || phase != Phase.NATIVE ||
+                nativeVideoId != video) return@prepareReturn
+            log("handoff=web-prepare video=$video ready=$ready elapsedMs=${clock() - started}")
+            // Read position and intent now. Pause/seek may have happened while warmup ran.
+            returnToWeb(reason)
+        }
+    }
+
+    fun cancelWebReturn() {
+        if (!reversePending) return
+        reversePending = false
+        reverseSerial++
+        web.cancelReturnPreparation()
+    }
+
     /**
      * Back to the WebView (native error, next/prev, another video, mode off, Quit). Native is
      * silenced before web starts; web resumes at native's position only if the user wanted play.
      */
     fun returnToWeb(reason: String, resume: Boolean = !userPaused, startWeb: Boolean = true) {
+        cancelWebReturn()
         when (phase) {
             Phase.PREPARING -> { abortPreparation(reason); return }
             Phase.WEB -> return
@@ -191,7 +221,7 @@ internal class PlaybackEngineCoordinator(
         }
         if (webPlaying) {
             // Web pause is asynchronous. Stop native immediately.
-            returnToWeb("unexpected-web-playback", resume = true)
+            returnToWeb("unexpected-web-playback")
             return true
         }
         return false
@@ -210,6 +240,7 @@ internal class PlaybackEngineCoordinator(
 
     /** Quit / session end: native released, web left as it is (it is being torn down too). */
     fun release() {
+        cancelWebReturn()
         if (phase != Phase.WEB) {
             if (phase == Phase.NATIVE) { native.silence(); audibleSet.remove(EngineId.NATIVE) }
             native.release()

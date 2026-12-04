@@ -100,7 +100,18 @@ internal object NativePlayback {
     /** Returning to any visible video surface cancels resolution/preparation or returns to video. */
     fun onVisibilityChanged() {
         syncProvider()
-        if (!audioOnlyAllowed()) returnToWeb("video-visible-or-disabled")
+        if (audioOnlyAllowed()) {
+            coordinator?.cancelWebReturn()
+            return
+        }
+        val flags = Features.current
+        val warmPhoneVideo = flags.nativeAudio && flags.backgroundPlay && flags.localSabr &&
+            WebHost.shown && !WebHost.inPip.value && !WebHost.carProjectionActive() && !WebHost.carDisplay
+        if (warmPhoneVideo && nativeOwns) {
+            resolveSerial++
+            attemptedVideo = ""
+            coordinator?.prepareWebReturn("phone-video-visible")
+        } else returnToWeb("video-visible-or-disabled")
     }
 
     private fun maybeHandoff(s: Snap) {
@@ -252,10 +263,13 @@ internal object NativePlayback {
     private object WebEngine : PlaybackEngine {
         override val id = EngineId.WEB
         override fun silence() = WebHost.nativeAudioOwner(true, -1L, false)
+        override fun prepareReturn(videoId: String, positionMs: Long, ready: (Boolean) -> Unit) =
+            WebHost.prepareNativeWebReturn(videoId, positionMs, ready)
+        override fun cancelReturnPreparation() = WebHost.cancelNativeWebReturn()
         override fun silenceConfirmed(videoId: String, confirmed: (Boolean) -> Unit) =
             WebHost.confirmNativeSilence(videoId, confirmed)
         override fun start(videoId: String, positionMs: Long, resume: Boolean) =
-            WebHost.nativeAudioOwner(false, positionMs, resume)
+            WebHost.nativeAudioOwner(false, positionMs, resume, videoId)
         override fun pause() = WebHost.cmd("pause")
         override fun play() = WebHost.cmd("play")
         override fun seek(positionMs: Long) = WebHost.seekTo(positionMs)

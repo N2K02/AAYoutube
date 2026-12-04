@@ -2032,9 +2032,47 @@ object WebHost {
      * (no duplicate audio, no video download/decoding); off = continue at [positionMs]
      * (-1 keeps position) and play only when [resume].
      */
-    internal fun nativeAudioOwner(on: Boolean, positionMs: Long, resume: Boolean) {
+    internal fun nativeAudioOwner(on: Boolean, positionMs: Long, resume: Boolean, videoId: String = "") {
         val sec = if (positionMs < 0L) -1.0 else positionMs / 1000.0
-        js("window.__aay&&window.__aay.nativeAudio&&window.__aay.nativeAudio($on,$sec,$resume)")
+        val expected = JSONObject.quote(videoId)
+        js("window.__aay&&window.__aay.nativeAudio&&window.__aay.nativeAudio($on,$sec,$resume,$expected)")
+    }
+
+    private var nativeWebReturnSerial = 0L
+
+    internal fun cancelNativeWebReturn() { nativeWebReturnSerial++ }
+
+    /** Briefly warm the matching element while the still-audible native player owns playback. */
+    internal fun prepareNativeWebReturn(videoId: String, positionMs: Long, done: (Boolean) -> Unit) {
+        val w = web ?: run { done(false); return }
+        val generation = webGeneration
+        val token = ++nativeWebReturnSerial
+        val expected = JSONObject.quote(videoId)
+        val sec = positionMs.coerceAtLeast(0L) / 1000.0
+        var completed = false
+        fun current(): Boolean = !completed && token == nativeWebReturnSerial
+        fun finish(ready: Boolean) {
+            if (!current()) return
+            completed = true
+            done(ready)
+        }
+        fun probe(first: Boolean) {
+            if (!current()) return
+            if (web !== w || webGeneration != generation || sessionClearing) { finish(false); return }
+            w.evaluateJavascript("!!(window.__aay&&window.__aay.prepareNativeWebReturn&&window.__aay.prepareNativeWebReturn($expected,$sec,$first))") callback@{ value ->
+                if (!current()) return@callback
+                if (web !== w || webGeneration != generation || sessionClearing) {
+                    finish(false)
+                } else if (value == "true") {
+                    finish(true)
+                } else {
+                    main.postDelayed({ probe(false) }, 120L)
+                }
+            }
+        }
+        // A delayed/frozen JavaScript callback must not block the return indefinitely.
+        main.postDelayed({ finish(false) }, 1_500L)
+        probe(true)
     }
 
     /** Read a minimal authorized session descriptor directly from the current document.

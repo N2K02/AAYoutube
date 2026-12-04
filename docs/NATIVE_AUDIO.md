@@ -27,7 +27,10 @@ When On-device SABR is off, there is no native stream source; the WebView keeps 
   (paused at `tiny`, explicit pause so no recovery resumes it) → native starts at the compensated position. The WebView's asynchronous pause and network activity still require physical verification; a paused page alone does not prove video downloads have stopped.
 * While native owns: play/pause/seek from any controller go to native; next/prev, page navigation to
   another video and the end of the video return to the WebView (it owns queue and autoplay).
-* Native error → WebView resumes at the native position with the user's intent. Preparation timeout
+* Native error → WebView resumes at the native position with the user's intent.
+  On a phone foreground return, native audio plays while the matching WebView element seeks silently
+  for up to 1.5 seconds. Native is silenced before web playback, and late readiness or a new video
+  cannot inherit the previous position or play intent. The notification itself only opens the activity. Preparation timeout
   (8 s) or error → nothing audible changes.
 * A web that becomes audible again while native owns is silenced (`duplicate-prevented` log).
 * Quit / renderer release releases the native engine. Switching the setting off returns to web at once.

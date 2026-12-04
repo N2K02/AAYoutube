@@ -17,6 +17,7 @@ internal class CarMediaNotificationManager(
 ) {
     companion object {
         const val NOTIFICATION_ID = 101
+        const val ACTION_OPEN_PLAYBACK = "com.aayoutube.app.action.OPEN_PLAYBACK"
         private const val CHANNEL_ID = "aay_media"
     }
 
@@ -35,7 +36,10 @@ internal class CarMediaNotificationManager(
     }
 
     private fun launchIntent(): PendingIntent = PendingIntent.getActivity(
-        service, 0, Intent(service, MainActivity::class.java),
+        service, 0, Intent(service, MainActivity::class.java).apply {
+            action = ACTION_OPEN_PLAYBACK
+            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        },
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
 
