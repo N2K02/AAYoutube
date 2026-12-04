@@ -73,14 +73,15 @@ class NativeAudioContractTest {
         assertTrue(kt("AAYoutubeApp.kt").contains("NativePlayback.init(this)"))
     }
 
-    @Test fun pageSilencesItselfAndStopsVideoLoadingWhileNativeOwns() {
+    @Test fun pagePausesAndCapsWebQualityWhileNativeOwns() {
         val js = read("assets/aay.js")
-        val on = js.substringAfter("A.nativeAudio = function (on, posSec, resume) {").substringBefore("A.nativeOwned")
+        val on = js.substringAfter("A.nativeAudio = function (on, posSec, resume, expectedId) {").substringBefore("A.nativeOwned")
         assertTrue(on.contains("bgWatch.explicitPause = true; bgWatch.wanted = false;"))
         assertTrue(on.contains("if (v) enforceExplicitPause(v);"))
-        assertTrue(js.contains("if (nativeAudio.owned) return 'tiny';"))
+        assertTrue(on.contains("expectedId && (!matchesReturnVideo(expectedId)"))
+        assertTrue(js.contains("if (nativeAudio.owned || keepNativeReturnQuality()) return 'tiny';"))
         assertTrue(js.contains("native: !!nativeAudio.owned"))
-        assertTrue(kt("WebHost.kt").contains("window.__aay.nativeAudio(\$on,\$sec,\$resume)"))
+        assertTrue(kt("WebHost.kt").contains("window.__aay.nativeAudio(\$on,\$sec,\$resume,\$expected)"))
     }
 
     @Test fun onlyOneMediaSessionAndMedia3Dependency() {

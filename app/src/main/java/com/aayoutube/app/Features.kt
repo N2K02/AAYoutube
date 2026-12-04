@@ -61,7 +61,6 @@ data class FeatureFlags(
      * source; without one the WebView engine keeps playing.
      */
     val nativeAudio: Boolean = false,
-    val nativeAudioProviderUrl: String = "",
     /** Explicit opt-in for authorized content available in the current WebView session. */
     val localSabr: Boolean = false,
 ) {
@@ -71,7 +70,7 @@ data class FeatureFlags(
         .put("hidePromos", hidePromos)
         .put("backgroundPlay", backgroundPlay)
         .put("nativeAudio", nativeAudio)
-        .put("localSabr", localSabr) // never expose the configured external resolver URL
+        .put("localSabr", localSabr)
         .put("lowQuality", lowQualityInBackground)
         .put("preferredQuality", preferredQuality)
         .put("autoContinue", autoContinue)
@@ -114,6 +113,8 @@ object Features {
         // One-time cleanup: manual codec selection was removed. The preference
         // must not influence automatic hardware-aware codec negotiation.
         if (prefs.contains("videoCodec")) prefs.edit().remove("videoCodec").apply()
+        // Retired external resolvers must not remain configured after an upgrade.
+        if (prefs.contains("nativeAudioProviderUrl")) prefs.edit().remove("nativeAudioProviderUrl").apply()
         _state.value = FeatureFlags(
             blockAds = prefs.getBoolean("blockAds", d.blockAds),
             hideShorts = prefs.getBoolean("hideShorts", d.hideShorts),
@@ -148,7 +149,6 @@ object Features {
             hideEndCards = prefs.getBoolean("hideEndCards", d.hideEndCards),
             nativeAudio = prefs.getBoolean("nativeAudio", d.nativeAudio),
             localSabr = prefs.getBoolean("localSabr", false),
-            nativeAudioProviderUrl = AuthorizedAudioProvider.normalizeEndpoint(prefs.getString("nativeAudioProviderUrl", "").orEmpty()).orEmpty(),
         )
     }
 
@@ -158,8 +158,7 @@ object Features {
                 preferredQuality = VideoQualityPolicy.normalize(it.preferredQuality),
                 playbackSpeed = PlayerPrefsPolicy.normalizeSpeed(it.playbackSpeed),
                 seekSeconds = PlayerPrefsPolicy.normalizeSeek(it.seekSeconds),
-                captions = PlayerPrefsPolicy.normalizeCaptions(it.captions),
-                nativeAudioProviderUrl = AuthorizedAudioProvider.normalizeEndpoint(it.nativeAudioProviderUrl).orEmpty())
+                captions = PlayerPrefsPolicy.normalizeCaptions(it.captions))
         }
         _state.value = n
         prefs.edit()
@@ -192,7 +191,6 @@ object Features {
             .putBoolean("hideEndCards", n.hideEndCards)
             .putBoolean("nativeAudio", n.nativeAudio)
             .putBoolean("localSabr", n.localSabr)
-            .putString("nativeAudioProviderUrl", n.nativeAudioProviderUrl)
             .apply()
     }
 }

@@ -26,7 +26,7 @@ function playerPage(options = {}) {
     setItem(key, value) { qualityStorage.set(key, String(value)); },
     removeItem(key) { qualityStorage.delete(key); },
   };
-  const selectedQualities = [];
+  const selectedQualities = [], selectedSpeeds = [];
   let nextVideoCalls = 0, previousVideoCalls = 0;
   const mockPlayer = {
     setPlaybackQualityRange(from, to) { qualityCalls.push([from, to]); },
@@ -128,6 +128,7 @@ function playerPage(options = {}) {
       lyricsTime(...args) { lyricReports.push(args); },
       mini() { miniRequests++; },
       quality(choice) { selectedQualities.push(choice); },
+      speed(choice) { selectedSpeeds.push(choice); },
       perf(payload) { perfReports.push(JSON.parse(payload)); },
       state(json) { stateReports.push(JSON.parse(json)); },
       otherMediaHold() { return !!(options.otherMedia && options.otherMedia.active); },
@@ -180,7 +181,7 @@ function playerPage(options = {}) {
     domNodes: dom ? dom.nodes : null,
     MediaSource: FakeMediaSource,
     observers,
-    window, navigator, video, seekBar, document, location, classNames, styleElements, stateReports, accountReports, lyricReports, requests, qualityCalls, selectedQualities, qualityStorage, perfReports,
+    window, navigator, video, seekBar, document, location, classNames, styleElements, stateReports, accountReports, lyricReports, requests, qualityCalls, selectedQualities, selectedSpeeds, qualityStorage, perfReports,
     runIntervals() { for (const fn of intervals) if (fn) fn(); },
     advance(ms) { clock.t += ms; },
     setRealHidden(on) { pageState.hidden = !!on; },
@@ -1016,6 +1017,77 @@ test('leaving the car layout removes every guard mark', () => {
     assert.equal(node.classList.contains('aay-car-clear'), false);
     assert.equal(node.classList.contains('aay-car-chain'), false);
   }
+});
+
+test('fullscreen keeps sibling mobile gear and its opened settings sheet without turning its backdrop into a tap target', () => {
+  const p = playerPage({ car: true, dom: fakeDom((el, video) => {
+    const vbox = el('div', { id: 'player-container-id' });
+    video.parentElement = vbox;
+    const gear = el('div', { cls: ['player-settings-icon'] });
+    gear.closest = (sel) => sel.includes('player-settings-icon') ? gear : null;
+    const gearHost = el('div', { cls: ['player-placeholder'] }, [gear]);
+    const spacer = el('div', { cls: ['player-placeholder'] });
+    const sheet = el('ytm-bottom-sheet-renderer');
+    const sheetHost = el('div', { cls: ['player-placeholder'] }, [sheet]);
+    return { vbox, spacer, gearHost, gear, sheetHost, sheet };
+  }) });
+  const n = p.domNodes;
+  p.window.__aay.car(true);
+  assert.ok(n.gearHost.classList.contains('aay-car-clear'));
+  assert.ok(n.gearHost.classList.contains('aay-car-settings-layer'));
+  assert.ok(n.sheetHost.classList.contains('aay-car-off'), 'inactive shell must not cover the video');
+  p.emit('click', { target: n.gear, isTrusted: true });
+  p.window.__aay.car(true); // guard reruns for the inserted sheet on a DOM mutation
+  assert.ok(n.sheetHost.classList.contains('aay-car-clear'));
+  assert.ok(n.sheet.classList.contains('aay-car-menu'));
+  assert.ok(n.spacer.classList.contains('aay-car-off'));
+  const css = p.styleElements.map(e => e.textContent).join('');
+  assert.match(css, /html\.aay-car \.aay-car-menu\{pointer-events:none!important\}/);
+  assert.ok(css.includes('html.aay-car .aay-car-menu [role="menuitemradio"]'));
+  p.window.__aay.car(false);
+  assert.ok(!n.gearHost.classList.contains('aay-car-settings-layer'));
+  assert.ok(!n.sheet.classList.contains('aay-car-menu'));
+});
+
+function speedFixture(label, { desktop = false, mobile = true, gear = false, disabled = false } = {}) {
+  const item = { textContent: label, getAttribute() { return null; }, closest(sel) {
+    if (sel.includes('[disabled]')) return disabled ? this : null;
+    if (gear) return sel.includes('player-settings-icon') ? this : null;
+    return (sel.includes('ytm-sheet-item') || desktop && sel.includes('ytp-playback-speed-menu') ||
+      mobile && sel.includes('bottom-sheet-renderer')) ? this : null;
+  } };
+  return item;
+}
+
+test('recently loaded video remembers deliberate 1x selection, not resets or arbitrary taps', () => {
+  const p = playerPage({ cfg: { rememberSpeed: true, speed: 2 } });
+  p.flush();
+  p.emit('loadedmetadata', { target: p.video });
+  p.advance(1000);
+  p.video.playbackRate = 1;
+  p.emit('ratechange', { target: p.video });
+  p.emit('click', { target: speedFixture('Normal'), isTrusted: false });
+  assert.deepEqual(p.selectedSpeeds, []);
+  p.emit('click', { target: speedFixture('Settings', { gear: true }), isTrusted: true });
+  p.emit('click', { target: speedFixture('Playback speed'), isTrusted: true });
+  p.emit('click', { target: speedFixture('Normal'), isTrusted: true });
+  assert.deepEqual(p.selectedSpeeds, [1]);
+  p.video.playbackRate = 1;
+  p.emit('ratechange', { target: p.video });
+  assert.deepEqual(p.selectedSpeeds, [1], 'persist once, from the known speed choice only');
+});
+
+test('ignores a mobile speed choice after video change and accepts a recognized desktop speed option', () => {
+  const p = playerPage({ cfg: { rememberSpeed: true, speed: 2 } });
+  p.flush();
+  p.emit('click', { target: speedFixture('Settings', { gear: true }), isTrusted: true });
+  p.emit('click', { target: speedFixture('Playback speed'), isTrusted: true });
+  p.replaceVideo();
+  p.emit('click', { target: speedFixture('Normal'), isTrusted: true });
+  p.emit('click', { target: speedFixture('0.75×', { desktop: true, disabled: true }), isTrusted: true });
+  assert.deepEqual(p.selectedSpeeds, []);
+  p.emit('click', { target: speedFixture('0,75×', { desktop: true }), isTrusted: true });
+  assert.deepEqual(p.selectedSpeeds, [0.75]);
 });
 
 test('phone layout never marks car guard classes', () => {
@@ -2623,6 +2695,78 @@ test('native probe distinguishes SABR, HLS, DASH without recording URL values', 
   assert.equal(JSON.stringify(r).includes('private-sabr'), false);
 });
 
+
+test('late native return cannot seek or resume a different SPA video', () => {
+  const p = playerPage();
+  p.flush();
+  const a = p.window.__aay;
+  assert.equal(a.confirmNativeSilence('86p7SP34qSc'), true);
+  p.location.search = '?v=dQw4w9WgXcQ';
+  p.location.href = 'https://m.youtube.com/watch?v=dQw4w9WgXcQ';
+  const next = p.replaceVideo();
+  next.currentTime = 4;
+  next.paused = true;
+  a.nativeAudio(false, 132, true, '86p7SP34qSc');
+  assert.equal(next.currentTime, 4);
+  assert.equal(next.paused, true);
+  assert.equal(a.nativeOwned(), false);
+});
+
+test('native return primes video in silence and avoids a redundant nearby reseek', () => {
+  const p = playerPage({ quality: true, cfg: { preferredQuality: 'hd720' } });
+  p.flush();
+  const a = p.window.__aay, id = '86p7SP34qSc';
+  assert.equal(a.confirmNativeSilence(id), true);
+  p.video.seeking = true;
+  assert.equal(a.prepareNativeWebReturn(id, 95, true), false);
+  assert.equal(p.video.currentTime, 95);
+  assert.equal(p.video.paused, true);
+  p.video.seeking = false;
+  assert.equal(a.prepareNativeWebReturn(id, 95, false), true);
+  a.nativeAudio(false, 95.4, true, id);
+  assert.equal(p.video.currentTime, 95, 'already buffered within 650 ms');
+  assert.equal(p.video.paused, false);
+});
+
+test('return restores exact position on explicit Pause and pauses unexpected web playback', () => {
+  const p = playerPage();
+  p.flush();
+  const a = p.window.__aay, id = '86p7SP34qSc';
+  assert.equal(a.confirmNativeSilence(id), true);
+  a.prepareNativeWebReturn(id, 95, true);
+  p.video.paused = false;
+  a.nativeAudio(false, 95.4, false, id);
+  assert.equal(p.video.currentTime, 95.4);
+  assert.equal(p.video.paused, true);
+  assert.equal(a.nativeOwned(), false);
+});
+
+test('foreground web-only return tolerates transient page pause, but a real Pause stays paused', () => {
+  const p = playerPage();
+  p.flush();
+  const a = p.window.__aay;
+  a.setBg(true); a.audioMode(false, true);
+  a.setBg(false); a.audioMode(false, false);
+  p.video.pause();
+  assert.equal(p.video.paused, false, 'non-user pause during foreground reattach is ignored');
+  a.cmd('pause');
+  p.advance(200);
+  p.flush();
+  assert.equal(p.video.paused, true, 'real controls still win');
+});
+
+test('foreground web-only return does not take audio back from another player', () => {
+  const p = playerPage({ otherMedia: { active: true } });
+  p.flush();
+  const a = p.window.__aay;
+  a.setBg(true); a.audioMode(false, true);
+  // A Chromium focus pause never passed through the overriden HTML pause method.
+  p.video.paused = true;
+  a.setBg(false); a.audioMode(false, false);
+  p.advance(200);
+  p.flush();
+  assert.equal(p.video.paused, true);
+});
 
 test('background lightweight audio preserves quality saver and restores video on return', () => {
   const p = playerPage({quality: true, cfg: {backgroundPlay: true, lowQuality: true, preferredQuality: 'hd720'}});

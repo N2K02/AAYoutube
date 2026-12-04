@@ -94,7 +94,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -1233,8 +1232,6 @@ fun FeaturesPage() {
 @Composable
 private fun NativeAudioPage() {
     val flags by Features.state.collectAsState()
-    var endpoint by rememberSaveable(flags.nativeAudioProviderUrl) { mutableStateOf(flags.nativeAudioProviderUrl) }
-    val validEndpoint = AuthorizedAudioProvider.normalizeEndpoint(endpoint)
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1244,10 +1241,9 @@ private fun NativeAudioPage() {
                 headlineContent = { Text("Native audio engine") },
                 supportingContent = {
                     Text(
-                        "Experimental. Plays audio with Android's media player instead of the web " +
-                            "player, without downloading video, and uses hardware audio offload where " +
-                            "supported. Needs an authorized stream source; without one the web player " +
-                            "keeps playing."
+                        "Experimental. When the app is in the background, this tries a separate audio stream " +
+                            "without decoding video. Hardware audio offload is used when supported. " +
+                            "If native playback cannot start, the web player keeps playing and may still decode video."
                     )
                 },
                 leadingContent = { Icon(Icons.Filled.GraphicEq, contentDescription = null) },
@@ -1269,8 +1265,7 @@ private fun NativeAudioPage() {
                 headlineContent = { Text("Stream source") },
                 supportingContent = {
                     Text(
-                        if (flags.nativeAudioProviderUrl.isNotBlank()) "Authorized HTTPS resolver configured."
-                        else if (flags.localSabr) "On-device SABR (experimental)."
+                        if (flags.localSabr) "On-device SABR (experimental)."
                         else "No source configured. Web playback remains available."
                     )
                 },
@@ -1288,16 +1283,6 @@ private fun NativeAudioPage() {
                 }) },
                 colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
             )
-        }
-        Card {
-            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = endpoint, onValueChange = { endpoint = it }, label = { Text("Authorized HTTPS resolver URL") }, singleLine = true, isError = endpoint.isNotBlank() && validEndpoint == null, modifier = Modifier.fillMaxWidth())
-                Text("Use only a trusted source authorized for direct playback. The resolver receives the video ID, never YouTube login cookies.", style = MaterialTheme.typography.bodySmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(enabled = validEndpoint != null && validEndpoint != flags.nativeAudioProviderUrl, onClick = { Features.update { it.copy(nativeAudioProviderUrl = validEndpoint.orEmpty()) }; NativePlayback.onVisibilityChanged() }) { Text("Save") }
-                    OutlinedButton(onClick = { endpoint = ""; Features.update { it.copy(nativeAudioProviderUrl = "") }; NativePlayback.onVisibilityChanged() }) { Text("Clear") }
-                }
-            }
         }
     }
 }
