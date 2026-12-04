@@ -6,12 +6,7 @@ default and the fallback for everything.
 ## Status
 
 The engine, ownership coordinator and capability/offload probes are experimental; real-device handoff and offload verification remain required.
-**No default stream service is configured**: `StreamProviders.current` is `NoStreamProvider`, so with the switch on
-the app logs `NATIVE-AUDIO engine=web reason=NO_PROVIDER` once per video and the WebView keeps
-playing. NewPipeExtractor, InnerTune and OuterTune are GPL-3.0 (this repository is MIT) and extracting
-YouTube stream URLs bypasses YouTube's own player; they were used as architectural references only
-(separate audio streams, audio-only ExoPlayer, offload, queue ownership), with no code copied.
-A provider is accepted only if `authorized = true` (a source licensed for direct playback).
+When On-device SABR is off, there is no native stream source; the WebView keeps playing. When it is on, native audio is attempted only for an eligible session already available to the current player. The external HTTPS resolver setting was removed, and any previously saved endpoint is cleared on upgrade. There is no default external service.
 
 ## Architecture
 
@@ -54,7 +49,7 @@ separateAudio=true videoDecoding=off`, `handoff=prepare|native|web|aborted … l
 
 ## Validation before enabling by default
 
-Requires an authorized provider. Same track, volume, route and start temperature; 2 min warm-up,
+Requires a server-accepted on-device session authorized for separate playback. Same track, volume, route and start temperature; 2 min warm-up,
 10 min measured, WebView vs native (offload on/off):
 
 1. CPU (`HEALTH mainCpuPct`, `top` for the renderer), memory (`dumpsys meminfo`), battery drain
@@ -63,16 +58,6 @@ Requires an authorized provider. Same track, volume, route and start temperature
 3. Offload: `offloadActive=true` and `offloadSleeping=true` with the screen off; no underruns.
 4. Interruptions: incoming call, navigation prompt, Bluetooth disconnect/reconnect, Android Auto
    connect/disconnect, next/prev, seek, Quit — never two audible engines, position and pause preserved.
-
-## Configuring an authorized HTTPS resolver
-
-Settings → Native audio engine → Authorized HTTPS resolver URL. Save the URL and enable the engine. Only background audio requests use this source; GET `?videoId=ID` sends no YouTube credentials. Use an operator-controlled catalog of content licensed for separate audio playback, returning the matching track. Unknown IDs return 404. Example (illustrative URLs, not a running service):
-
-```json
-{"videoId":"abc","authorized":true,"durationMs":120000,"audio":[{"url":"https://media.example.org/track.m4a","mimeType":"audio/mp4","codecs":"mp4a.40.2","bitrate":128000,"sampleRate":44100,"channels":2,"expiresAtMs":0}]}
-```
-
-The resolver must use HTTPS without redirects; audio URLs must be HTTPS. No custom headers, credentials or stream URLs are logged by the provider. Missing, invalid or unauthorized manifests fall back to WebView. The authorization field is an operator assertion, not automatic verification of rights. The official YouTube API does not offer general separate audio playback. Native offload remains unverified until a real source is configured and tested.
 
 ## First-party WebView resolver feasibility probe
 
@@ -84,21 +69,21 @@ Native playback waits for a matching WebView media element to confirm it is paus
 
 ## Audio-only stream selection
 
-The native engine ranks all supplied separate audio variants by actual per-stream route/codec/sample-rate/channel offload eligibility, then hardware decoder and bitrate. It keeps video mode on WebView. If the server exposes only adaptive metadata, the diagnostic now distinguishes SABR, DASH and HLS by presence only (no URLs, tokens or raw requests are logged). SABR metadata is not a playable URI and no SABR transport is implemented. A source authorized for direct playback is still required. Center transport diagnostics record only matched-control counts and media playing state.
+The native engine ranks all supplied separate audio variants by actual per-stream route/codec/sample-rate/channel offload eligibility, then hardware decoder and bitrate. It keeps video mode on WebView. If the server exposes only adaptive metadata, the diagnostic now distinguishes SABR, DASH and HLS by presence only (no URLs, tokens or raw requests are logged). SABR metadata by itself is not a playable URI. A source authorized for direct playback is still required. Center transport diagnostics record only matched-control counts and media playing state.
 
 ## SABR transport foundation and automatic background mode
 
 The hidden phone automatically enters lightweight WebView audio mode when background playback is enabled; PiP and visible video are excluded. The delayed low-resolution saver remains active if enabled. This mode does **not** disable video decoding by itself; decoded/dropped frames continue to be reported truthfully. Car retention keeps its existing behavior.
 
-A bounded Kotlin UMP framing reader is implemented and unit-tested against synthetic input (1–5 byte integers, truncation, payload/response/part limits). It is a foundation only: no SABR session bootstrap, request protobuf, segment timeline, Media3 source adapter or live transport has been integrated. The HTTPS authorized audio provider remains the only native stream source. References: https://github.com/LuanRT/googlevideo and https://github.com/chadacious/sabr-exoplayer (MIT). No upstream code was copied and no dependencies added.
+A bounded Kotlin UMP framing reader is implemented and unit-tested against synthetic input (1–5 byte integers, truncation, payload/response/part limits). It is a foundation only: no SABR session bootstrap, request protobuf, segment timeline, Media3 source adapter or live transport has been integrated. The reader is independent of the later on-device integration described below. References: https://github.com/LuanRT/googlevideo and https://github.com/chadacious/sabr-exoplayer (MIT). No upstream code was copied and no dependencies added.
 
 ## Experimental SABR playback integration
 
-The pinned MIT-licensed `chadacious/sabr-exoplayer` transport at `710ac75fece262315cb9c48231ae1bce11b70636` is vendored with its license. Protobuf and DASH support are built into AAYouTube; no external player or runtime is needed. The configured authorized resolver may return an `audio` entry with `sabrMpd` instead of `url`. It must be a static MPD containing exactly one audio adaptation/representation, a `sabr://audio?key=...` BaseURL, SegmentBase/Initialization ranges and the SABR supplemental property with valid session configuration. Each candidate may provide its own manifest. Native selection and offload policy remain unchanged. No video representation is accepted; request destinations are restricted to HTTPS and the authorized endpoint host (or its Googlevideo CDN siblings). The pinned source has local bounds and logging modifications. No session token generation, YouTube challenge handling or live session bootstrap is implemented: the resolver must supply an authorized valid session. Device playback is not yet verified.
+The pinned MIT-licensed `chadacious/sabr-exoplayer` transport at `710ac75fece262315cb9c48231ae1bce11b70636` is vendored with its license. The on-device provider supplies a single-audio manifest to the built-in Media3 transport; external resolver URLs are no longer configurable. Native selection, authorization checks and offload policy still apply.
 
 ## On-device session bootstrap
 
-Enable Native audio engine and On-device SABR in its settings (only for content authorized for separate playback). Leave the external resolver blank. On backgrounding, the app reads only the current player's already-present audio metadata, server URL and ustreamer config, checks identity, playability and available init/index ranges, builds single-audio MPDs and chooses a supported format. It never collects login cookies, generates access tokens, deciphers signatures, or bypasses playability restrictions. Signed URLs and session descriptors stay in memory and are not logged. A missing/expired session, rejected request or unsupported stream keeps the WebView active. This is an experimental attempt; YouTube playback restrictions and changes can prevent it working, and successful real playback is not yet verified.
+Enable Native audio engine and On-device SABR in its settings (only for content authorized for separate playback). On backgrounding, the app reads only the current player's already-present audio metadata, server URL and ustreamer config, checks identity, playability and available init/index ranges, builds single-audio MPDs and chooses a supported format. It never collects login cookies, generates access tokens, deciphers signatures, or bypasses playability restrictions. Signed URLs and session descriptors stay in memory and are not logged. A missing/expired session, rejected request or unsupported stream keeps the WebView active. This is an experimental attempt; YouTube playback restrictions and changes can prevent it working, and successful real playback is not yet verified.
 
 ### Review hardening
 Native handoff is limited to unbuffered 1× playback until speed synchronization is implemented. User transport aborts preparation, permanent native pauses survive a return to WebView, and unexpected WebView playback immediately stops native audio. SABR diagnostics no longer retain raw protobuf request JSON; processor logs are muted. Malformed stream expiry is rejected. CI and device playback remain subject to verification.
