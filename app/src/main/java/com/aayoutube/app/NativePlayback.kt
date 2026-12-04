@@ -32,7 +32,7 @@ internal object NativePlayback {
     private var capabilitiesRoute: AudioRoute? = null
     private var attemptedVideo = ""
     private val sabrRejections = SabrRejectionPolicy.Blocks()
-    private var configuredProvider: Pair<String, Boolean>? = null
+    private var configuredLocalSabr: Boolean? = null
     private var resolveSerial = 0
     private var nativePos = 0L
     private var nativePlaying = false
@@ -84,15 +84,12 @@ internal object NativePlayback {
     }
 
     private fun syncProvider() {
-        val flags = Features.current
-        val config = flags.nativeAudioProviderUrl to flags.localSabr
-        if (configuredProvider == config) return
-        configuredProvider = config
+        val localSabr = Features.current.localSabr
+        if (configuredLocalSabr == localSabr) return
+        configuredLocalSabr = localSabr
         sabrRejections.clear()
         returnToWeb("provider-changed")
-        val provider = AuthorizedAudioProvider.create(config.first)
-            ?: if (config.second) LocalSabrProvider() else null
-        if (provider == null) StreamProviders.reset() else StreamProviders.register(provider)
+        if (localSabr) StreamProviders.register(LocalSabrProvider()) else StreamProviders.reset()
     }
 
     private fun audioOnlyAllowed(): Boolean = PlaybackHandoffPolicy.audioOnlyAllowed(
