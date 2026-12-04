@@ -1019,6 +1019,16 @@
   // .player-placeholder/.player-size come after the player in the DOM) then paints over
   // the video: Android Auto showed black while the video decoded and played audio.
   // carGuard() marks those wrappers; the :not(#id) chain outranks the #id rules above.
+  var MOBILE_PLAYER_GEAR = '.player-settings-icon,[aria-label="Settings"]';
+  var MOBILE_PLAYER_SHEET = '#bottom-sheet,ytm-bottom-sheet-renderer,bottom-sheet-container,' +
+    'ytm-bottom-sheet-layout,.bottom-sheet-layout';
+  var MOBILE_SHEET_ITEMS = 'button,a,[role="button"],[role="menuitem"],[role="menuitemradio"],[role="option"],' +
+    'ytm-menu-item,ytm-sheet-item,ytm-list-item-renderer,yt-list-item';
+  function carTargets(roots, items) {
+    return roots.split(',').flatMap(function (root) {
+      return items.split(',').map(function (item) { return 'html.aay-car ' + root + ' ' + item; });
+    }).join(',');
+  }
   var CSS_CAR_GUARD =
     'html.aay-car .aay-car-off:not(#aay-x):not(#aay-y){position:static!important;z-index:auto!important;' +
     'background:transparent!important;visibility:hidden!important;width:0!important;height:0!important;' +
@@ -1053,6 +1063,11 @@
     'html.aay-car .aay-car-clear ytm-icon-button,' +
     'html.aay-car .aay-car-clear ytm-menu-item-renderer,' +
     'html.aay-car .aay-car-clear ytm-menu-popup-renderer{pointer-events:auto!important}' +
+    carTargets('#player-control-container,.aay-car-clear,.aay-car-chain', MOBILE_PLAYER_GEAR) +
+    '{pointer-events:auto!important}' +
+    'html.aay-car .aay-car-settings-layer:not(#aay-x):not(#aay-y){z-index:2147483002!important}' +
+    'html.aay-car .aay-car-menu{pointer-events:none!important}' +
+    carTargets('.aay-car-menu', MOBILE_SHEET_ITEMS) + '{pointer-events:auto!important}' +
     // During a car tap, briefly expose the native YouTube top/bottom controls.
     // Do not create a fake seeker or move the controls outside the YouTube player.
     'html.aay-car.aay-car-controls .ytp-chrome-top,' +
@@ -1478,7 +1493,7 @@
   }
 
   /* Player preferences from the Features page: speed, loop, captions. */
-  var ownRateAt = 0, userTouchAt = 0, loadAt = 0;
+
   /* YouTube's player can think it is paused while the video plays: background
    * play drops pauses YouTube asks for (resize, mini, PiP, hiding), and a resume
    * done on the <video> directly skips YouTube's own state. Its centre button
@@ -1586,7 +1601,6 @@
     try { if (v.loop !== !!CFG.loop) v.loop = !!CFG.loop; } catch (e) {}
     var speed = Number(CFG.speed) || 1;
     if (!isAd() && v.duration !== Infinity && Math.abs(v.playbackRate - speed) > 0.01) {
-      ownRateAt = Date.now();
       try {
         if (p && typeof p.setPlaybackRate === 'function') p.setPlaybackRate(speed);
         if (Math.abs(v.playbackRate - speed) > 0.01) v.playbackRate = speed;
@@ -1607,29 +1621,6 @@
     }
   }
   if (!BROWSE) {
-    document.addEventListener('pointerdown', function (e) {
-      if (e.isTrusted !== false) userTouchAt = Date.now();
-    }, true);
-    // Tapping a thumbnail loads a new video and YouTube resets its speed: never
-    // mistake that reset for a speed the user picked.
-    ['loadstart', 'emptied', 'loadedmetadata', 'durationchange'].forEach(function (n) {
-      document.addEventListener(n, function (e) {
-        if (e.target && e.target.tagName === 'VIDEO') loadAt = Date.now();
-      }, true);
-    });
-    // Remember only a speed the user just picked in YouTube's menu, never
-    // YouTube's own resets or the speed this script applied.
-    document.addEventListener('ratechange', function (e) {
-      var v = e.target;
-      if (!v || v.tagName !== 'VIDEO' || !CFG.rememberSpeed || isAd()) return;
-      var now = Date.now();
-      if (now - ownRateAt < 800 || now - userTouchAt > 2500 || now - loadAt < 3000) return;
-      var rate = v.playbackRate;
-      if (!isFinite(rate) || Math.abs(rate - (Number(CFG.speed) || 1)) < 0.01) return;
-      CFG.speed = rate;
-      try { if (N && typeof N.speed === 'function') N.speed(rate, BRIDGE_TOKEN); } catch (err) {}
-    }, true);
-
     // Double-tap seek with a custom length. At YouTube's own 10 s nothing is intercepted.
     var lastTap = null, seekHold = null;
     document.addEventListener('seeking', function (e) {
@@ -2604,7 +2595,7 @@
   function liftAncestors(v, on) { lifted = lift(lifted, v, on); }
 
   // Car screen: the video fills the screen on a watch page (not in the mini player).
-  var carOn = false, carBox = null, carLifted = [], carVideo = null, carGuarded = -1;
+  var carOn = false, carBox = null, carLifted = [], carVideo = null, carGuarded = -1, carMenuVideo = null;
   function playerBox() {
     return document.getElementById('player-container-id') || document.querySelector('.player-container') ||
       document.getElementById('player-container') || document.getElementById('movie_player');
@@ -2626,6 +2617,8 @@
   function carGuard(v) {
     if (!v) {
       unmarkAll('aay-car-off'); unmarkAll('aay-car-clear'); unmarkAll('aay-car-chain');
+      unmarkAll('aay-car-menu'); unmarkAll('aay-car-settings-layer');
+      carMenuVideo = null;
       return 0;
     }
     var chain = [];
@@ -2635,12 +2628,24 @@
     for (var i = 0; i < old.length; i++) if (chain.indexOf(old[i]) < 0) mark(old[i], 'aay-car-chain', false);
     chain.forEach(function (c) { mark(c, 'aay-car-chain', true); });
     var ctl = document.getElementById('player-control-container');
+    var gear = Array.from(document.querySelectorAll('.player-settings-icon,.ytp-settings-button'));
+    // A settings sheet can be mounted outside the player as a sibling. Only
+    // allow its actionable children, not the sheet's full-screen backdrop.
+    if (carMenuVideo !== v) carMenuVideo = null;
+    var sheets = carMenuVideo ? Array.from(document.querySelectorAll(MOBILE_PLAYER_SHEET)) : [];
+    var previousSheets = document.querySelectorAll('.aay-car-menu');
+    for (var k = 0; k < previousSheets.length; k++)
+      if (sheets.indexOf(previousSheets[k]) < 0) mark(previousSheets[k], 'aay-car-menu', false);
+    sheets.forEach(function (sheet) { mark(sheet, 'aay-car-menu', true); });
+    var settingsControls = gear.concat(sheets);
+    var controls = ctl ? [ctl].concat(settingsControls) : settingsControls;
     var list = document.querySelectorAll(CAR_WRAPPERS), off = 0;
     for (var j = 0; j < list.length; j++) {
       var w = list[j];
-      var hasVideo = w.contains(v), hasControls = !!(ctl && w !== ctl && w.contains(ctl));
+      var hasVideo = w.contains(v), hasControls = controls.some(function (c) { return w === c || w.contains(c); });
       mark(w, 'aay-car-off', !hasVideo && !hasControls);
       mark(w, 'aay-car-clear', !hasVideo && hasControls);
+      mark(w, 'aay-car-settings-layer', !hasVideo && settingsControls.some(function (c) { return w.contains(c); }));
       if (!hasVideo) off++;
     }
     return off;
@@ -3337,9 +3342,54 @@
     }
     return null;
   }
+  var SPEED_MENU = '.ytp-playback-speed-menu,[data-panel="playback-speed"],[aria-label="Playback speed" i]';
+  var SPEED_ITEM = '.ytp-menuitem,ytm-select-menu-item-renderer,ytm-menu-item,ytm-sheet-item,' +
+    'ytm-list-item-renderer,yt-list-item,[role="menuitemradio"],[role="option"],[role="radio"],button,[role="button"]';
+  var speedMenuChoice = null;
+  function rememberChosenSpeed(event, target) {
+    if (event.isTrusted !== true || !CFG.rememberSpeed || isAd()) return;
+    var id = qualityVideoId(), video = getVideo(), item = target.closest(SPEED_ITEM);
+    if (!id || !video || video.duration === Infinity) return;
+    if (target.closest(PLAYER_SETTINGS)) { speedMenuChoice = null; return; }
+    if (target.closest('[disabled],[aria-disabled="true"]')) return;
+    var label = (item || target).getAttribute && (item || target).getAttribute('aria-label');
+    var title = String((item || target).textContent || '').trim();
+    if (recentSettingsTap() && (/^playback speed(?:\b|$)/i.test(label || '') ||
+        /^playback speed(?:\b|$)/i.test(title))) {
+      speedMenuChoice = { id: id, video: video, until: Date.now() + 15000 };
+      return;
+    }
+    var anchored = speedMenuChoice && speedMenuChoice.id === id && speedMenuChoice.video === video &&
+      Date.now() <= speedMenuChoice.until;
+    if (!item || (!target.closest(SPEED_MENU) && !(anchored && target.closest(SHEET)))) return;
+    function exactRate(value) {
+      value = String(value || '').trim();
+      if (/^normal(?: speed)?$/i.test(value)) return 1;
+      var match = /^(0[.,](?:5|75)|1(?:[.,](?:0|25|5|75))?|2(?:[.,]0)?)(?:\s*[x×])?$/i.exec(value);
+      return match ? Number(match[1].replace(',', '.')) : 0;
+    }
+    var rate = exactRate(label) || exactRate(title);
+    if (!rate) return;
+    speedMenuChoice = null;
+    if (Math.abs(rate - (Number(CFG.speed) || 1)) < 0.01) return;
+    // Capture runs before the menu's own handler; do not let a concurrent
+    // preference apply restore the old speed while the choice is being made.
+    CFG.speed = rate;
+    try { if (N && typeof N.speed === 'function') N.speed(rate, BRIDGE_TOKEN); } catch (err) {}
+  }
   document.addEventListener('click', function (event) {
     if (BROWSE || !event.target || !event.target.closest) return;
     var target = event.target;
+    if (carOn && event.isTrusted === true) {
+      if (target.closest(PLAYER_SETTINGS)) {
+        carMenuVideo = getVideo();
+        carGuard(carMenuVideo);
+      } else if (carMenuVideo && !target.closest(MOBILE_PLAYER_SHEET) && !target.closest('.ytp-popup')) {
+        carMenuVideo = null;
+        carGuard(getVideo());
+      }
+    }
+    rememberChosenSpeed(event, target);
     var q = qualityFromTap(target);
     if (target.closest(PLAYER_SETTINGS) && !q) {
       if (event.isTrusted !== false) {
@@ -3355,7 +3405,7 @@
       A.qualityTapAt = Date.now();
       A.qualityTapVideo = qualityVideoId();
     }
-    if (q) {
+    if (q && event.isTrusted !== false) {
       A.qualityTapChoice = q; // only a specific choice can update saved max
       adoptUserQuality(q, 'menu');
       qualityMenuOpenedAt = 0; // do not treat later unrelated taps as quality picks

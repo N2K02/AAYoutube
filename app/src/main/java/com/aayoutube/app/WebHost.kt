@@ -2239,6 +2239,8 @@ object WebHost {
     // ------------------------------------------------- other app's media (audio focus)
     private var otherMediaHeldSince = 0L
     private var otherMediaQuietSince = 0L
+    private var otherMediaCallbackPending = false
+    private var otherMediaQuietFromCallback = false
 
     internal fun otherMediaActive(): Boolean = runCatching {
         val am = app.getSystemService(android.media.AudioManager::class.java)
@@ -2290,6 +2292,8 @@ object WebHost {
         if (NativePlayback.nativeOwns) return
         otherMediaHeldSince = SystemClock.elapsedRealtime()
         otherMediaQuietSince = 0L
+        otherMediaCallbackPending = false
+        otherMediaQuietFromCallback = false
         main.removeCallbacks(droppedResume)
         main.removeCallbacks(droppedResumeJudge)
         AppLog.add("FOCUS", "Another app is playing media; paused until it stops ($reason)")
@@ -2314,6 +2318,7 @@ object WebHost {
     }
     private fun pokeOtherMediaPoll() {
         if (otherMediaHeldSince == 0L) return
+        otherMediaCallbackPending = true
         runCatching { holdWake.acquire(OtherMediaHoldPolicy.WAKE_CHECK_MS) }
         main.removeCallbacks(otherMediaPoll)
         main.post(otherMediaPoll)
@@ -2348,28 +2353,38 @@ object WebHost {
 
     private fun endOtherMediaHold(reason: String, giveUp: Boolean = false) {
         if (otherMediaHeldSince == 0L) return
+        val now = SystemClock.elapsedRealtime()
+        val heldMs = now - otherMediaHeldSince
+        val quietMs = if (otherMediaQuietSince == 0L) 0L else now - otherMediaQuietSince
+        val quietFromCallback = otherMediaQuietFromCallback
         otherMediaHeldSince = 0L
         otherMediaQuietSince = 0L
+        otherMediaCallbackPending = false
+        otherMediaQuietFromCallback = false
         main.removeCallbacks(otherMediaPoll)
         unregisterOtherMediaWatch()
         js("window.__aay&&window.__aay.mediaHold&&window.__aay.mediaHold(false,$giveUp)")
-        AppLog.add("FOCUS", "Media hold ended: $reason")
+        AppLog.add("FOCUS", "Media hold ended: $reason heldMs=$heldMs quietMs=$quietMs quietFromCallback=$quietFromCallback")
     }
 
-    // Runs while held; the media service keeps a CPU wake lock because the
-    // snapshot stays `recovering` (playback still wanted), so this works screen-off.
+    // Runs while held; playback/mode callbacks provide a timed wake lock to
+    // check for quiet while the screen is off.
     private val otherMediaPoll = object : Runnable {
         override fun run() {
             if (otherMediaHeldSince == 0L) return
-            if (!playbackWanted) { endOtherMediaHold("playback no longer wanted"); return }
+            if (!playbackWanted) { endOtherMediaHold("playback no longer wanted", giveUp = true); return }
             val now = SystemClock.elapsedRealtime()
             val active = otherMediaActive()
+            if (active) otherMediaQuietFromCallback = false
+            else if (otherMediaCallbackPending) otherMediaQuietFromCallback = true
+            otherMediaCallbackPending = false
             otherMediaQuietSince = OtherMediaHoldPolicy.quietSince(otherMediaQuietSince, active, now)
-            when (OtherMediaHoldPolicy.step(active, otherMediaHeldSince, otherMediaQuietSince, now)) {
+            when (OtherMediaHoldPolicy.step(active, otherMediaHeldSince, otherMediaQuietSince, now,
+                    otherMediaQuietFromCallback)) {
                 // Screen off, this delay may stretch while the CPU sleeps; the
                 // playback/mode callbacks wake it on the change that matters.
                 OtherMediaHoldPolicy.Step.KEEP_HOLDING -> main.postDelayed(this,
-                    OtherMediaHoldPolicy.pollDelay(active, otherMediaQuietSince, now))
+                    OtherMediaHoldPolicy.pollDelay(active, otherMediaQuietSince, now, otherMediaQuietFromCallback))
                 OtherMediaHoldPolicy.Step.RESUME -> {
                     endOtherMediaHold("other media stopped")
                     if (keepRecovering()) autoPlay()
@@ -2428,7 +2443,8 @@ object WebHost {
             main.removeCallbacks(droppedResumeJudge)
         }
         if (otherMediaHeldSince != 0L && (incoming.playing || incoming.id != previous.id || !playbackWanted))
-            endOtherMediaHold(if (incoming.playing) "playing again" else "selection changed, paused or ended")
+            endOtherMediaHold(if (incoming.playing) "playing again" else "selection changed, paused or ended",
+                giveUp = incoming.userPaused || incoming.ended || incoming.id.isBlank())
         // Keep foreground media priority while the active watchdog retries a
         // spontaneous pause. Never preserve this for explicit Pause or ending.
         val s = incoming.copy(recovering = !incoming.playing && !incoming.userPaused &&
@@ -2436,10 +2452,11 @@ object WebHost {
             held = otherMediaHeldSince != 0L && !incoming.playing)
         resumeIfDropped(previous, s)
         ensurePlaybackService(previous, s)
-        val key = "${s.id}|${s.playing}|${s.buffering}|${s.ad}|${s.ended}|${s.live}"
+        val engine = if (NativePlayback.nativeOwns) "native" else "web"
+        val key = "${s.id}|${s.playing}|${s.buffering}|${s.ad}|${s.ended}|${s.live}|${s.rate}|$engine"
         if (key != lastLogged) {
             lastLogged = key
-            AppLog.add("PLAY", "id=${s.id} \"${s.title}\" playing=${s.playing} buffering=${s.buffering} ad=${s.ad} ended=${s.ended} live=${s.live} pos=${s.posMs / 1000}s/${s.durMs / 1000}s rate=${s.rate} next=${s.canNext} prev=${s.canPrev}")
+            AppLog.add("PLAY", "id=${s.id} \"${s.title}\" playing=${s.playing} buffering=${s.buffering} ad=${s.ad} ended=${s.ended} live=${s.live} pos=${s.posMs / 1000}s/${s.durMs / 1000}s rate=${s.rate} engine=$engine next=${s.canNext} prev=${s.canPrev}")
         }
         if (s.id.isNotBlank() && s.posMs > 0L && !s.ad) { lastGoodId = s.id; lastGoodPosMs = s.posMs }
         snapshot.value = s

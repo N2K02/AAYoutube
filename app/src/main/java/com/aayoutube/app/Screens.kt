@@ -1241,10 +1241,9 @@ private fun NativeAudioPage() {
                 headlineContent = { Text("Native audio engine") },
                 supportingContent = {
                     Text(
-                        "Experimental. Plays audio with Android's media player instead of the web " +
-                            "player, without downloading video, and uses hardware audio offload where " +
-                            "supported. Needs an authorized stream source; without one the web player " +
-                            "keeps playing."
+                        "Experimental. When the app is in the background, this tries a separate audio stream " +
+                            "without decoding video. Hardware audio offload is used when supported. " +
+                            "If native playback cannot start, the web player keeps playing and may still decode video."
                     )
                 },
                 leadingContent = { Icon(Icons.Filled.GraphicEq, contentDescription = null) },
