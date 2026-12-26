@@ -311,6 +311,15 @@ internal object CarConnectionPolicy {
     const val NOT_CONNECTED = 0
     fun disconnected(previous: Int, current: Int): Boolean =
         current == NOT_CONNECTED && previous > NOT_CONNECTED
+
+    /**
+     * Android Auto went away (car switched off, cable pulled, wireless link lost): pause like a
+     * headset unplug. AUDIO_BECOMING_NOISY is not sent for every car disconnect (projection audio
+     * is not a headset/Bluetooth route), so the connection change itself pauses. Only playback
+     * that is running or wanted; an explicit pause, an ended or empty player stays as it is.
+     */
+    fun shouldPauseOnDisconnect(s: Snap, playbackWanted: Boolean): Boolean =
+        s.id.isNotBlank() && !s.ended && !s.userPaused && (s.playing || s.buffering || playbackWanted)
 }
 
 /** A reported recovery is real only if the media clock itself is playing at or past the reported position. */

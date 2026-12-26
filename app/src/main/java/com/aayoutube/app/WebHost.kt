@@ -259,6 +259,14 @@ object WebHost {
         MemoryCheckpoint.record("car-disconnected")
     }
     private val carDisconnected: Boolean get() = carConnectionType == CarConnectionPolicy.NOT_CONNECTED
+
+    /** The car is gone: stop instead of continuing from the phone speaker (a deliberate pause, no auto-resume). */
+    private fun pauseForCarDisconnect() {
+        val s = snapshot.value
+        if (sessionClearing || !CarConnectionPolicy.shouldPauseOnDisconnect(s, playbackWanted)) return
+        AppLog.add("CAR", "Android Auto disconnected: pausing playback id=${s.id} playing=${s.playing} buffering=${s.buffering}")
+        cmd("pause")
+    }
     private fun traceTransport(command: String, expected: String? = null) {
         val serial = ++skipTraceSerial
         skipTraceActive = true
@@ -370,7 +378,10 @@ object WebHost {
                 val previous = carConnectionType
                 carConnectionType = type
                 AppLog.add("CAR", "Car connection type=$type previous=$previous")
-                if (CarConnectionPolicy.disconnected(previous, type)) onCarDisconnected()
+                if (CarConnectionPolicy.disconnected(previous, type)) {
+                    pauseForCarDisconnect()
+                    onCarDisconnected()
+                }
             }
         }.onFailure { AppLog.add("CAR", "Car connection watch unavailable: " + it.javaClass.simpleName) }
     }
