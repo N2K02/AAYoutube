@@ -55,7 +55,7 @@ class SmoothQualitySwitchContractTest {
         assertFalse(js.contains("if (c === 'h264')"))
         assertFalse(js.contains("if (c === 'vp9')"))
         assertTrue(js.contains("var chosen = availableQuality(p, desiredQuality());"))
-        assertTrue(js.contains("var adaptive = savedQuality() === 'auto' && !bgSaverActive();"))
+        assertTrue(js.contains("var adaptive = savedQuality() === 'auto' && !bgSaverActive() && !nativeAudio.owned && !keepNativeReturnQuality();"))
     }
 
     @Test fun positionRestoreWaitsForYouTubeFirst() {

@@ -28,6 +28,15 @@ class OtherMediaHoldPolicyTest {
         assertEquals(Step.RESUME, OtherMediaHoldPolicy.step(false, 0L, 8_000L, 10_000L))
     }
 
+    @Test fun confirmedQuietCallbackShortensOnlyTheQuietDebounce() {
+        assertEquals(Step.KEEP_HOLDING, OtherMediaHoldPolicy.step(false, 1_000L, 2_000L, 2_749L, true))
+        assertEquals(Step.RESUME, OtherMediaHoldPolicy.step(false, 1_000L, 2_000L, 2_750L, true))
+        assertEquals(Step.KEEP_HOLDING, OtherMediaHoldPolicy.step(false, 1_000L, 2_000L, 2_750L))
+        assertEquals(Step.KEEP_HOLDING, OtherMediaHoldPolicy.step(true, 1_000L, 2_000L, 4_000L, true))
+        assertEquals(750L, OtherMediaHoldPolicy.pollDelay(false, 2_000L, 2_000L, true))
+        assertEquals(1_000L, OtherMediaHoldPolicy.pollDelay(false, 2_000L, 2_000L))
+    }
+
     @Test fun quietTimerResetsWheneverOtherMediaIsAudible() {
         assertEquals(500L, OtherMediaHoldPolicy.quietSince(0L, false, 500L))
         assertEquals(500L, OtherMediaHoldPolicy.quietSince(500L, false, 900L))

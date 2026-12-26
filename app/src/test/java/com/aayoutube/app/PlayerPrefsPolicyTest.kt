@@ -45,7 +45,10 @@ class PlayerPrefsPolicyTest {
         assertTrue(ui.contains("Choice(\"Double-tap seek\""))
         assertTrue(js.contains("function applyPlayerPrefs()"))
         assertTrue(js.contains("if (secs === 10 ||"))
-        assertTrue(js.contains("now - userTouchAt > 2500"))
+        val speed = js.substringAfter("function rememberChosenSpeed(event, target) {").substringBefore("  document.addEventListener('click',")
+        assertTrue(speed.contains("if (event.isTrusted !== true || !CFG.rememberSpeed || isAd()) return;"))
+        assertTrue(speed.contains("target.closest(SPEED_MENU)"))
+        assertTrue(speed.contains("N.speed(rate, BRIDGE_TOKEN)"))
         assertTrue(js.contains("if (CFG.hideComments) css += CSS_COMMENTS;"))
         // Smooth mode changes fade; the WebView size is never animated per frame.
         assertTrue(ui.contains("scrim.animateTo(0f, tween(240))"))
@@ -53,8 +56,8 @@ class PlayerPrefsPolicyTest {
         assertTrue("mini progress ticks only while playing, not buffering, and shown",
             ui.contains("LiveProgressLine(paneShown,") &&
                 ui.contains("if (!snap.playing || snap.buffering || !visible) return@LaunchedEffect"))
-        // Speed memory ignores YouTube's reset on a new video; double tap keeps one jump.
-        assertTrue(js.contains("now - loadAt < 3000"))
+        // A mobile speed menu cannot save an option from a different or replaced video.
+        assertTrue(speed.contains("speedMenuChoice.id === id && speedMenuChoice.video === video"))
         assertTrue(js.contains("seekHold = { v: v, target: target"))
         assertTrue(js.contains("p.unloadModule('captions')"))
         // Mini/PiP watchdog never restarts the picture on a hidden page (background audio).

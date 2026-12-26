@@ -84,6 +84,8 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIntent(intent: Intent?) {
         when (intent?.action) {
+            CarMediaNotificationManager.ACTION_OPEN_PLAYBACK ->
+                AppLog.add("VIEW", "Opened from playback notification (no transport command)")
             Intent.ACTION_VIEW -> intent.dataString?.let { WebHost.openUrl(it) }
             Intent.ACTION_SEND -> {
                 val url = YouTubeSharedLink.find(intent.getCharSequenceExtra(Intent.EXTRA_TEXT))
