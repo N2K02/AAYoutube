@@ -8,7 +8,7 @@ playback need a real phone.
 import sys
 import time
 
-from emulator import (CheckFailed, alive, back, become_root, install, launch, ok, run, screenshot, see, shell, tap,
+from emulator import (CheckFailed, alive, back, become_root, install, launch, nodes, ok, run, screenshot, see, shell, tap,
                       texts, wait_for)
 
 PACKAGE = "com.aayoutube.app"
@@ -34,10 +34,14 @@ def settings():
     def shown():
         shell("input swipe 540 1200 540 1150 50")
         time.sleep(0.5)
-        return "Settings" in texts()
-    wait_for("the controls appear on touch", shown, 40)
-    tap("Settings")
-    see("Make watching your own")
+        button = [n for n in nodes() if n[0] == "Settings"]
+        if not button:
+            return False
+        # Tap at once, before they hide again.
+        shell(f"input tap {button[0][1]} {button[0][2]}")
+        time.sleep(1.5)
+        return any("Make watching your own" in t for t in texts())
+    wait_for("the controls appear on touch and lead to Settings", shown, 60)
 
 
 def starts():
