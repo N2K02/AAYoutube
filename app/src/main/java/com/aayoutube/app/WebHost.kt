@@ -40,7 +40,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -366,6 +368,13 @@ object WebHost {
     fun init(application: Application) {
         app = application
         lastDesktop = Features.current.desktopSite
+        PlaybackHabits.init(application)
+        // Ads carry the advertiser's name, not the channel's.
+        scope.launch {
+            snapshot.map { if (it.ad || it.live) "" else it.artist }.distinctUntilChanged().collect { channel ->
+                PlaybackHabits.onChannel(channel, Features.current)?.let(::sendHabits)
+            }
+        }
         scope.launch { Features.state.drop(1).collect { applyFeatures(it) } }
         watchCarConnection(application)
     }
@@ -546,6 +555,7 @@ object WebHost {
             .put("thermal", thermalStatus())
             .put("perfLevel", PerformanceMonitor.level.value.ordinal)
             .put("diagMs", PerformanceMonitor.diagnosticsIntervalMs())
+        PlaybackHabits.adapt(cfg, Features.current)
         return "if(window.top===window.self)window.__AAY_BRIDGE_TOKEN=" +
             JSONObject.quote(bridgeToken) + ";window.__AAY_CFG=" + cfg +
             ";window.__AAY_CAR=" + (carDisplay || carShown) +
@@ -577,8 +587,15 @@ object WebHost {
         }
         w.settings.textZoom = if (webDisplayId != Display.DEFAULT_DISPLAY) 100 else f.pageZoom
         installScript(w)
-        js("window.__aay&&window.__aay.config(${f.toJson()})")
+        js("window.__aay&&window.__aay.config(${PlaybackHabits.adapt(f.toJson(), f)})")
         syncWebAudioMode()
+    }
+
+    private fun sendHabits(changes: JSONObject) = js("window.__aay&&window.__aay.config($changes)")
+
+    /** Called when the phone moves between Wi-Fi and mobile data. */
+    fun onMeteredChanged(metered: Boolean) {
+        main.post { PlaybackHabits.onMetered(metered, Features.current)?.let(::sendHabits) }
     }
 
     private fun js(code: String) {
@@ -1370,7 +1387,8 @@ object WebHost {
     fun requestQualityFromBridge(quality: String, generation: Int) {
         if (!VideoQualityPolicy.isSupported(quality)) return
         main.post {
-            if (generation != webGeneration || quality == Features.current.preferredQuality) return@post
+            if (generation != webGeneration || PlaybackHabits.pickedQuality(quality, Features.current)) return@post
+            if (quality == Features.current.preferredQuality) return@post
             AppLog.add("PLAY", "Remember user-selected video quality=$quality")
             Features.update { it.copy(preferredQuality = quality) }
         }
@@ -1381,8 +1399,9 @@ object WebHost {
         if (!rate.isFinite() || rate < 0.25 || rate > 2.0) return
         main.post {
             val speed = PlayerPrefsPolicy.normalizeSpeed(rate.toFloat())
-            if (generation != webGeneration || !Features.current.rememberSpeed ||
-                speed == Features.current.playbackSpeed) return@post
+            if (generation != webGeneration || !Features.current.rememberSpeed) return@post
+            if (PlaybackHabits.pickedSpeed(snapshot.value.artist, speed, Features.current)) return@post
+            if (speed == Features.current.playbackSpeed) return@post
             Features.update { it.copy(playbackSpeed = speed) }
         }
     }

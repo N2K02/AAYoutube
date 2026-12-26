@@ -31,6 +31,11 @@ class LyricsParserTest {
         assertEquals(0, LyricsParser.current(lines, 1500))
     }
 
+    @Test fun wordTimesAreNotShown() {
+        val lines = LyricsParser.parse("[00:10.00]<00:10.00>Hello <00:10.50>big<00:11.00> world")
+        assertEquals(listOf(LyricLine(10_000L, "Hello big world")), lines)
+    }
+
     @Test fun noLyricsIsSafe() {
         assertTrue(LyricsParser.parse("").isEmpty())
         assertEquals(-1, LyricsParser.current(emptyList(), 2000))

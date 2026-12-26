@@ -15,6 +15,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -70,8 +73,11 @@ internal data class LyricsRequestIdentity(
 
 internal object LyricsParser {
     private val stamp = Regex("""\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?]""")
+    /** Karaoke files time every word too: "<00:12.34>word". The line's own time is enough here. */
+    private val wordStamp = Regex("""<\d{1,2}:\d{2}(?:\.\d{1,3})?>""")
+    private val spaces = Regex("""\s+""")
     fun parse(input: String): List<LyricLine> = input.lineSequence().flatMap { line ->
-        val text = line.replace(stamp, "").trim()
+        val text = line.replace(stamp, "").replace(wordStamp, " ").replace(spaces, " ").trim()
         if (text.isEmpty()) emptySequence() else stamp.findAll(line).map { m ->
             val fraction = m.groupValues[3].padEnd(3, '0').take(3).toLongOrNull() ?: 0L
             LyricLine(m.groupValues[1].toLong() * 60000L + m.groupValues[2].toLong() * 1000L + fraction, text)
@@ -209,7 +215,6 @@ internal fun LyricsSettingsPage() {
     val enabled by LyricsPrefs.enabledState.collectAsState()
     val shown by LyricsPrefs.shownState.collectAsState()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-        Text("Lyrics", style = MaterialTheme.typography.headlineSmall)
         ListItem(headlineContent = { Text("Enable lyrics") },
             supportingContent = { Text("Search for lyrics when a video plays.") },
             trailingContent = { Switch(enabled, onCheckedChange = { LyricsPrefs.set(context, "enabled", it) }) })
@@ -231,8 +236,14 @@ internal fun LyricsSettingsPage() {
                 headlineContent = { Text(provider.title) },
                 leadingContent = {
                     Row {
-                        Text("↑", Modifier.clickable { LyricsProviders.reorder(context, provider, -1); revision++ }.padding(8.dp))
-                        Text("↓", Modifier.clickable { LyricsProviders.reorder(context, provider, 1); revision++ }.padding(8.dp))
+                        IconButton(onClick = { LyricsProviders.reorder(context, provider, -1); revision++ },
+                            enabled = provider != providers.first()) {
+                            Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Try ${provider.title} earlier")
+                        }
+                        IconButton(onClick = { LyricsProviders.reorder(context, provider, 1); revision++ },
+                            enabled = provider != providers.last()) {
+                            Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Try ${provider.title} later")
+                        }
                     }
                 },
                 trailingContent = {

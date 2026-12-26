@@ -17,15 +17,40 @@ import java.net.URLEncoder
 /** Normalize video titles before querying song-lyric services, without changing the playback metadata.
  * Official-video suffixes and redundant "Artist - Track" prefixes often return unrelated versions. */
 internal object LyricsQuery {
-    private val videoSuffix = Regex("""\s*[\[(](?:official\s+)?(?:music\s+)?(?:video|audio|lyrics?|visualizer|4k|hd)(?:\s+(?:video|audio))?[\])]\s*""", RegexOption.IGNORE_CASE)
+    // "(Official Music Video)", "[4K Remaster]", "(Lyric Video)", "(feat. Somebody)" and the like.
+    private val videoSuffix = Regex(
+        """\s*[\[(](?:[^\])]*\b(?:official|lyrics?|visuali[sz]er|audio|video|4k|hd|mv|m/v|remaster(?:ed)?)\b[^\])]*|(?:feat|ft)\b[^\])]*)[\])]\s*""",
+        RegexOption.IGNORE_CASE)
+    private val channelSuffix = Regex("""(?:\s+-\s+Topic|\s*VEVO|\s+Official(?:\s+Channel)?)$""", RegexOption.IGNORE_CASE)
+    private val joinedWords = Regex("""(?<=\p{Ll})(?=\p{Lu})""")
+
+    /** YouTube names the channel, which is not always how the artist is written. */
+    fun artist(channel: String): String {
+        val name = channel.trim()
+        val plain = name.replace(channelSuffix, "").trim().ifEmpty { name }
+        // "TaylorSwiftVEVO" has no spaces to begin with.
+        return if (name.endsWith("VEVO", ignoreCase = true) && ' ' !in plain) plain.replace(joinedWords, " ") else plain
+    }
+
     fun title(title: String, artist: String): String {
         var result = title.replace(videoSuffix, " ").trim()
-        val prefix = artist.trim()
-        if (prefix.isNotBlank() && result.startsWith("$prefix - ", ignoreCase = true))
-            result = result.substring(prefix.length + 3)
+        for (prefix in listOf(artist.trim(), artist(artist))) {
+            if (prefix.isNotBlank() && result.startsWith("$prefix - ", ignoreCase = true)) {
+                result = result.substring(prefix.length + 3)
+                break
+            }
+        }
         return result.trim().ifBlank { title.trim() }
     }
-    fun cleaned(snap: Snap): Snap = snap.copy(title = title(snap.title, snap.artist))
+
+    fun cleaned(snap: Snap): Snap = snap.copy(title = title(snap.title, snap.artist), artist = artist(snap.artist))
+
+    /** Labels and fans upload songs as "Artist - Song", so the channel is not the artist. */
+    fun fromTitle(snap: Snap): Snap? {
+        val parts = title(snap.title, snap.artist).split(" - ", " – ", limit = 2).map { it.trim() }
+        if (parts.size != 2 || parts.any { it.isEmpty() }) return null
+        return snap.copy(artist = parts[0], title = parts[1])
+    }
 }
 
 /** Independent public lyric endpoints. A failure never prevents the next provider being tried. */
@@ -56,7 +81,12 @@ internal object LyricsProviders {
     /** Prefer a timed match from any enabled source; plain text is the fallback only. */
     suspend fun fetch(context: Context, snap: Snap): Pair<List<LyricLine>, String?> =
         withContext(Dispatchers.IO) {
-            val lyricSnap = LyricsQuery.cleaned(snap)
+            val found = search(context, LyricsQuery.cleaned(snap))
+            if (found.first.isNotEmpty() || !found.second.isNullOrBlank()) found
+            else LyricsQuery.fromTitle(snap)?.let { search(context, it) } ?: found
+        }
+
+    private suspend fun search(context: Context, lyricSnap: Snap): Pair<List<LyricLine>, String?> =
             preferTimed(ordered(context)) { source ->
                 try {
                     when (source) {
@@ -72,7 +102,6 @@ internal object LyricsProviders {
                     throw cancelled
                 } catch (_: Exception) { null }
             }
-        }
 
     /** Pure/testable decision order; a plain result never masks later synced lyrics. */
     internal suspend fun preferTimed(

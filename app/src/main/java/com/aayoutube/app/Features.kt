@@ -12,6 +12,20 @@ internal object VideoQualityPolicy {
         "hd720", "hd1080", "hd1440", "hd2160", "highres")
     fun isSupported(value: String): Boolean = value in levels
     fun normalize(value: String?): String = value?.takeIf(::isSupported) ?: "hd720"
+    fun optional(value: String?): String = value?.takeIf(::isSupported).orEmpty()
+
+    /** Offered in Settings; YouTube's own menu can still pick any other. */
+    val choices = listOf("auto", "medium", "large", "hd720", "hd1080", "hd1440", "hd2160")
+    fun label(value: String): String = when (value) {
+        "" -> "Same as Wi-Fi"
+        "auto" -> "Auto"
+        "tiny" -> "144p"
+        "small" -> "240p"
+        "medium" -> "360p"
+        "large" -> "480p"
+        "highres" -> "4320p"
+        else -> value.removePrefix("hd") + "p"
+    }
 }
 
 /** The switches on the Features page. Part of them is read by the page script (see aay.js). */
@@ -23,6 +37,8 @@ data class FeatureFlags(
     val lowQualityInBackground: Boolean = true,
     /** 720p initially; manual quality picks become the default for subsequent videos. */
     val preferredQuality: String = "hd720",
+    /** Quality on mobile data; empty follows [preferredQuality] until one is picked there. */
+    val mobileQuality: String = "",
     val autoPip: Boolean = true,
     val autoContinue: Boolean = true,
     val sponsorBlock: Boolean = true,
@@ -45,6 +61,8 @@ data class FeatureFlags(
     /** Speed every video starts at; a speed picked in YouTube's menu replaces it when remembered. */
     val playbackSpeed: Float = 1f,
     val rememberSpeed: Boolean = true,
+    /** A speed picked while watching belongs to that channel instead of to every video. */
+    val speedPerChannel: Boolean = true,
     val loopVideo: Boolean = false,
     /** Filled video (car, landscape, fullscreen): fit, fill (cropped) or stretch. */
     val videoFit: String = "fit",
@@ -122,6 +140,7 @@ object Features {
             backgroundPlay = prefs.getBoolean("backgroundPlay", d.backgroundPlay),
             lowQualityInBackground = lowQuality,
             preferredQuality = VideoQualityPolicy.normalize(prefs.getString("preferredQuality", d.preferredQuality)),
+            mobileQuality = VideoQualityPolicy.optional(prefs.getString("mobileQuality", d.mobileQuality)),
             autoPip = prefs.getBoolean("autoPip", d.autoPip),
             autoContinue = prefs.getBoolean("autoContinue", d.autoContinue),
             sponsorBlock = prefs.getBoolean("sponsorBlock", d.sponsorBlock),
@@ -140,6 +159,7 @@ object Features {
             experimentalVideo = false.also { if (prefs.contains("experimentalVideo")) prefs.edit().remove("experimentalVideo").apply() },
             playbackSpeed = PlayerPrefsPolicy.normalizeSpeed(prefs.getFloat("playbackSpeed", d.playbackSpeed)),
             rememberSpeed = prefs.getBoolean("rememberSpeed", d.rememberSpeed),
+            speedPerChannel = prefs.getBoolean("speedPerChannel", d.speedPerChannel),
             loopVideo = prefs.getBoolean("loopVideo", d.loopVideo),
             videoFit = VideoFitPolicy.normalize(prefs.getString("videoFit", d.videoFit)),
             skipSeeks = prefs.getBoolean("skipSeeks", d.skipSeeks),
@@ -156,6 +176,7 @@ object Features {
         val n = change(_state.value).let {
             it.copy(topMenuTimeoutSeconds = TopMenuPolicy.normalize(it.topMenuTimeoutSeconds),
                 preferredQuality = VideoQualityPolicy.normalize(it.preferredQuality),
+                mobileQuality = VideoQualityPolicy.optional(it.mobileQuality),
                 playbackSpeed = PlayerPrefsPolicy.normalizeSpeed(it.playbackSpeed),
                 seekSeconds = PlayerPrefsPolicy.normalizeSeek(it.seekSeconds),
                 captions = PlayerPrefsPolicy.normalizeCaptions(it.captions))
@@ -168,6 +189,7 @@ object Features {
             .putBoolean("backgroundPlay", n.backgroundPlay)
             .putBoolean("lowQuality", n.lowQualityInBackground)
             .putString("preferredQuality", n.preferredQuality)
+            .putString("mobileQuality", n.mobileQuality)
             .putBoolean("autoPip", n.autoPip)
             .putBoolean("autoContinue", n.autoContinue)
             .putBoolean("sponsorBlock", n.sponsorBlock)
@@ -182,6 +204,7 @@ object Features {
             .putFloat("controlsPosLandscape", n.controlsPosLandscape)
             .putFloat("playbackSpeed", n.playbackSpeed)
             .putBoolean("rememberSpeed", n.rememberSpeed)
+            .putBoolean("speedPerChannel", n.speedPerChannel)
             .putBoolean("loopVideo", n.loopVideo)
             .putString("videoFit", VideoFitPolicy.normalize(n.videoFit))
             .putBoolean("skipSeeks", n.skipSeeks)
