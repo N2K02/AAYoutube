@@ -1060,6 +1060,7 @@ private fun AAYoutubeSettingsMenu(
 fun FeaturesPage() {
     val f by Features.state.collectAsState()
     val account by WebHost.youtubeAccount.collectAsState()
+    val learned by PlaybackHabits.speeds.collectAsState()
 
     @Composable
     fun Toggle(title: String, text: String, value: Boolean, enabled: Boolean = true, change: (FeatureFlags, Boolean) -> FeatureFlags) {
@@ -1103,9 +1104,14 @@ fun FeaturesPage() {
             Toggle("Hide promos", "Removes banners that ask you to install or upgrade.", f.hidePromos) { s, v -> s.copy(hidePromos = v) }
             Toggle("Background play", "Prevents YouTube pausing when the screen is hidden. Android Auto playback also uses the media service.", f.backgroundPlay) { s, v -> s.copy(backgroundPlay = v) }
             Toggle("Save battery in background", "With the app hidden for a minute, the unseen video drops to 144p while the audio keeps playing. Your quality returns as soon as you open the app. Never in PiP, Android Auto, ads or live streams; turns itself off if audio stalls.", f.lowQualityInBackground, enabled = f.backgroundPlay) { s, v -> s.copy(lowQualityInBackground = v) }
-            ListItem(headlineContent = { Text("Video quality") },
-                supportingContent = { Text("Starts at 720p; choosing another resolution in YouTube’s quality menu saves it for future videos. Current: " + f.preferredQuality) },
-                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer))
+            Choice("Video quality", "Used for every video. A quality picked in YouTube's menu is saved here.",
+                VideoQualityPolicy.choices, f.preferredQuality, VideoQualityPolicy::label) { v ->
+                Features.update { it.copy(preferredQuality = v) }
+            }
+            Choice("Video quality on mobile data", "Switches by itself when you leave Wi-Fi. A quality picked while on mobile data is saved here.",
+                listOf("") + VideoQualityPolicy.choices, f.mobileQuality, VideoQualityPolicy::label) { v ->
+                Features.update { it.copy(mobileQuality = v) }
+            }
             Toggle("Picture in picture", "Shrink to a floating player when you leave the app.", f.autoPip) { s, v -> s.copy(autoPip = v) }
             Toggle("Keep watching", "Attempts to dismiss YouTube's inactivity prompts.", f.autoContinue) { s, v -> s.copy(autoContinue = v) }
         }
@@ -1121,7 +1127,14 @@ fun FeaturesPage() {
                 PlayerPrefsPolicy.speeds, f.playbackSpeed, PlayerPrefsPolicy::speedLabel) { v ->
                 Features.update { it.copy(playbackSpeed = v) }
             }
-            Toggle("Remember speed", "A speed picked in YouTube's menu becomes the new default.", f.rememberSpeed) { s, v -> s.copy(rememberSpeed = v) }
+            Toggle("Remember speed", "A speed picked in YouTube's menu is used again next time.", f.rememberSpeed) { s, v -> s.copy(rememberSpeed = v) }
+            Toggle("Learn the speed per channel",
+                "A speed picked while watching is used for that channel only" +
+                    (if (learned.size > 0) ". Learned for ${learned.size} channel${if (learned.size == 1) "" else "s"}." else "."),
+                f.speedPerChannel, enabled = f.rememberSpeed) { s, v -> s.copy(speedPerChannel = v) }
+            if (learned.size > 0) TextButton(onClick = { PlaybackHabits.forget() }, Modifier.padding(horizontal = 8.dp)) {
+                Text("Forget learned speeds")
+            }
             Choice("Double-tap seek", "How far a double tap on the video jumps. 10s is YouTube's own gesture.",
                 PlayerPrefsPolicy.seekSeconds, f.seekSeconds, { "${it}s" }) { v ->
                 Features.update { it.copy(seekSeconds = v) }
@@ -1333,8 +1346,7 @@ fun InfoPage() {
                     "A personal YouTube player for the phone and Android Auto, built on the YouTube website in a WebView. " +
                         "It blocks ads, skips sponsors (SponsorBlock), brings back dislikes, hides Shorts and keeps playing " +
                         "in the background and in picture in picture. In the car, on Android 15+, it shows the full screen with the video " +
-                        "on the car display. The page runs in its own process, so a " +
-                        "WebView problem can't freeze Android Auto. Updates come from GitHub releases (N2K02/AAYoutube).",
+                        "on the car display. Updates come from GitHub releases (N2K02/AAYoutube).",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

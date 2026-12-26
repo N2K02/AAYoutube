@@ -90,6 +90,7 @@ internal object NetworkMonitor {
 
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
                 if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) return
+                WebHost.onMeteredChanged(!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED))
                 watch.onValidated(network.toString(), SystemClock.elapsedRealtime())?.let { WebHost.onNetworkRestored(it) }
             }
         }
