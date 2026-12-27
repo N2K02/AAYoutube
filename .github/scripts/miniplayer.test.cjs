@@ -2907,3 +2907,16 @@ test('PiP: a page element covering the video centre is hidden, the player itself
   p.window.__aay.pip(false);
   p.flush();
 });
+
+test('foreground quality source reload (mini player) also defers other-media judgement', () => {
+  const other = { active: true };
+  const p = playerPage({quality: true, currentQuality: 'hd720', cfg:{backgroundPlay:true, preferredQuality:'hd720'}, otherMedia:other});
+  p.flush();
+  p.runIntervals(); p.flush();
+  const before = p.qualityCalls.length;
+  p.window.__aay.config({preferredQuality:'medium'}); p.runIntervals(); p.flush();
+  assert.ok(p.qualityCalls.length > before, 'quality changed while visible');
+  p.video.paused = true; p.video.readyState = 1; p.video.trigger('emptied');
+  p.advance(1000); p.window.__aay.checkBackgroundPlayback(); p.flush();
+  assert.ok(p.stateReports.at(-1).qualityReloadMs > 0, 'source reload reported to native');
+});

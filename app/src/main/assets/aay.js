@@ -3396,7 +3396,9 @@
     var key = qualityId + ':' + low + '-' + high;
     if (qualityApply.player === p && qualityApply.key === key) return;
     var activeVideo = getVideo();
-    if (A.backgroundAudioMode && qualityId && qualityApply.last.indexOf(qualityId + ':') === 0 &&
+    // Any automatic tier change on a playing video swaps YouTube's source: the brief pause and
+    // our own audio tail must not pass for another app's media (mini player, full, background).
+    if (qualityId && qualityApply.last.indexOf(qualityId + ':') === 0 &&
         qualityApply.last !== key && activeVideo && !activeVideo.paused && !activeVideo.ended && !nativeAudio.owned) {
       qualityReload = { id: qualityId, until: Date.now() + 12000, observed: false };
     }

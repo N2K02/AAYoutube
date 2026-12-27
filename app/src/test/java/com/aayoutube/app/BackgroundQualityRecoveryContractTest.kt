@@ -191,4 +191,14 @@ class BackgroundQualityRecoveryContractTest {
         assertTrue(web.contains("sameVideoReloadPosition = null"))
         assertTrue(web.contains("JSONObject.quote(videoId)"))
     }
+
+    @Test fun visibleQualityReloadNeverPassesForOtherAppsMedia() {
+        // Mini player tier switch paused the video; our own audio tail looked like another app's
+        // media and held playback (several Play taps). The reload grace applies when visible too.
+        val web = source("app/src/main/java/com/aayoutube/app/WebHost.kt")
+        val js = source("app/src/main/assets/aay.js")
+        assertTrue(web.contains("s.id.isNotBlank() && qualityReloadMs > 0L)\n"))
+        assertFalse(web.contains("qualityReloadMs > 0L && !shown && !inPip.value && !carShown"))
+        assertFalse(js.contains("if (A.backgroundAudioMode && qualityId && qualityApply.last.indexOf(qualityId + ':') === 0"))
+    }
 }
