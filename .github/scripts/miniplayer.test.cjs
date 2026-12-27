@@ -2842,3 +2842,33 @@ test('contradictory frame estimates and hidden samples never drive drop throttli
   p.advance(30000); p.runIntervals();
   assert.equal(p.perfReports.at(-1).dropPolicyPct,-1);
 });
+
+test('PiP: frames decoded but never composited rebuild the video layer once (black PiP)', () => {
+  const p = playerPage();
+  let frames = 100, t = 10, requests = 0;
+  p.video.paused = false;
+  p.video.getVideoPlaybackQuality = () => ({ totalVideoFrames: frames, droppedVideoFrames: 0 });
+  Object.defineProperty(p.video, 'currentTime', { get: () => t, set: () => {}, configurable: true });
+  p.video.requestVideoFrameCallback = () => { requests++; return requests; }; // the compositor never presents
+  p.video.cancelVideoFrameCallback = () => {};
+  p.window.__aay.pip(true);
+  for (let k = 0; k < 4; k++) { frames += 50; t += 2; p.runIntervals(); }
+  // One request, two missed checks -> rebuild, then a fresh single request: never a pile-up.
+  assert.equal(requests, 2, 'one outstanding frame callback at a time');
+  assert.equal(p.window.__aay.perf().paintRecoveries, 1, 'video layer rebuilt once (6 s cooldown)');
+  p.flush();
+});
+
+test('PiP: composited frames never trigger a rebuild', () => {
+  const p = playerPage();
+  let frames = 100, t = 10, requests = 0;
+  p.video.paused = false;
+  p.video.getVideoPlaybackQuality = () => ({ totalVideoFrames: frames, droppedVideoFrames: 0 });
+  Object.defineProperty(p.video, 'currentTime', { get: () => t, set: () => {}, configurable: true });
+  p.video.requestVideoFrameCallback = (cb) => { requests++; cb(0, { presentedFrames: requests }); return requests; };
+  p.window.__aay.pip(true);
+  const before = p.window.__aay.perf().paintRecoveries;
+  for (let k = 0; k < 6; k++) { frames += 50; t += 2; p.runIntervals(); }
+  assert.equal(p.window.__aay.perf().paintRecoveries, before);
+  assert.ok(requests >= 5, 'checked every interval');
+});

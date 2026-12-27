@@ -1,0 +1,55 @@
+name: Android lint report
+# Non-blocking review aid: Android lint and Kotlin compiler warnings for pull requests.
+# Never fails a PR; the report is uploaded as an artifact and summarised in the job log.
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Lint (debug)
+        env:
+          N2K02_PACKAGES_TOKEN: ${{ secrets.N2K02_PACKAGES_TOKEN }}
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon --continue lintDebug -PuseN2K02Libraries=true 2>&1 | tee lint.log || true
+          echo "::group::Kotlin compiler warnings"
+          grep -E '^w: ' lint.log | sed -E 's#file://[^ ]*/app/src/#app/src/#' | sort -u || true
+          echo "::endgroup::"
+          echo "::group::Lint issues"
+          f=app/build/reports/lint-results-debug.xml
+          if [ -f "$f" ]; then
+            python3 - "$f" <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          from collections import Counter
+          issues = ET.parse(sys.argv[1]).getroot().findall('issue')
+          print('LINT-SUMMARY', Counter((i.get('severity'), i.get('id')) for i in issues).most_common())
+          for i in issues:
+              loc = i.find('location')
+              where = (loc.get('file', '').split('/app/')[-1] + ':' + loc.get('line', '?')) if loc is not None else '?'
+              print('LINT', i.get('severity'), i.get('id'), where, '|', (i.get('message') or '')[:220])
+          PY
+          else echo "no lint xml report"; fi
+          echo "::endgroup::"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: lint-report
+          path: |
+            app/build/reports/lint-results-debug.*
+            lint.log
+          retention-days: 7

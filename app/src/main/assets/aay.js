@@ -2550,6 +2550,39 @@
   // plays but the picture is stuck (black), seek to the current position: that restarts the
   // video decoder without stopping the sound for more than a moment.
   var pipTimer = 0, pipLast = null, pipFixAt = 0;
+  /* PiP display check: the decoder can keep producing frames into a surface Android no longer
+   * shows (black PiP while the sound and frame counter run). One requestVideoFrameCallback per
+   * check, never more than one outstanding, tells whether a frame was actually composited. */
+  var pipShow = { pending: false, src: null, handle: 0, framesAtRequest: -1, misses: 0 };
+  function pipShowReset() {
+    if (pipShow.pending && pipShow.src && typeof pipShow.src.cancelVideoFrameCallback === 'function')
+      try { pipShow.src.cancelVideoFrameCallback(pipShow.handle); } catch (e) {}
+    pipShow.pending = false; pipShow.src = null; pipShow.handle = 0; pipShow.framesAtRequest = -1; pipShow.misses = 0;
+  }
+  function pipShowCheck(v, i) {
+    if (!A.inPip || v.paused || typeof v.requestVideoFrameCallback !== 'function' || i.frames < 0) { pipShowReset(); return false; }
+    if (pipShow.src !== v) pipShowReset();
+    if (pipShow.pending) {
+      // Decoded on, nothing composited since the request: the picture is not reaching the window.
+      if (i.frames > pipShow.framesAtRequest + 2) pipShow.misses++;
+      return pipShow.misses >= 2;
+    }
+    pipShow.pending = true; pipShow.src = v; pipShow.framesAtRequest = i.frames;
+    try {
+      pipShow.handle = v.requestVideoFrameCallback(function () {
+        if (pipShow.src !== v) return;
+        pipShow.pending = false; pipShow.misses = 0;
+      });
+    } catch (e) { pipShow.pending = false; }
+    return false;
+  }
+  // Rebuild the video's compositing layer (forces Chromium to re-attach its output) and refit.
+  function rebuildVideoLayer(v) {
+    try { v.style.setProperty('transform', 'translateZ(0)', 'important'); } catch (e) {}
+    setTimeout(function () { try { v.style.removeProperty('transform'); } catch (e) {} repaintVideo(v); }, 60);
+    refitAt = 0;
+    refitSmall(v);
+  }
   var smallVideo = null, smallRoute = '';
   // YouTube may replace the video/decoder on Next without leaving mini or PiP.
   // A new decoder needs the same viewport treatment as the original one.
@@ -2638,6 +2671,17 @@
         console.log('[aay] pip: restarting the picture');
         try { v.currentTime = v.currentTime; } catch (e) {}
         repaintVideo(v);
+      }
+    }
+    if (pipShowCheck(v, i)) {
+      var t = Date.now();
+      console.log('[aay] pip: frames decoded but not displayed (' + i.text + ')');
+      if (t - pipFixAt > 6000) {
+        pipFixAt = t;
+        perf.paintRecoveries++;
+        console.log('[aay] pip: rebuilding the video layer');
+        pipShowReset();
+        rebuildVideoLayer(v);
       }
     }
     pipLast = i;
@@ -2915,8 +2959,8 @@
     document.documentElement.classList.toggle('aay-mini', !!A.isMini && !A.inPip);
     document.documentElement.classList.toggle('aay-pip', !!A.inPip);
     // Clear YouTube's cached video dimensions when Android resizes into PiP.
-    if (on && !pipTimer) { pipLast = null; pipFixAt = 0; pipTimer = setInterval(pipCheck, 2000); }
-    if (!on && pipTimer) { clearInterval(pipTimer); pipTimer = 0; pipLast = null; }
+    if (on && !pipTimer) { pipLast = null; pipFixAt = 0; pipShowReset(); pipTimer = setInterval(pipCheck, 2000); }
+    if (!on && pipTimer) { clearInterval(pipTimer); pipTimer = 0; pipLast = null; pipShowReset(); }
     if (on) {
       document.documentElement.classList.remove('aay-fit');
       // Recalculate YouTube's internal player size after native WebView resizes.
