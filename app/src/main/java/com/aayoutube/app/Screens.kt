@@ -254,7 +254,7 @@ fun AppRoot(activity: MainActivity) {
     }
     // Keep the departing settings panel mounted until its fade-out completes.
     var lastPanel by remember { mutableStateOf(Tab.Settings) }
-    val phoneDisplay = (activity.display?.displayId ?: android.view.Display.DEFAULT_DISPLAY) ==
+    val phoneDisplay = DisplayCompat.displayId(activity) ==
         android.view.Display.DEFAULT_DISPLAY
     var showInstallHelp by remember {
         mutableStateOf(phoneDisplay && AndroidAutoInstallHelp.shouldPrompt(context, BuildConfig.VERSION_CODE))
@@ -289,7 +289,7 @@ fun AppRoot(activity: MainActivity) {
     // Position reports arrive every ~1.4 s while playing: the app screen recomposes only when
     // something else changes (play state, video, buffering...). Position readers collect it themselves.
     val snapFlow = remember { WebHost.snapshot.map { it.withoutPosition() }.distinctUntilChanged() }
-    val snap by snapFlow.collectAsState(WebHost.snapshot.value.withoutPosition())
+    val snap by snapFlow.collectAsState(remember { WebHost.snapshot.value.withoutPosition() })
     val sharedPlayerMode by WebHost.mode.collectAsState()
     val localPhoneMode by BrowseHost.phoneMode.collectAsState()
     val playerMode = if ((projectedToCar || audioRetained) && !onCar) localPhoneMode else sharedPlayerMode
@@ -589,13 +589,14 @@ fun AppRoot(activity: MainActivity) {
                         enabled = canLyrics,
                         tint = if (canLyrics && lyricsShown) MaterialTheme.colorScheme.primary else null,
                     )
-                    if (VideoFitPolicy.buttonShown(filled = landFill, playing = snap.playing))
-                    BarIcon(Icons.Filled.AspectRatio, VideoFitPolicy.label(flags.videoFit), size,
-                        onClick = {
-                            Features.update { it.copy(videoFit = VideoFitPolicy.next(it.videoFit)) }
-                            topMenuEpoch++
-                        },
-                        tint = if (VideoFitPolicy.normalize(flags.videoFit) != "fit") MaterialTheme.colorScheme.primary else null)
+                    if (VideoFitPolicy.buttonShown(filled = landFill, playing = snap.playing)) {
+                        BarIcon(Icons.Filled.AspectRatio, VideoFitPolicy.label(flags.videoFit), size,
+                            onClick = {
+                                Features.update { it.copy(videoFit = VideoFitPolicy.next(it.videoFit)) }
+                                topMenuEpoch++
+                            },
+                            tint = if (VideoFitPolicy.normalize(flags.videoFit) != "fit") MaterialTheme.colorScheme.primary else null)
+                    }
                     Box(Modifier.size(size.button), contentAlignment = Alignment.Center) {
                         BarIcon(Icons.Filled.Settings, "Settings", size,
                             onClick = { tab = Tab.Settings.ordinal; topMenuEpoch++ })
@@ -699,7 +700,7 @@ fun WebPane(modifier: Modifier = Modifier, bottomInset: androidx.compose.ui.unit
     // Position-free: play state, video and buffering recompose the pane; position reports do not
     // (only LiveProgressLine reads them).
     val snapFlow = remember { WebHost.snapshot.map { it.withoutPosition() }.distinctUntilChanged() }
-    val snap by snapFlow.collectAsState(WebHost.snapshot.value.withoutPosition())
+    val snap by snapFlow.collectAsState(remember { WebHost.snapshot.value.withoutPosition() })
     val browseOn by BrowseHost.created.collectAsState()
     val browseRevision by BrowseHost.revision.collectAsState()
     val onCar by WebHost.carScreen.collectAsState()

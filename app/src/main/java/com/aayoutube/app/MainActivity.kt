@@ -76,7 +76,7 @@ class MainActivity : ComponentActivity() {
 
     @Suppress("UNUSED_PARAMETER")
     private fun logCarActivityEntry(event: String, launch: Intent?) {
-        val displayId = display?.displayId ?: android.view.Display.DEFAULT_DISPLAY
+        val displayId = DisplayCompat.displayId(this)
         val carDisplay = displayId != android.view.Display.DEFAULT_DISPLAY
         // Never record URI or search text.
         AppLog.add("CAR", "Video activity $event: display=$displayId carDisplay=$carDisplay")

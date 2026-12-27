@@ -1,5 +1,6 @@
 package com.googlevideo.sabr.datasource
 
+import androidx.media3.common.util.UnstableApi
 import com.googlevideo.sabr.logging.SabrLogger
 import com.googlevideo.sabr.logging.d
 import com.googlevideo.sabr.logging.w
@@ -20,6 +21,7 @@ import video_streaming.VideoPlaybackAbrRequestOuterClass
  * The companion Python script described in the docs listens for POST requests and writes the raw
  * segment bytes to disk where they can be inspected with external tooling.
  */
+@androidx.annotation.OptIn(markerClass = [UnstableApi::class])
 class SabrSegmentDumper(
     private val baseUrl: HttpUrl,
     private val callFactory: Call.Factory,

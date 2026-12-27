@@ -2577,7 +2577,7 @@
     return false;
   }
   // Rebuild the video's compositing layer (forces Chromium to re-attach its output) and refit.
-  function rebuildVideoLayer(v) {
+  function refreshVideoCompositing(v) {
     try { v.style.setProperty('transform', 'translateZ(0)', 'important'); } catch (e) {}
     setTimeout(function () { try { v.style.removeProperty('transform'); } catch (e) {} repaintVideo(v); }, 60);
     refitAt = 0;
@@ -2679,9 +2679,9 @@
       if (t - pipFixAt > 6000) {
         pipFixAt = t;
         perf.paintRecoveries++;
-        console.log('[aay] pip: rebuilding the video layer');
+        console.log('[aay] pip: refreshing video compositing (video stays visible)');
         pipShowReset();
-        rebuildVideoLayer(v);
+        refreshVideoCompositing(v);
       }
     }
     pipLast = i;

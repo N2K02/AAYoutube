@@ -56,7 +56,7 @@ open class BrowseSession(private val onSelected: () -> Unit = {}) {
     }
 
     fun attach(context: Context): WebView {
-        val displayId = runCatching { context.display?.displayId }.getOrNull() ?: android.view.Display.DEFAULT_DISPLAY
+        val displayId = DisplayCompat.displayId(context)
         if (web != null && browseDisplayId != displayId) {
             val previous = web!!
             val address = previous.url?.takeIf(WebHost::isSafePageUrl)

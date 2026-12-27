@@ -410,8 +410,7 @@ object WebHost {
 
     private var bridgeToken = ""
 
-    private fun displayId(context: Context): Int? =
-        runCatching { context.display?.displayId }.getOrNull()
+    private fun displayId(context: Context): Int? = DisplayCompat.displayIdOrNull(context)
 
     private fun ensureWeb(baseContext: Context = app): WebView {
         web?.let { return it }
