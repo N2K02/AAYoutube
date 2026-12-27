@@ -410,8 +410,7 @@ object WebHost {
 
     private var bridgeToken = ""
 
-    private fun displayId(context: Context): Int? =
-        runCatching { context.display?.displayId }.getOrNull()
+    private fun displayId(context: Context): Int? = DisplayCompat.displayIdOrNull(context)
 
     private fun ensureWeb(baseContext: Context = app): WebView {
         web?.let { return it }
@@ -2044,8 +2043,10 @@ object WebHost {
                 AppLog.add("MEDIA", "Ignored stale video report after watch navigation")
                 return@post
             }
+            // Visible too: a mini-player quality switch paused the video and our own audio tail
+            // was taken for another app's media (held playback, several Play taps needed).
             qualityReloadUntil = if (!s.playing && !s.userPaused && !s.ended && !webNativeMarker &&
-                s.id.isNotBlank() && qualityReloadMs > 0L && !shown && !inPip.value && !carShown)
+                s.id.isNotBlank() && qualityReloadMs > 0L)
                 SystemClock.elapsedRealtime() + qualityReloadMs else 0L
             // Native audio (experimental): the web's metadata with the native clock while it owns.
             publish(NativePlayback.mergeWebState(s, webNativeMarker))

@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Article
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.SkipNext
@@ -254,7 +255,7 @@ fun AppRoot(activity: MainActivity) {
     }
     // Keep the departing settings panel mounted until its fade-out completes.
     var lastPanel by remember { mutableStateOf(Tab.Settings) }
-    val phoneDisplay = (activity.display?.displayId ?: android.view.Display.DEFAULT_DISPLAY) ==
+    val phoneDisplay = DisplayCompat.displayId(activity) ==
         android.view.Display.DEFAULT_DISPLAY
     var showInstallHelp by remember {
         mutableStateOf(phoneDisplay && AndroidAutoInstallHelp.shouldPrompt(context, BuildConfig.VERSION_CODE))
@@ -289,7 +290,7 @@ fun AppRoot(activity: MainActivity) {
     // Position reports arrive every ~1.4 s while playing: the app screen recomposes only when
     // something else changes (play state, video, buffering...). Position readers collect it themselves.
     val snapFlow = remember { WebHost.snapshot.map { it.withoutPosition() }.distinctUntilChanged() }
-    val snap by snapFlow.collectAsState(WebHost.snapshot.value.withoutPosition())
+    val snap by snapFlow.collectAsState(remember { WebHost.snapshot.value.withoutPosition() })
     val sharedPlayerMode by WebHost.mode.collectAsState()
     val localPhoneMode by BrowseHost.phoneMode.collectAsState()
     val playerMode = if ((projectedToCar || audioRetained) && !onCar) localPhoneMode else sharedPlayerMode
@@ -589,13 +590,14 @@ fun AppRoot(activity: MainActivity) {
                         enabled = canLyrics,
                         tint = if (canLyrics && lyricsShown) MaterialTheme.colorScheme.primary else null,
                     )
-                    if (VideoFitPolicy.buttonShown(filled = landFill, playing = snap.playing))
-                    BarIcon(Icons.Filled.AspectRatio, VideoFitPolicy.label(flags.videoFit), size,
-                        onClick = {
-                            Features.update { it.copy(videoFit = VideoFitPolicy.next(it.videoFit)) }
-                            topMenuEpoch++
-                        },
-                        tint = if (VideoFitPolicy.normalize(flags.videoFit) != "fit") MaterialTheme.colorScheme.primary else null)
+                    if (VideoFitPolicy.buttonShown(filled = landFill, playing = snap.playing)) {
+                        BarIcon(Icons.Filled.AspectRatio, VideoFitPolicy.label(flags.videoFit), size,
+                            onClick = {
+                                Features.update { it.copy(videoFit = VideoFitPolicy.next(it.videoFit)) }
+                                topMenuEpoch++
+                            },
+                            tint = if (VideoFitPolicy.normalize(flags.videoFit) != "fit") MaterialTheme.colorScheme.primary else null)
+                    }
                     Box(Modifier.size(size.button), contentAlignment = Alignment.Center) {
                         BarIcon(Icons.Filled.Settings, "Settings", size,
                             onClick = { tab = Tab.Settings.ordinal; topMenuEpoch++ })
@@ -699,7 +701,7 @@ fun WebPane(modifier: Modifier = Modifier, bottomInset: androidx.compose.ui.unit
     // Position-free: play state, video and buffering recompose the pane; position reports do not
     // (only LiveProgressLine reads them).
     val snapFlow = remember { WebHost.snapshot.map { it.withoutPosition() }.distinctUntilChanged() }
-    val snap by snapFlow.collectAsState(WebHost.snapshot.value.withoutPosition())
+    val snap by snapFlow.collectAsState(remember { WebHost.snapshot.value.withoutPosition() })
     val browseOn by BrowseHost.created.collectAsState()
     val browseRevision by BrowseHost.revision.collectAsState()
     val onCar by WebHost.carScreen.collectAsState()
@@ -1009,6 +1011,8 @@ private fun AAYoutubeSettingsMenu(
     onSelect: (Tab) -> Unit,
 ) {
     val updateStatus = LiveUpdater.controllerOrNull?.status?.collectAsState()?.value
+    val context = LocalContext.current
+    val webView = remember { WebViewHealth.report(context) }
     Column(Modifier.fillMaxSize()) {
         // No bottom bar: system Back returns to the video, Quit is on the floating rail.
         Column(
@@ -1022,6 +1026,7 @@ private fun AAYoutubeSettingsMenu(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 16.dp, top = 6.dp, bottom = 12.dp),
             )
+            if (webView.needsAction) WebViewHealthCard(webView)
             listOf(Tab.Features, Tab.SleepTimer, Tab.NativeAudio, Tab.InstallationHelp, Tab.Lyrics, Tab.Info, Tab.Update).forEach { destination ->
                 if (destination == Tab.Update) HorizontalDivider()
                 ListItem(
@@ -1042,6 +1047,10 @@ private fun AAYoutubeSettingsMenu(
                     },
                     leadingContent = { Icon(destination.icon, contentDescription = null) },
                     trailingContent = {
+                        if (destination == Tab.Info && webView.needsAction) {
+                            Icon(Icons.Filled.Warning, contentDescription = "WebView needs an update",
+                                tint = MaterialTheme.colorScheme.error)
+                        }
                         if (destination == Tab.Update) {
                             if (updateStatus != null)
                                 dev.n2k02.updater.N2K02UpdateBadge(updateStatus)
@@ -1328,6 +1337,37 @@ fun UpdatePage() {
 
 // ---------------------------------------------------------------------------- info
 
+/** WebView status with an "Update WebView" button (stable Google WebView in the Play Store). */
+@Composable
+private fun WebViewHealthCard(report: WebViewHealthPolicy.Report) {
+    val context = LocalContext.current
+    val warn = report.needsAction
+    Card(
+        Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = if (warn) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainer,
+        ),
+    ) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(
+                    if (warn) Icons.Filled.Warning else Icons.Filled.Info, contentDescription = null,
+                    tint = if (warn) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.primary,
+                )
+                Text(WebViewHealthPolicy.headline(report), style = MaterialTheme.typography.titleMedium)
+            }
+            Text(
+                WebViewHealthPolicy.detail(report),
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (warn) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            androidx.compose.material3.FilledTonalButton(onClick = { WebViewHealth.openStore(context) }) {
+                Text("Update WebView")
+            }
+        }
+    }
+}
+
 @Composable
 fun InfoPage() {
     val context = LocalContext.current
@@ -1353,6 +1393,9 @@ fun InfoPage() {
             }
         }
 
+
+        // Installed WebView: current or not, with a shortcut to the stable Play Store page.
+        WebViewHealthCard(remember { WebViewHealth.report(context) })
 
         // What the app runs on: device, WebView and library versions.
         val groups = remember { Versions.collect(context) }

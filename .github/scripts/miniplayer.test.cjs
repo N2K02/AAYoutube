@@ -2842,3 +2842,81 @@ test('contradictory frame estimates and hidden samples never drive drop throttli
   p.advance(30000); p.runIntervals();
   assert.equal(p.perfReports.at(-1).dropPolicyPct,-1);
 });
+
+test('PiP: frames decoded but never composited rebuild the video layer once (black PiP)', () => {
+  const p = playerPage();
+  let frames = 100, t = 10, requests = 0;
+  p.video.paused = false;
+  p.video.getVideoPlaybackQuality = () => ({ totalVideoFrames: frames, droppedVideoFrames: 0 });
+  Object.defineProperty(p.video, 'currentTime', { get: () => t, set: () => {}, configurable: true });
+  p.video.requestVideoFrameCallback = () => { requests++; return requests; }; // the compositor never presents
+  p.video.cancelVideoFrameCallback = () => {};
+  p.window.__aay.pip(true);
+  for (let k = 0; k < 4; k++) { frames += 50; t += 2; p.runIntervals(); }
+  // One request, two missed checks -> rebuild, then a fresh single request: never a pile-up.
+  assert.equal(requests, 2, 'one outstanding frame callback at a time');
+  assert.equal(p.window.__aay.perf().paintRecoveries, 1, 'video layer rebuilt once (6 s cooldown)');
+  p.flush();
+});
+
+test('PiP: composited frames never trigger a rebuild', () => {
+  const p = playerPage();
+  let frames = 100, t = 10, requests = 0;
+  p.video.paused = false;
+  p.video.getVideoPlaybackQuality = () => ({ totalVideoFrames: frames, droppedVideoFrames: 0 });
+  Object.defineProperty(p.video, 'currentTime', { get: () => t, set: () => {}, configurable: true });
+  p.video.requestVideoFrameCallback = (cb) => { requests++; cb(0, { presentedFrames: requests }); return requests; };
+  p.window.__aay.pip(true);
+  const before = p.window.__aay.perf().paintRecoveries;
+  for (let k = 0; k < 6; k++) { frames += 50; t += 2; p.runIntervals(); }
+  assert.equal(p.window.__aay.perf().paintRecoveries, before);
+  assert.ok(requests >= 5, 'checked every interval');
+});
+
+test('mini player: the watch-page placeholder never covers the video (black mini player)', () => {
+  const p = playerPage({ dom: watchPageDom() });
+  p.flush();
+  p.window.__aay.mini(true);
+  const n = p.domNodes;
+  assert.equal(n.placeholder.classList.contains('aay-small-off'), true, 'placeholder made invisible');
+  assert.equal(n.container.classList.contains('aay-small-off'), false, 'player container keeps the video');
+  assert.equal(n.moviePlayer.classList.contains('aay-small-off'), false);
+  const css = p.styleElements.map((s) => s.textContent || '').join('');
+  assert.match(css, /html\.aay-video-only \.aay-small-off,html\.aay-video-only \.aay-small-cover\{visibility:hidden!important/);
+  p.window.__aay.mini(false);
+  p.flush();
+  assert.equal(n.placeholder.classList.contains('aay-small-off'), false, 'full player restores the page');
+});
+
+test('PiP: a page element covering the video centre is hidden, the player itself never', () => {
+  const p = playerPage({ dom: watchPageDom() });
+  p.flush();
+  const n = p.domNodes;
+  let hit = n.watch;
+  p.document.elementFromPoint = () => hit;
+  p.window.__aay.pip(true);
+  p.runIntervals();
+  assert.equal(n.watch.classList.contains('aay-small-cover'), true);
+  assert.equal(p.window.__aay.perf().smallCovers >= 1, true);
+  hit = n.videoBox; // YouTube's own overlays inside the player stay untouched
+  n.watch.classList.remove('aay-small-cover');
+  p.video.closest = () => n.moviePlayer;
+  p.runIntervals();
+  assert.equal(n.videoBox.classList.contains('aay-small-cover'), false);
+  assert.equal(n.watch.classList.contains('aay-small-cover'), false);
+  p.window.__aay.pip(false);
+  p.flush();
+});
+
+test('foreground quality source reload (mini player) also defers other-media judgement', () => {
+  const other = { active: true };
+  const p = playerPage({quality: true, currentQuality: 'hd720', cfg:{backgroundPlay:true, preferredQuality:'hd720'}, otherMedia:other});
+  p.flush();
+  p.runIntervals(); p.flush();
+  const before = p.qualityCalls.length;
+  p.window.__aay.config({preferredQuality:'medium'}); p.runIntervals(); p.flush();
+  assert.ok(p.qualityCalls.length > before, 'quality changed while visible');
+  p.video.paused = true; p.video.readyState = 1; p.video.trigger('emptied');
+  p.advance(1000); p.window.__aay.checkBackgroundPlayback(); p.flush();
+  assert.ok(p.stateReports.at(-1).qualityReloadMs > 0, 'source reload reported to native');
+});
