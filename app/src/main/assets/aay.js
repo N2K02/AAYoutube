@@ -222,7 +222,7 @@
   }
   var A = window.__aay = { H: {}, isBg: false, isCar: !!window.__AAY_CAR, audioOnly: !!window.__AAY_AUDIO_ONLY && !BROWSE, isLand: false };
   // Bounded, aggregated counters only: no page content, URLs or video identifiers.
-  var perf = { ticks: 0, tickMs: 0, mutations: 0, sourceLoads: 0,
+  var perf = { ticks: 0, tickMs: 0, mutations: 0, sourceLoads: 0, smallCovers: 0,
     layoutChanges: 0, refits: 0, paintRecoveries: 0, longTasks: 0, lastAt: Date.now(),
     lastFrames: -1, lastDropped: -1, dupReports: 0, stalls: 0, stallMs: 0, stallAt: 0,
     lastClock: -1, lastClockSrc: null, rvfcTotal: -1, rvfcPrev: -1,
@@ -979,7 +979,11 @@
     'html.aay-video-only .ytp-cards-teaser,html.aay-video-only .ytp-endscreen-content{' +
     'display:none!important}' +
     'html.aay-fit:not(.aay-video-only) video.html5-main-video{left:0!important;top:0!important;' +
-    'width:100%!important;height:100%!important;object-fit:contain!important}';
+    'width:100%!important;height:100%!important;object-fit:contain!important}' +
+    // A wrapper without the video (YouTube's .player-placeholder) would otherwise become a
+    // full-screen black box ABOVE the video: Chromium culls the hidden video (black, dropped frames).
+    'html.aay-video-only .aay-small-off,html.aay-video-only .aay-small-cover{visibility:hidden!important;' +
+    'background:transparent!important;z-index:auto!important;pointer-events:none!important}';
   var CSS_COMMENTS =
     'ytm-comments-entry-point-header-renderer,ytm-comment-section-renderer,' +
     'ytm-item-section-renderer[section-identifier="comments-entry-point"],' +
@@ -2660,6 +2664,7 @@
     if ((A.isMini || A.inPip) && !document.documentElement.classList.contains('aay-video-only'))
       document.documentElement.classList.add('aay-video-only');
     if ((A.isMini || A.inPip) && !smallFits(v)) refitSmall(v);
+    if (A.isMini || A.inPip) smallGuard(v);
     syncPlayerState();
     var i = videoInfo(v);
     if (pipLast && !v.paused && i.t > pipLast.t + 0.5 && i.frames >= 0 && i.frames === pipLast.frames) {
@@ -2710,6 +2715,42 @@
   }
   var lifted = [];
   function liftAncestors(v, on) { lifted = lift(lifted, v, on); }
+
+  // Mini player / PiP: only the wrappers holding the video may fill the window. Others (a
+  // placeholder, a second player) are made invisible, and anything else found covering the
+  // video centre is hidden too. Videos inside always stay visible (visibility:visible).
+  var SMALL_WRAPPERS = '#player-container-id,.player-container,#player-container,ytm-watch-player,' +
+    'ytm-player,ytm-player-component,ytm-player-container,.player-size,.player-placeholder';
+  var smallCoverLogged = '';
+  function smallGuard(v) {
+    var list = document.querySelectorAll('.aay-small-off,.aay-small-cover');
+    for (var i = 0; i < list.length; i++) {
+      if (!v || list[i].classList.contains('aay-small-cover') || list[i].contains(v)) {
+        list[i].classList.remove('aay-small-off'); list[i].classList.remove('aay-small-cover');
+      }
+    }
+    if (!v) { smallCoverLogged = ''; return 0; }
+    var off = 0, wrappers = document.querySelectorAll(SMALL_WRAPPERS);
+    for (var j = 0; j < wrappers.length; j++) {
+      var w = wrappers[j];
+      if (w && w.classList && w !== v && !w.contains(v)) { mark(w, 'aay-small-off', true); off++; }
+    }
+    return off + smallCover(v);
+  }
+  function smallCover(v) {
+    if (typeof document.elementFromPoint !== 'function') return 0;
+    var r = v.getBoundingClientRect();
+    if (!(r.width > 0 && r.height > 0)) return 0;
+    var hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    var player = (v.closest && v.closest('.html5-video-player')) || null;
+    if (!hit || hit === v || (hit.contains && hit.contains(v)) || (player && player.contains(hit))) return 0;
+    var name = (hit.tagName || '?') + (hit.id ? '#' + hit.id : '') +
+      (typeof hit.className === 'string' && hit.className ? '.' + hit.className.trim().split(/\s+/).slice(0, 3).join('.') : '');
+    if (smallCoverLogged !== name) { smallCoverLogged = name; console.log('[aay] small video covered by ' + name + ': hiding it'); }
+    perf.smallCovers++;
+    mark(hit, 'aay-small-cover', true);
+    return 1;
+  }
 
   // Car screen: the video fills the screen on a watch page (not in the mini player).
   var carOn = false, carBox = null, carLifted = [], carVideo = null, carGuarded = -1, carMenuVideo = null;
@@ -2954,6 +2995,7 @@
     perf.layoutChanges++;
     var revision = ++layoutRevision;
     liftAncestors(getVideo(), on);
+    smallGuard(on ? getVideo() : null);
     if (!on) { smallVideo = null; smallRoute = ''; }
     document.documentElement.classList.toggle('aay-video-only', on);
     document.documentElement.classList.toggle('aay-mini', !!A.isMini && !A.inPip);

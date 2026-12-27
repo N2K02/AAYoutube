@@ -2872,3 +2872,38 @@ test('PiP: composited frames never trigger a rebuild', () => {
   assert.equal(p.window.__aay.perf().paintRecoveries, before);
   assert.ok(requests >= 5, 'checked every interval');
 });
+
+test('mini player: the watch-page placeholder never covers the video (black mini player)', () => {
+  const p = playerPage({ dom: watchPageDom() });
+  p.flush();
+  p.window.__aay.mini(true);
+  const n = p.domNodes;
+  assert.equal(n.placeholder.classList.contains('aay-small-off'), true, 'placeholder made invisible');
+  assert.equal(n.container.classList.contains('aay-small-off'), false, 'player container keeps the video');
+  assert.equal(n.moviePlayer.classList.contains('aay-small-off'), false);
+  const css = p.styleElements.map((s) => s.textContent || '').join('');
+  assert.match(css, /html\.aay-video-only \.aay-small-off,html\.aay-video-only \.aay-small-cover\{visibility:hidden!important/);
+  p.window.__aay.mini(false);
+  p.flush();
+  assert.equal(n.placeholder.classList.contains('aay-small-off'), false, 'full player restores the page');
+});
+
+test('PiP: a page element covering the video centre is hidden, the player itself never', () => {
+  const p = playerPage({ dom: watchPageDom() });
+  p.flush();
+  const n = p.domNodes;
+  let hit = n.watch;
+  p.document.elementFromPoint = () => hit;
+  p.window.__aay.pip(true);
+  p.runIntervals();
+  assert.equal(n.watch.classList.contains('aay-small-cover'), true);
+  assert.equal(p.window.__aay.perf().smallCovers >= 1, true);
+  hit = n.videoBox; // YouTube's own overlays inside the player stay untouched
+  n.watch.classList.remove('aay-small-cover');
+  p.video.closest = () => n.moviePlayer;
+  p.runIntervals();
+  assert.equal(n.videoBox.classList.contains('aay-small-cover'), false);
+  assert.equal(n.watch.classList.contains('aay-small-cover'), false);
+  p.window.__aay.pip(false);
+  p.flush();
+});
