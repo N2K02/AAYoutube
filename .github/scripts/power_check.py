@@ -141,11 +141,11 @@ def use(label, apk):
     shell(f"am start -W -a android.intent.action.VIEW -d '{URL}' -n {PACKAGE}/.MainActivity")
     time.sleep(15)
     try:
-        wait_for("the video plays", start_video, 90, 4)
+        wait_for("the video plays", start_video, 60, 4)
     except CheckFailed:
         screenshot(f"{label}-not-playing")
         print("screen:", on_screen())
-        print("asked for:", json.dumps(standin.Handler.seen))
+        standin.explain(PACKAGE)
         print(shell("logcat -d | grep -E 'AAYouTube' | tail -60", check=False))
         raise
     time.sleep(25)

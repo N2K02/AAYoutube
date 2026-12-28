@@ -35,9 +35,19 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     files = {}
     seen = {}
+    refused = []
 
     def log_message(self, *args):
         pass
+
+    def setup(self):
+        try:
+            self.request.settimeout(20)
+            self.request.do_handshake()
+        except OSError as error:  # shown when the page does not load
+            Handler.refused.append(f"{type(error).__name__}: {error}"[:160])
+            raise
+        super().setup()
 
     def answer(self, body, kind, status=200, extra=()):
         self.send_response(status)
@@ -138,3 +148,19 @@ def send_here(package):
       ip6tables -I OUTPUT -p tcp --dport 443 {owner} -j REJECT
       ip6tables -I OUTPUT -p udp --dport 443 {owner} -j REJECT
     """)
+
+
+def explain(package):
+    """Why the page did not load."""
+    print("asked for:", json.dumps(Handler.seen))
+    print("refused:", len(Handler.refused), sorted(set(Handler.refused))[:6])
+    uid = re.search(r"uid:(\d+)", shell(f"pm list packages -U {package}")).group(1)
+    print(shell(f"""
+      iptables -t nat -L OUTPUT -v -n; iptables -L OUTPUT -v -n | head; ip6tables -L OUTPUT -v -n | head -8
+      P=$(pidof {package} | cut -d' ' -f1)
+      for N in 1 $(pidof zygote64) $P; do
+        echo "pid $N"; nsenter --mount=/proc/$N/ns/mnt -- /bin/sh -c 'ls -d /apex/com.android.conscrypt*/cacerts* /system/etc/security/*; ls /apex/com.android.conscrypt/cacerts | wc -l; ls -lZ /apex/com.android.conscrypt/cacerts | tail -2; ls /data/local/tmp/*.0'
+      done
+      su {uid} curl -sv -o /dev/null --max-time 10 https://m.youtube.com/ 2>&1 | tail -15
+      logcat -d | grep -iE 'chromium|cr_|ssl|avc: ' | tail -30
+    """, check=False))
