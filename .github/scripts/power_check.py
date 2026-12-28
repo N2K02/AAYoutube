@@ -14,7 +14,7 @@ import sys
 import time
 
 import standin
-from emulator import OUT, CheckFailed, become_root, install, nodes, screenshot, shell, tap, texts, wait_for
+from emulator import OUT, CheckFailed, adb, become_root, install, nodes, screenshot, shell, tap, texts, wait_for
 
 PACKAGE = "com.aayoutube.app"
 URL = "https://m.youtube.com/watch?v=standin0001"
@@ -91,6 +91,21 @@ def playing():
     return "PLAYING" in state or state == "3"
 
 
+def picture_after_return():
+    """Seconds until the video is seen again: the stand-in's test picture has many colours, black has one."""
+    start = time.time()
+    while time.time() - start < 15:
+        raw = adb("exec-out", "screencap", binary=True)
+        width = int.from_bytes(raw[0:4], "little")
+        rows = [raw[16 + 4 * width * y:16 + 4 * width * (y + 1)] for y in range(200, 700, 10)]
+        colours = {row[i:i + 3] for row in rows for i in range(0, len(row), 40)}
+        if len(colours) > 60:
+            print(f"  ok  the picture is back {time.time() - start:.1f} s after the screen came on", flush=True)
+            return
+        time.sleep(0.3)
+    raise CheckFailed("the picture did not come back after the screen was off")
+
+
 def on_screen(read=texts):
     """What can be read now; nothing while the page moves too much to be read."""
     try:
@@ -119,6 +134,7 @@ def open_lyrics(label):
     """The page holds still while paused, so the button can be found."""
     shell("input keyevent KEYCODE_MEDIA_PAUSE")
     time.sleep(3)
+    shell("input swipe 540 1900 540 1850 200")  # any touch shows the menu over the video
     try:
         # Before the first tap the button can already say "Hide lyrics": the last choice is remembered.
         _, x, y = wait_for("the lyrics button", lambda: next(
@@ -142,6 +158,11 @@ def use(label, apk):
     shell(f"pm grant {PACKAGE} android.permission.POST_NOTIFICATIONS", check=False)
     # A slow test machine makes the launcher answer late; its dialog would cover the app.
     shell("settings put global hide_error_dialogs 1; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; svc power stayon false; settings put system screen_off_timeout 1800000", check=False)
+    # The menu over the video stays, so that its lyrics button can be found.
+    data = f"/data/data/{PACKAGE}"
+    shell(f"""mkdir -p {data}/shared_prefs
+      echo '<map><int name="topMenuTimeoutSeconds" value="0" /></map>' > {data}/shared_prefs/aay_features.xml
+      chown -R $(stat -c %u:%g {data}) {data}/shared_prefs; restorecon -R {data}/shared_prefs""")
     # The first-start question is answered before a video plays: a playing page cannot be read.
     shell(f"am start -W -n {PACKAGE}/.MainActivity")
     time.sleep(6)
@@ -169,7 +190,7 @@ def use(label, apk):
     out["screen_off"] = measure("screen off, later")
     print("session:", session())
     shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")
-    time.sleep(2)
+    picture_after_return()
     screenshot(f"{label}-back-after-screen-off")
     time.sleep(8)
     if open_lyrics(label):

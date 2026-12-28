@@ -89,7 +89,7 @@ jobs:
           command -v ffmpeg >/dev/null || { sudo apt-get update -q; sudo apt-get install -yq ffmpeg; } >/dev/null
           gh release download "$POWER" --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --output "$RUNNER_TEMP/before.apk"
           AFTER=(); [ ! -f "$RUNNER_TEMP/app.apk" ] || AFTER=("after=$RUNNER_TEMP/app.apk")
-          python3 .github/scripts/power_check.py "${AFTER[@]}"
+          python3 .github/scripts/power_check.py "before=$RUNNER_TEMP/before.apk" "${AFTER[@]}"
       - name: Keep screenshots and log
         if: always()
         uses: actions/upload-artifact@v7
