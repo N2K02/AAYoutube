@@ -47,6 +47,17 @@ fun SleepTimerPage() {
         mutableStateOf(SleepTimerSettings.loadAmount(context, hours).toString())
     }
     val remaining by SleepTimer.remaining.collectAsState()
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { source, _ ->
+            SleepTimer.setWatched(source.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED))
+        }
+        lifecycle.addObserver(observer)
+        onDispose {
+            lifecycle.removeObserver(observer)
+            SleepTimer.setWatched(false)
+        }
+    }
     val duration = SleepTimerPolicy.durationMillis(amount.toLongOrNull() ?: 0L, hours)
     // Persist valid edits, including plus/minus and unit selection, without starting playback.
     LaunchedEffect(amount, hours) {

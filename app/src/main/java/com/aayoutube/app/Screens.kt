@@ -2,6 +2,10 @@
 
 package com.aayoutube.app
 
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
@@ -389,9 +393,19 @@ fun AppRoot(activity: MainActivity) {
 
     // Subscribe to the actual HTML video clock only while timed lines are visible.
     // A hidden/plain-text lyrics panel must not leave a 250 ms polling loop running.
-    DisposableEffect(lyricsOnScreen, snap.id, foundLyrics.lines.isNotEmpty()) {
-        WebHost.setLyricsTracking(lyricsOnScreen && foundLyrics.lines.isNotEmpty())
-        onDispose { WebHost.setLyricsTracking(false) }
+    // Nor may one left open on a locked phone: composition stands still then, so the
+    // lifecycle itself switches the clock off and on again.
+    val lyricsLifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lyricsOnScreen, snap.id, foundLyrics.lines.isNotEmpty(), lyricsLifecycle) {
+        val timed = lyricsOnScreen && foundLyrics.lines.isNotEmpty()
+        val observer = LifecycleEventObserver { source, _ ->
+            WebHost.setLyricsTracking(timed && source.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+        }
+        lyricsLifecycle.addObserver(observer) // reports the current state at once
+        onDispose {
+            lyricsLifecycle.removeObserver(observer)
+            WebHost.setLyricsTracking(false)
+        }
     }
 
     // Respond to PiP setting changes and avoid entering PiP from a settings screen.
@@ -1661,11 +1675,14 @@ private fun rememberLivePosition(snap: Snap, visible: Boolean): Long {
     var now by remember { mutableStateOf(android.os.SystemClock.elapsedRealtime()) }
     val seenAt = remember(snap) { android.os.SystemClock.elapsedRealtime() }
     // No clock while buffering: the position is not moving.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(snap.playing, snap.buffering, snap.id, visible) {
         if (!snap.playing || snap.buffering || !visible) return@LaunchedEffect
-        while (true) {
-            now = android.os.SystemClock.elapsedRealtime()
-            delay(500)
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                now = android.os.SystemClock.elapsedRealtime()
+                delay(500)
+            }
         }
     }
     val pos = if (snap.playing && !snap.buffering) snap.posMs + ((now - seenAt).coerceAtLeast(0) * snap.rate).toLong()

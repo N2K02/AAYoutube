@@ -26,6 +26,14 @@ internal class MediaUpdateGate {
         val atMs: Long,
     )
 
+    private companion object {
+        /**
+         * Android and Android Auto move the position on by themselves. A repeat only guards
+         * against a lost update; every real change or drift still goes out at once.
+         */
+        const val REFRESH_MS = 60_000L
+    }
+
     private var metadata: Metadata? = null
     private var playback: Playback? = null
 
@@ -49,7 +57,7 @@ internal class MediaUpdateGate {
             previous.speed != speed ||
             (speed == 0f && positionMs != previous.positionMs) ||
             (expected != null && abs(positionMs - expected) > 1_500L) ||
-            (speed > 0f && atMs - previous.atMs >= 10_000L)
+            (speed > 0f && atMs - previous.atMs >= REFRESH_MS)
 
         if (changed) playback = Playback(state, actions, positionMs, speed, atMs)
         return changed

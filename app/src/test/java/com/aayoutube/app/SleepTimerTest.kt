@@ -137,4 +137,19 @@ class SleepTimerTest {
         assertTrue(src("app/src/main/java/com/aayoutube/app/SleepTimerPage.kt").contains("Automatically quit AAYouTube"))
         assertFalse(manifest.contains("SleepTimerService"))
     }
+
+    @Test fun secondsTickOnlyWhileTheyAreWatched() {
+        assertEquals(1_000L, SleepTimerPolicy.nextTickMs(90_000, true))
+        assertEquals(400L, SleepTimerPolicy.nextTickMs(400, true))
+        // Unwatched: the next minute shown by the notification and chip, never past the end.
+        assertEquals(30_000L, SleepTimerPolicy.nextTickMs(90_000, false))
+        assertEquals(60_000L, SleepTimerPolicy.nextTickMs(120_000, false))
+        assertEquals(60_000L, SleepTimerPolicy.nextTickMs(60_000, false))
+        assertEquals(400L, SleepTimerPolicy.nextTickMs(400, false))
+        var left = 15 * 60_000L
+        var ticks = 0
+        while (left > 0) { left -= SleepTimerPolicy.nextTickMs(left, false); ticks++ }
+        assertEquals(0L, left)
+        assertEquals(15, ticks)
+    }
 }

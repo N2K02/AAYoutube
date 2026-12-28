@@ -1013,6 +1013,10 @@
     'display:none!important}' +
     '*,*::before,*::after{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}' +
     '.shimmer,.ytm-shimmer,ytm-shimmer,.ytp-spinner-container .ytp-spinner-rotator{animation-duration:2s!important}';
+  // Nobody sees the page (screen off, app hidden, detached renderer): see markUnseen.
+  var CSS_UNSEEN =
+    'html.aay-unseen body,html.aay-unseen video{visibility:hidden!important}' +
+    'html.aay-unseen *,html.aay-unseen *::before,html.aay-unseen *::after{animation-play-state:paused!important}';
   // Suppress only the muted-autoplay prompt, not normal player volume controls.
   var CSS_UNMUTE =
     '.ytp-unmute,ytm-unmute-button,.ytmUnmuteButton,.ytp-unmute-button,' +
@@ -1137,7 +1141,7 @@
     root.classList.toggle('aay-vstretch', CFG.videoFit === 'stretch');
   }
   function applyCss() {
-    var css = CSS_PIP + CSS_CAR + CSS_CAR_GUARD + CSS_UNMUTE + CSS_VFIT + CSS_EFFECTS +
+    var css = CSS_PIP + CSS_CAR + CSS_CAR_GUARD + CSS_UNMUTE + CSS_VFIT + CSS_EFFECTS + CSS_UNSEEN +
       // CSS geometry, not data: SVG URLs (which may be blocked by the page's CSP).
       'html.aay-center-transport .aay-center-relative {position:relative!important;}' +
       'html.aay-center-transport .aay-center-control > * {visibility:hidden!important;}' +
@@ -2135,6 +2139,7 @@
   function refreshPageObserver() {
     if (!pageObserver || !document.documentElement) return;
     var hidden = pageHidden();
+    markUnseen(hidden && A.isBg);
     if (hidden && pageObserved) {
       pageObserver.disconnect(); pageObserved = false;
       if (!hiddenTickTimer) hiddenTickTimer = setInterval(schedTick, 12000);
@@ -2145,6 +2150,16 @@
     }
   }
   A.pageObserved = function () { return pageObserved; };
+  /* The WebView must look visible to Chromium for background play, so Chromium keeps drawing the
+   * page and its video for a screen that is off. Hiding the page's content (its layout stays)
+   * leaves nothing to paint; sound is untouched. A touch proves that somebody sees the page. */
+  var unseen = false;
+  function markUnseen(on) {
+    if (on === unseen) return;
+    unseen = on;
+    document.documentElement.classList.toggle('aay-unseen', on);
+  }
+  window.addEventListener('pointerdown', function () { markUnseen(false); }, true);
 
   whenRoot(function () {
     pageObserver = new MutationObserver(function (records) {
@@ -2288,7 +2303,9 @@
   // Media-session snapshots are infrequent. A dedicated clock is necessary for
   // seeking, buffering and playback rate changes while lyrics are actually visible.
   // Never run this polling loop for the mini-browser or a hidden/plain-text panel.
-  var lyricClockTimer = 0, lastLyricKey = '';
+  // The app moves the position on by itself: a sample goes out when that would be wrong
+  // (seek, pause, speed, buffering) and otherwise every LYRIC_REPEAT_MS.
+  var lyricClockTimer = 0, lastLyricKey = '', lyricSent = null, LYRIC_REPEAT_MS = 2000, LYRIC_DRIFT_S = 0.12;
   function sendLyricClock() {
     if (!lyricClockTimer || BROWSE || !N || typeof N.lyricsTime !== 'function') return;
     var v = getVideo();
@@ -2299,6 +2316,11 @@
     var still = v.paused || v.ended || v.readyState < 3;
     var key = id + ':' + v.currentTime + ':' + (v.paused || v.ended) + ':' + (v.readyState < 3);
     if (still && key === lastLyricKey) return;
+    var now = Date.now(), rate = v.playbackRate || 1;
+    var due = lyricSent && lyricSent.at + (now - lyricSent.wall) / 1000 * rate;
+    if (!still && lyricSent && lyricSent.id === id && lyricSent.moving && lyricSent.rate === rate &&
+        now - lyricSent.wall < LYRIC_REPEAT_MS && Math.abs(v.currentTime - due) < LYRIC_DRIFT_S) return;
+    lyricSent = { id: id, at: v.currentTime, wall: now, rate: rate, moving: !still };
     lastLyricKey = key;
     N.lyricsTime(id, v.currentTime, !v.paused && !v.ended,
       v.readyState < 3, v.playbackRate || 1, BRIDGE_TOKEN);
@@ -2307,6 +2329,7 @@
     if (BROWSE) return;
     if (!on) {
       if (lyricClockTimer) { clearInterval(lyricClockTimer); lyricClockTimer = 0; }
+      lyricSent = null;
       return;
     }
     if (lyricClockTimer) return;
@@ -3126,7 +3149,8 @@
   /* Battery saver with the screen off / app hidden: nothing can show the video,
    * so drop it to 144p (lowest tier: least decoding while audio plays), enough for
    * the few seconds YouTube may play from that buffer after you return. Safeguards:
-   *  - only after 60 s hidden (checking a message never touches quality);
+   *  - only after 60 s hidden (checking a message never touches quality), or 20 s when
+   *    the screen was switched off, which is rarely undone within seconds;
    *  - only when the app reports it is not on screen (A.isBg: no visible activity,
    *    not PiP). Chromium's own hidden flag is NOT required: the WebView stays
    *    attached for background play, so Chromium can still report it visible and
@@ -3135,11 +3159,13 @@
    *  - the saved quality comes back the moment the app is visible again;
    *  - circuit breaker: if audio stalls after the switch, go back to the saved
    *    quality and do not try again in this session. */
-  var BG_SAVER_DELAY = 60000, BG_SAVER_QUALITY = 'tiny';
+  var BG_SAVER_DELAY = 60000, BG_SAVER_SCREEN_OFF_DELAY = 20000, BG_SAVER_QUALITY = 'tiny';
   // Only an already enabled background battery saver may react earlier under pressure.
   // Never change the visible player's quality or flip a saver already armed during a cool-down.
-  function bgSaverDelay() { return perfState.level >= 2 ? 20000 : perfState.level === 1 ? 30000 : BG_SAVER_DELAY; }
-  var bgSaver = { since: 0, timer: 0, switchedAt: 0, at: 0, pos: -1, broken: false, armed: false };
+  function bgSaverDelay() {
+    return perfState.level >= 2 || bgSaver.screenOff ? BG_SAVER_SCREEN_OFF_DELAY : perfState.level === 1 ? 30000 : BG_SAVER_DELAY;
+  }
+  var bgSaver = { screenOff: false, since: 0, timer: 0, switchedAt: 0, at: 0, pos: -1, broken: false, armed: false };
   function realHidden() {
     try { return Object.getOwnPropertyDescriptor(Document.prototype, 'hidden').get.call(document); }
     catch (e) { return false; }
@@ -3631,13 +3657,14 @@
       applyPreferredQuality();
     }, Math.max(0, bgSaverDelay() - (Date.now() - bgSaver.since)) + 500);
   }
-  A.setBg = function (on) {
+  A.setBg = function (on, screenOff) {
     var wasBg = A.isBg;
     A.isBg = !!on;
     if (!A.isBg && wasBg) startPhoneReturn();
     if (A.isBg) { phoneReturn = null; nativeReturnCap = null; }
     if (A.isBg && !wasBg) {
       bgSaver.since = Date.now();
+      bgSaver.screenOff = !!screenOff;
       armBgSaverTimer();
     } else if (!A.isBg) {
       clearTimeout(bgSaver.timer); bgSaver.timer = 0;

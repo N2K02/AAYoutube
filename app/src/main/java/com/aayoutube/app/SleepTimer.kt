@@ -29,6 +29,9 @@ internal object SleepTimerPolicy {
     fun remainingMillis(deadline: Long, now: Long): Long = (deadline - now).coerceAtLeast(0L)
     /** Rounded up so the notification never shows 0 minutes before expiry. */
     fun notificationMinutes(ms: Long?): Long? = ms?.takeIf { it > 0L }?.let { (it - 1L) / 60_000L + 1L }
+    /** Seconds only for somebody watching them; otherwise the shown minute changes once a minute. */
+    fun nextTickMs(leftMs: Long, watched: Boolean): Long =
+        if (watched) minOf(leftMs, 1_000L) else (leftMs - 1L).mod(60_000L) + 1L
     fun formatRemaining(ms: Long): String {
         val seconds = (ms + 999L) / 1000L
         val hours = seconds / 3600L
@@ -73,6 +76,16 @@ internal object SleepTimer {
     private val _remaining = MutableStateFlow<Long?>(null)
     val remaining: StateFlow<Long?> = _remaining
     private var deadline = 0L
+    private var watched = false
+
+    /** The Sleep timer page shows every second while it is on screen. */
+    fun setWatched(on: Boolean) {
+        if (watched == on) return
+        watched = on
+        if (deadline == 0L) return
+        handler.removeCallbacks(tick)
+        handler.post(tick)
+    }
     // Rounded minute changes only; Compose chip does not recompose every second.
     private val _chipMinutes = MutableStateFlow<Long?>(null)
     val chipMinutes: StateFlow<Long?> = _chipMinutes
@@ -114,7 +127,7 @@ internal object SleepTimer {
             } else {
                 _remaining.value = left
                 updateChipMinutes()
-                handler.postDelayed(this, minOf(left, 1000L))
+                handler.postDelayed(this, SleepTimerPolicy.nextTickMs(left, watched))
             }
         }
     }
@@ -127,7 +140,7 @@ internal object SleepTimer {
         _remaining.value = duration
         updateChipMinutes()
         AppLog.add("TIMER", "Sleep timer started for ${duration / 60000} minutes")
-        handler.postDelayed(tick, minOf(duration, 1000L))
+        handler.postDelayed(tick, SleepTimerPolicy.nextTickMs(duration, watched))
         return true
     }
 

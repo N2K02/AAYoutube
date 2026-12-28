@@ -2967,3 +2967,75 @@ test('player page still loads its stream', () => {
   assert.equal(p.video.src, 'blob:https://m.youtube.com/main');
   assert.equal(p.window.__aay.browseBlockedLoads, undefined);
 });
+
+test('steady lyrics are sampled every 2 s, and any jump within 250 ms', () => {
+  const p = playerPage();
+  p.window.__aay.lyricsSync(true);
+  const run = (ms, step = 250) => {
+    for (let t = 0; t < ms; t += step) {
+      p.advance(step);
+      if (!p.video.paused) p.video.currentTime += step / 1000 * p.video.playbackRate;
+      p.runIntervals();
+    }
+  };
+  let n = p.lyricReports.length;
+  run(10000);
+  assert.equal(p.lyricReports.length - n, 5, 'the app moves the position on by itself');
+  n = p.lyricReports.length;
+  p.video.currentTime += 30;
+  run(250);
+  assert.equal(p.lyricReports.length, n + 1, 'a seek goes out with the next check');
+  p.video.playbackRate = 1.5;
+  run(250);
+  assert.equal(p.lyricReports.length, n + 2, 'so does another speed');
+  p.window.__aay.lyricsSync(false);
+  p.window.__aay.lyricsSync(true);
+  assert.equal(p.lyricReports.length, n + 3, 'reopened lyrics start with a sample');
+});
+
+test('a page nobody sees paints nothing, and is back before it is shown', () => {
+  const p = playerPage();
+  p.flush();
+  const css = p.styleElements.map((e) => e.textContent).join('');
+  assert.ok(css.includes('html.aay-unseen body,html.aay-unseen video{visibility:hidden!important}'));
+  assert.equal(p.classNames.has('aay-unseen'), false);
+  p.window.__aay.setBg(true);
+  assert.equal(p.classNames.has('aay-unseen'), true);
+  p.window.__aay.setBg(false);
+  assert.equal(p.classNames.has('aay-unseen'), false);
+  // Picture in picture and the car show the player although the app itself is hidden.
+  p.window.__aay.setBg(true);
+  p.window.__aay.pip(true);
+  assert.equal(p.classNames.has('aay-unseen'), false);
+  p.window.__aay.pip(false);
+  assert.equal(p.classNames.has('aay-unseen'), true);
+  p.window.__aay.car(true);
+  assert.equal(p.classNames.has('aay-unseen'), false);
+});
+
+test('a touch always brings the page back', () => {
+  const p = playerPage();
+  p.flush();
+  p.window.__aay.setBg(true);
+  p.emitWindow('pointerdown', { isPrimary: true });
+  assert.equal(p.classNames.has('aay-unseen'), false);
+});
+
+test('screen off lowers the unseen video after 20 s, another app in front after 60 s', () => {
+  const after = (screenOff, ms) => {
+    const p = playerPage({ quality: true });
+    p.window.__aay.config({ lowQuality: true });
+    p.window.__aay.setBg(true, screenOff);
+    p.window.__aay.setBg(true, !screenOff); // later refreshes keep the first wait
+    p.advance(ms);
+    p.flush();
+    const last = p.qualityCalls.at(-1);
+    p.window.__aay.setBg(false);
+    assert.notDeepEqual(p.qualityCalls.at(-1), ['tiny', 'tiny'], 'back at once on return');
+    return last;
+  };
+  assert.notDeepEqual(after(true, 19000), ['tiny', 'tiny']);
+  assert.deepEqual(after(true, 20600), ['tiny', 'tiny']);
+  assert.notDeepEqual(after(false, 59000), ['tiny', 'tiny']);
+  assert.deepEqual(after(false, 60600), ['tiny', 'tiny']);
+});
