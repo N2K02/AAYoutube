@@ -2967,3 +2967,123 @@ test('player page still loads its stream', () => {
   assert.equal(p.video.src, 'blob:https://m.youtube.com/main');
   assert.equal(p.window.__aay.browseBlockedLoads, undefined);
 });
+
+test('steady lyrics are sampled every 2 s, and any jump within 250 ms', () => {
+  const p = playerPage();
+  p.window.__aay.lyricsSync(true);
+  const run = (ms, step = 250) => {
+    for (let t = 0; t < ms; t += step) {
+      p.advance(step);
+      if (!p.video.paused) p.video.currentTime += step / 1000 * p.video.playbackRate;
+      p.runIntervals();
+    }
+  };
+  let n = p.lyricReports.length;
+  run(10000);
+  assert.equal(p.lyricReports.length - n, 5, 'the app moves the position on by itself');
+  n = p.lyricReports.length;
+  p.video.currentTime += 30;
+  run(250);
+  assert.equal(p.lyricReports.length, n + 1, 'a seek goes out with the next check');
+  p.video.playbackRate = 1.5;
+  run(250);
+  assert.equal(p.lyricReports.length, n + 2, 'so does another speed');
+  p.window.__aay.lyricsSync(false);
+  p.window.__aay.lyricsSync(true);
+  assert.equal(p.lyricReports.length, n + 3, 'reopened lyrics start with a sample');
+});
+
+test('a page nobody sees paints nothing, and is back before it is shown', () => {
+  const p = playerPage();
+  p.flush();
+  const css = p.styleElements.map((e) => e.textContent).join('');
+  assert.ok(css.includes('html.aay-unseen body,html.aay-unseen video{visibility:hidden!important}'));
+  assert.equal(p.classNames.has('aay-unseen'), false);
+  p.window.__aay.setBg(true);
+  assert.equal(p.classNames.has('aay-unseen'), true);
+  p.window.__aay.setBg(false);
+  assert.equal(p.classNames.has('aay-unseen'), false);
+  // Picture in picture and the car show the player although the app itself is hidden.
+  p.window.__aay.setBg(true);
+  p.window.__aay.pip(true);
+  assert.equal(p.classNames.has('aay-unseen'), false);
+  p.window.__aay.pip(false);
+  assert.equal(p.classNames.has('aay-unseen'), true);
+  p.window.__aay.car(true);
+  assert.equal(p.classNames.has('aay-unseen'), false);
+});
+
+test('a touch always brings the page back', () => {
+  const p = playerPage();
+  p.flush();
+  p.window.__aay.setBg(true);
+  p.emitWindow('pointerdown', { isPrimary: true });
+  assert.equal(p.classNames.has('aay-unseen'), false);
+});
+
+test('screen off lowers the unseen video after 20 s, another app in front after 60 s', () => {
+  const after = (screenOff, ms) => {
+    const p = playerPage({ quality: true });
+    p.window.__aay.config({ lowQuality: true });
+    p.window.__aay.setBg(true, screenOff);
+    p.window.__aay.setBg(true, !screenOff); // later refreshes keep the first wait
+    p.advance(ms);
+    p.flush();
+    const last = p.qualityCalls.at(-1);
+    p.window.__aay.setBg(false);
+    assert.notDeepEqual(p.qualityCalls.at(-1), ['tiny', 'tiny'], 'back at once on return');
+    return last;
+  };
+  assert.notDeepEqual(after(true, 19000), ['tiny', 'tiny']);
+  assert.deepEqual(after(true, 20600), ['tiny', 'tiny']);
+  assert.notDeepEqual(after(false, 59000), ['tiny', 'tiny']);
+  assert.deepEqual(after(false, 60600), ['tiny', 'tiny']);
+});
+
+test('the picture is dropped only for a playing, unseen video after a real tap', () => {
+  const p = playerPage();
+  const a = p.window.__aay;
+  p.flush();
+  p.video.paused = false;
+  p.video.readyState = 4;
+  p.navigator.userActivation = { isActive: false };
+  assert.equal(a.unseenReady(), false, 'visible');
+  a.setBg(true);
+  p.video.paused = true;
+  assert.equal(a.unseenReady(), false, 'paused');
+  p.video.paused = false;
+  assert.equal(a.unseenReady(), true);
+  // The app's own tap reaches no listener of the page and does not bring the page back.
+  let stopped = 0;
+  p.emitWindow('pointerdown', { isPrimary: true, stopImmediatePropagation() { stopped++; } });
+  assert.equal(stopped, 1);
+  assert.equal(p.classNames.has('aay-unseen'), true);
+  assert.equal(a.unseenGo(), false, 'the browser did not count the tap');
+  p.navigator.userActivation.isActive = true;
+  assert.equal(a.unseenGo(), true);
+  a.setBg(false);
+  assert.equal(a.unseenReady(), false);
+});
+
+test('the browser\'s own pause while hiding the picture is answered once, a user pause never', () => {
+  const p = playerPage();
+  const a = p.window.__aay;
+  p.flush();
+  p.navigator.userActivation = { isActive: true };
+  p.video.paused = false;
+  p.video.readyState = 4;
+  a.setBg(true);
+  let plays = 0;
+  p.video.play = () => { plays++; p.video.paused = false; return Promise.resolve(); };
+  const pausedByBrowser = () => { p.video.paused = true; p.emitWindow('pause', { target: p.video }); };
+  assert.equal(a.unseenReady() && a.unseenGo(), true);
+  assert.equal(a.unseenWorks(), false, 'the position must have moved');
+  pausedByBrowser();
+  assert.equal(plays, 1);
+  pausedByBrowser();
+  assert.equal(plays, 1, 'no fight with the browser');
+  assert.equal(a.unseenWorks(), false);
+  p.video.paused = false;
+  p.video.currentTime += 2;
+  assert.equal(a.unseenWorks(), true);
+});

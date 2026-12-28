@@ -54,7 +54,7 @@ class CarPlayerLayoutContractTest {
         assertTrue(js.contains("!A.isBg || A.isCar || A.inPip"))
         assertTrue(js.contains("(A.isMini && !A.backgroundAudioMode) || !CFG.lowQuality"))
         assertTrue(js.contains("if (bgSaverActive()) return BG_SAVER_QUALITY;"))
-        assertTrue(js.contains("A.setBg = function (on)"))
+        assertTrue(js.contains("A.setBg = function (on, screenOff)"))
         assertTrue(js.contains("applyPreferredQuality();"))
         assertTrue(js.contains("qualityApply.player === p && qualityApply.key === key"))
         assertTrue(host.contains("if (mode.value == PlayerMode.MINI) {"))

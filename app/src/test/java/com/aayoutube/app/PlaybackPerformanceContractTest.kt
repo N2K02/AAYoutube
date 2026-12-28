@@ -25,8 +25,9 @@ class PlaybackPerformanceContractTest {
     @Test fun hiddenOrMissingLyricsDoNotStartAnActiveClock() {
         val ui = source("java/com/aayoutube/app/Lyrics.kt")
         val guard = ui.indexOf("if (!content.foundFor(LyricsCache.key(snap))) return")
-        val clock = ui.indexOf("LaunchedEffect(snap.id, offsetMs)")
+        val clock = ui.indexOf("LaunchedEffect(snap.id, offsetMs, lines, lifecycleOwner)")
         assertTrue(guard >= 0 && guard < clock)
-        assertTrue(ui.contains("delay(if (latestClock.playing && !latestClock.buffering) 100L else 1_000L)"))
+        assertTrue(ui.contains("withTimeoutOrNull(LyricsTiming.waitMs("))
+        assertTrue(ui.contains("repeatOnLifecycle(Lifecycle.State.STARTED)"))
     }
 }

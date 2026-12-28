@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Stand-in video - YouTube</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+body{margin:0;background:#0f0f0f;color:#f1f1f1;font:14px sans-serif}
+#player-container{position:sticky;top:0;background:#000;z-index:2}
+#movie_player{position:relative;width:100%;aspect-ratio:16/9}
+video{width:100%;height:100%;object-fit:contain}
+.bar{height:3px;background:#555}.bar i{display:block;height:3px;background:#f00;width:0}
+.item{display:flex;gap:8px;padding:8px}.thumb{width:160px;height:90px;background:linear-gradient(45deg,#234,#653)}
+</style></head><body>
+<div id="player-container"><div id="movie_player" class="html5-video-player">
+<video class="html5-main-video" playsinline autoplay src="/hd720.mp4"></video></div>
+<div class="bar"><i></i></div></div>
+<h2>Stand-in video</h2><p id="time"></p><div id="list"></div>
+<script>
+// Behaves like the parts of YouTube's player the app talks to. The page's own work is kept small:
+// a progress bar and clock moved by the video's own timeupdate event.
+const v = document.querySelector('video'), p = document.getElementById('movie_player'), id = 'standin0001';
+let quality = 'hd720';
+function load(q) {
+  if (q === quality) return;
+  const at = v.currentTime, play = !v.paused;
+  quality = q;
+  v.src = '/' + q + '.mp4';
+  v.addEventListener('loadedmetadata', () => { v.currentTime = at; if (play) v.play(); }, { once: true });
+}
+Object.assign(p, {
+  getVideoData: () => ({ video_id: id, title: 'Stand-in song', author: 'Test artist', isLive: false }),
+  getPlayerResponse: () => ({ videoDetails: { videoId: id, title: 'Stand-in song', author: 'Test artist',
+    lengthSeconds: String(Math.floor(v.duration || 1200)), isLiveContent: false }, playabilityStatus: { status: 'OK' } }),
+  getPlayerState: () => v.ended ? 0 : v.paused ? 2 : 1,
+  playVideo: () => v.play(), pauseVideo: () => v.pause(), seekTo: (t) => { v.currentTime = t; },
+  getCurrentTime: () => v.currentTime, getDuration: () => v.duration,
+  getPlaybackQuality: () => quality, getAvailableQualityLevels: () => ['hd720', 'tiny', 'auto'],
+  setPlaybackQualityRange: (from) => load(from === 'tiny' ? 'tiny' : 'hd720'),
+  setPlaybackQuality: (q) => load(q === 'tiny' ? 'tiny' : 'hd720'),
+});
+navigator.mediaSession.metadata = new MediaMetadata({ title: 'Stand-in song', artist: 'Test artist' });
+const bar = document.querySelector('.bar i'), time = document.getElementById('time');
+v.addEventListener('timeupdate', () => {
+  bar.style.width = (100 * v.currentTime / (v.duration || 1)) + '%';
+  time.textContent = Math.floor(v.currentTime) + ' s';
+});
+document.getElementById('list').innerHTML =
+  Array.from({ length: 30 }, (_, i) => `<div class="item"><div class="thumb"></div><div>Next video ${i + 1}</div></div>`).join('');
+</script></body></html>

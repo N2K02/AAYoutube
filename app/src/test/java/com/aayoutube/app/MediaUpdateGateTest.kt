@@ -22,8 +22,11 @@ class MediaUpdateGateTest {
         assertTrue(gate.playbackChanged(3, 7L, 1_000, 1f, 1_000))
         assertFalse(gate.playbackChanged(3, 7L, 1_500, 1f, 1_500))
         assertFalse(gate.playbackChanged(3, 7L, 2_000, 1f, 2_000))
-        assertTrue(gate.playbackChanged(3, 7L, 11_000, 1f, 11_000))
-        assertFalse(gate.playbackChanged(3, 7L, 12_000, 1f, 12_000))
+        for (at in 3_000L..60_000L step 1_400L) assertFalse(gate.playbackChanged(3, 7L, at, 1f, at))
+        assertTrue(gate.playbackChanged(3, 7L, 61_000, 1f, 61_000))
+        assertFalse(gate.playbackChanged(3, 7L, 62_000, 1f, 62_000))
+        // Drift from what the receiver shows by itself is still corrected at once.
+        assertTrue(gate.playbackChanged(3, 7L, 63_000, 1f, 66_000))
     }
 
     @Test fun changedActionsStateAndSeekingAreImmediate() {

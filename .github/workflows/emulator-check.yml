@@ -5,6 +5,15 @@ on:
     branches: [main]
     types: [opened, synchronize, reopened]
   workflow_dispatch:
+    inputs:
+      power:
+        description: 'Compare battery-related work with this released version instead (for example v10.0)'
+        required: false
+        default: ''
+      build:
+        description: 'false measures the released version alone'
+        required: false
+        default: 'true'
 permissions:
   contents: read
 concurrency:
@@ -24,6 +33,7 @@ jobs:
           distribution: temurin
           java-version: '17'
       - name: Build the release APK and sign it with a throwaway key
+        if: github.event.inputs.power == '' || github.event.inputs.build != 'false'
         env:
           N2K02_PACKAGES_TOKEN: ${{ secrets.N2K02_PACKAGES_TOKEN }}
         run: |
@@ -37,6 +47,8 @@ jobs:
           "$BT/apksigner" sign --ks "$RUNNER_TEMP/check.p12" --ks-pass pass:android \
             --out "$RUNNER_TEMP/app.apk" app/build/outputs/apk/release/app-release-unsigned.apk
       - name: Start the emulator
+        env:
+          POWER: ${{ github.event.inputs.power }}
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
@@ -44,6 +56,8 @@ jobs:
           # Android 17 has the local network rules; use Android 16 if its image can't be had.
           IMAGE=$("$TOOLS/sdkmanager" --list 2>/dev/null | grep -oE 'system-images;android-37[^;|]*;google_apis;x86_64' | sort -V | tail -1)
           IMAGE=${IMAGE:-system-images;android-36;google_apis;x86_64}
+          # Android 17 wants public transparency records for the stand-in page's certificate.
+          [ -z "$POWER" ] || IMAGE='system-images;android-35;google_apis;x86_64'
           echo "Using $IMAGE"
           yes | "$TOOLS/sdkmanager" --install emulator platform-tools "$IMAGE" >/dev/null
           # Newer runners make both tools look in different places unless told where.
@@ -67,7 +81,15 @@ jobs:
       - name: Use the app
         env:
           CHECK_OUT: ${{ runner.temp }}/emulator-out
-        run: python3 .github/scripts/emulator_check.py "$RUNNER_TEMP/app.apk"
+          POWER: ${{ github.event.inputs.power }}
+          WATCH_S: '15'
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -z "$POWER" ]; then python3 .github/scripts/emulator_check.py "$RUNNER_TEMP/app.apk"; exit; fi
+          command -v ffmpeg >/dev/null || { sudo apt-get update -q; sudo apt-get install -yq ffmpeg; } >/dev/null
+          gh release download "$POWER" --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --output "$RUNNER_TEMP/before.apk"
+          AFTER=(); [ ! -f "$RUNNER_TEMP/app.apk" ] || AFTER=("after=$RUNNER_TEMP/app.apk")
+          python3 .github/scripts/power_check.py "before=$RUNNER_TEMP/before.apk" "${AFTER[@]}"
       - name: Keep screenshots and log
         if: always()
         uses: actions/upload-artifact@v7

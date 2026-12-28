@@ -13,6 +13,7 @@ class LyricsRecompositionPerformanceContractTest {
         assertTrue(lyrics.contains("val activeLine by remember(lines) { derivedStateOf { LyricsParser.current(lines, now) } }"))
         assertTrue(lyrics.contains("val index = activeLine"))
         assertTrue(lyrics.contains("Crossfade(targetState = index"))
-        assertTrue(lyrics.contains("delay(if (latestClock.playing && !latestClock.buffering) 100L else 1_000L)"))
+        assertTrue(lyrics.contains("withTimeoutOrNull(LyricsTiming.waitMs("))
+        assertTrue(lyrics.contains("repeatOnLifecycle(Lifecycle.State.STARTED)"))
     }
 }

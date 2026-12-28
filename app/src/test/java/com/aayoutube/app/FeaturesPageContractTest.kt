@@ -67,9 +67,9 @@ class FeaturesPageContractTest {
         // A one-time 144p background cap is replaced with the persisted 720p
         // policy. An explicitly enabled saver is still honored off-screen.
         assertTrue(script.contains("if (bgSaverActive()) return BG_SAVER_QUALITY;"))
-        assertTrue(script.contains("var BG_SAVER_DELAY = 60000, BG_SAVER_QUALITY = 'tiny';"))
+        assertTrue(script.contains("var BG_SAVER_DELAY = 60000, BG_SAVER_SCREEN_OFF_DELAY = 20000, BG_SAVER_QUALITY = 'tiny';"))
         assertTrue(script.contains("bgSaver.broken = true;"))
-        assertTrue(script.contains("A.setBg = function (on)"))
+        assertTrue(script.contains("A.setBg = function (on, screenOff)"))
         assertTrue(script.contains("applyPreferredQuality();"))
         assertTrue(script.contains("writeYouTubeQuality(CFG.preferredQuality || 'hd720')"))
     }

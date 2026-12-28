@@ -25,9 +25,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONArray
@@ -122,6 +126,24 @@ internal object LyricsSync {
     }
 }
 
+internal object LyricsTiming {
+    /** The page sends a sample at least this often while the video moves as expected. */
+    const val SAMPLE_VALID_MS = 3_500L
+    private const val MIN_WAIT_MS = 30L
+    private const val MAX_WAIT_MS = 1_000L
+
+    /**
+     * How long the shown line stays right: until the next line starts. A new sample from the
+     * video (seek, pause, speed) ends the wait early, so nothing else needs a fast clock.
+     */
+    fun waitMs(lines: List<LyricLine>, positionMs: Long, moving: Boolean, rate: Float): Long {
+        if (!moving || rate <= 0f) return MAX_WAIT_MS
+        val next = lines.firstOrNull { it.atMs > positionMs } ?: return MAX_WAIT_MS
+        return kotlin.math.ceil((next.atMs - positionMs) / rate.toDouble()).toLong()
+            .coerceIn(MIN_WAIT_MS, MAX_WAIT_MS)
+    }
+}
+
 /** Direct video-element position, sampled only while synchronized lyrics are visible.
  * Unlike a media-session snapshot, this handles seeking and buffering within 250 ms. */
 internal data class LyricsClock(
@@ -134,7 +156,7 @@ internal data class LyricsClock(
 ) {
     fun positionFor(id: String, nowMs: Long, offsetMs: Long): Long? {
         val age = nowMs - sampledAtMs
-        return if (id.isBlank() || videoId != id || age !in 0..1_500L) null
+        return if (id.isBlank() || videoId != id || age !in 0..LyricsTiming.SAMPLE_VALID_MS) null
         else LyricsSync.position(posMs, playing, buffering, rate, age, offsetMs)
     }
 }
@@ -267,29 +289,36 @@ internal fun LyricsOverlay(snap: Snap, content: LyricsContent, onToggle: () -> U
     val plain = content.plain
     // Do not start a 100 ms UI clock when there are no lyrics to display.
     if (!content.foundFor(LyricsCache.key(snap))) return
-    val liveClock by WebHost.lyricsClock.collectAsState()
-    // Keep one clock loop alive while samples arrive; restarting it for every sample
-    // caused flickering and sometimes prevented a line transition from completing.
-    val latestClock by rememberUpdatedState(liveClock)
     val snapshotAnchor = remember(snap) { snap to SystemClock.elapsedRealtime() }
     val latestSnapshot by rememberUpdatedState(snapshotAnchor)
     var verticalOffset by remember { mutableFloatStateOf(LyricsPrefs.position(context, "panel_y", 0f)) }
     var now by remember { mutableLongStateOf(0L) }
-    // A 100 ms clock updates frequently, but only a change of lyric line
+    // Position samples arrive often, but only a change of lyric line
     // should recompose the text and run its Crossfade.
     val activeLine by remember(lines) { derivedStateOf { LyricsParser.current(lines, now) } }
     var offsetMs by remember { mutableLongStateOf(LyricsPrefs.position(context, "sync_offset_ms", 0f).toLong()) }
     // The direct WebView clock is authoritative. the media session's snapshot is only a
     // fallback before the first sample arrives or after WebView replacement.
-    LaunchedEffect(snap.id, offsetMs) {
-        while (true) {
-            val tickAt = SystemClock.elapsedRealtime()
-            val (fallback, sampleAt) = latestSnapshot
-            now = latestClock.positionFor(snap.id, tickAt, offsetMs)
-                ?: LyricsSync.position(fallback.posMs, fallback.playing, fallback.buffering,
+    // One loop stays alive while samples arrive; restarting it for every sample caused
+    // flickering and sometimes prevented a line transition from completing.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(snap.id, offsetMs, lines, lifecycleOwner) {
+        // With the screen off or another app in front nobody can read along.
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                val tickAt = SystemClock.elapsedRealtime()
+                val clock = WebHost.lyricsClock.value
+                val (fallback, sampleAt) = latestSnapshot
+                val direct = clock.positionFor(snap.id, tickAt, offsetMs)
+                now = direct ?: LyricsSync.position(fallback.posMs, fallback.playing, fallback.buffering,
                     fallback.rate, tickAt - sampleAt, offsetMs)
-            // Paused/buffering lyrics only need event-driven clock samples.
-            delay(if (latestClock.playing && !latestClock.buffering) 100L else 1_000L)
+                val moving = if (direct != null) clock.playing && !clock.buffering
+                    else fallback.playing && !fallback.buffering
+                withTimeoutOrNull(LyricsTiming.waitMs(lines, now, moving,
+                    if (direct != null) clock.rate else fallback.rate)) {
+                    WebHost.lyricsClock.first { it != clock }
+                }
+            }
         }
     }
     Column(

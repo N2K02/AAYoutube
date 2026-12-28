@@ -22,7 +22,7 @@ class PlayerLifecycleContractTest {
         assertTrue(web.contains("if (!snapshot.value.playing) autoPlay()"))
         val primary = source("BackgroundWebView.kt")
         assertTrue(primary.contains("override fun onPause()"))
-        assertTrue(primary.contains("super.onWindowVisibilityChanged(View.VISIBLE)"))
+        assertTrue(primary.contains("super.onWindowVisibilityChanged(if (unseen) View.INVISIBLE else View.VISIBLE)"))
         assertTrue(primary.contains("fun pauseForIdle() = super.onPause()"))
         assertTrue(web.contains("PlayerDisplayPolicy.shouldRecreate(webDisplayId, targetDisplay)"))
         assertTrue(web.contains("Recreate Chromium \$reason \$oldDisplay -> \$target"))
