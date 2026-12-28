@@ -87,6 +87,14 @@ def playing():
     return "PLAYING" in state or state == "3"
 
 
+def on_screen(read=texts):
+    """What can be read now; nothing while the page moves too much to be read."""
+    try:
+        return read()
+    except (CheckFailed, OSError, SyntaxError):
+        return []
+
+
 def start_video():
     """Playing, or one more try the way a person would: the play key, then YouTube's own button."""
     if playing():
@@ -95,7 +103,7 @@ def start_video():
     time.sleep(4)
     if not playing():
         for label in ("Play", "Tap to unmute"):
-            hit = [n for n in nodes() if n[0] == label]
+            hit = [n for n in on_screen(nodes) if n[0] == label]
             if hit:
                 shell(f"input tap {hit[0][1]} {hit[0][2]}")
                 break
@@ -109,15 +117,18 @@ def use(label, apk, url):
     become_root()
     shell(f"pm grant {PACKAGE} android.permission.POST_NOTIFICATIONS", check=False)
     shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; svc power stayon false; settings put system screen_off_timeout 1800000", check=False)
-    shell(f"am start -W -a android.intent.action.VIEW -d '{url}' -n {PACKAGE}/.MainActivity")
-    time.sleep(12)
-    if any("Not now" == t for t in texts()):
+    # The first-start question is answered before a video plays: a playing page cannot be read.
+    shell(f"am start -W -n {PACKAGE}/.MainActivity")
+    time.sleep(6)
+    if any("Not now" == t for t in on_screen()):
         tap("Not now")
+    shell(f"am start -W -a android.intent.action.VIEW -d '{url}' -n {PACKAGE}/.MainActivity")
+    time.sleep(15)
     try:
         wait_for("the video plays", start_video, 90, 4)
     except CheckFailed:
         screenshot(f"{label}-not-playing")
-        print("screen:", texts())
+        print("screen:", on_screen())
         print(shell("logcat -d | grep -E 'AAYouTube' | tail -60", check=False))
         raise
     time.sleep(25)
