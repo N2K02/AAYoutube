@@ -3039,3 +3039,51 @@ test('screen off lowers the unseen video after 20 s, another app in front after 
   assert.notDeepEqual(after(false, 59000), ['tiny', 'tiny']);
   assert.deepEqual(after(false, 60600), ['tiny', 'tiny']);
 });
+
+test('the picture is dropped only for a playing, unseen video after a real tap', () => {
+  const p = playerPage();
+  const a = p.window.__aay;
+  p.flush();
+  p.video.paused = false;
+  p.video.readyState = 4;
+  p.navigator.userActivation = { isActive: false };
+  assert.equal(a.unseenReady(), false, 'visible');
+  a.setBg(true);
+  p.video.paused = true;
+  assert.equal(a.unseenReady(), false, 'paused');
+  p.video.paused = false;
+  assert.equal(a.unseenReady(), true);
+  // The app's own tap reaches no listener of the page and does not bring the page back.
+  let stopped = 0;
+  p.emitWindow('pointerdown', { isPrimary: true, stopImmediatePropagation() { stopped++; } });
+  assert.equal(stopped, 1);
+  assert.equal(p.classNames.has('aay-unseen'), true);
+  assert.equal(a.unseenGo(), false, 'the browser did not count the tap');
+  p.navigator.userActivation.isActive = true;
+  assert.equal(a.unseenGo(), true);
+  a.setBg(false);
+  assert.equal(a.unseenReady(), false);
+});
+
+test('the browser\'s own pause while hiding the picture is answered once, a user pause never', () => {
+  const p = playerPage();
+  const a = p.window.__aay;
+  p.flush();
+  p.navigator.userActivation = { isActive: true };
+  p.video.paused = false;
+  p.video.readyState = 4;
+  a.setBg(true);
+  let plays = 0;
+  p.video.play = () => { plays++; p.video.paused = false; return Promise.resolve(); };
+  const pausedByBrowser = () => { p.video.paused = true; p.emitWindow('pause', { target: p.video }); };
+  assert.equal(a.unseenReady() && a.unseenGo(), true);
+  assert.equal(a.unseenWorks(), false, 'the position must have moved');
+  pausedByBrowser();
+  assert.equal(plays, 1);
+  pausedByBrowser();
+  assert.equal(plays, 1, 'no fight with the browser');
+  assert.equal(a.unseenWorks(), false);
+  p.video.paused = false;
+  p.video.currentTime += 2;
+  assert.equal(a.unseenWorks(), true);
+});

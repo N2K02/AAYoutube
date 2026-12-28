@@ -295,6 +295,49 @@
     document.addEventListener('freeze', stopVis, true);
   } catch (e) {}
 
+  /* The app is about to tell the browser that nobody sees the page, so that it stops decoding the
+   * video (UnseenVideo.kt). The browser pauses the video then, and only a play that follows a tap
+   * goes on. The app's own tap lands on the page's hidden content; nothing on the page may react. */
+  var unseenTapUntil = 0, unseenPlayUntil = 0, unseenFrom = -1;
+  ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'mousemove', 'mousedown', 'mouseup', 'click'].forEach(function (type) {
+    window.addEventListener(type, function (e) {
+      if (Date.now() < unseenTapUntil) e.stopImmediatePropagation();
+    }, true);
+  });
+  window.addEventListener('pause', function (e) {
+    var v = getVideo();
+    if (Date.now() >= unseenPlayUntil || !v || e.target !== v || v.ended || bgWatch.explicitPause) return;
+    unseenPlayUntil = 0;
+    console.log('[aay] sound goes on without the picture');
+    var p = v.play();
+    if (p && p.catch) p.catch(function () {});
+  }, true);
+  A.unseenReady = function () {
+    var v = getVideo();
+    if (!A.isBg || !unseen || !v || v.paused || v.ended || v.readyState < 3 || isAd() || nativeAudio.owned) return false;
+    unseenTapUntil = Date.now() + 1000;
+    return true;
+  };
+  A.unseenGo = function () {
+    var v = getVideo(), tapped = !!(navigator.userActivation && navigator.userActivation.isActive);
+    if (!tapped || !A.isBg || !v || v.paused) return false;
+    unseenPlayUntil = Date.now() + 2000;
+    unseenFrom = v.currentTime;
+    return true;
+  };
+  A.unseenWorks = function () {
+    var v = getVideo();
+    // Paused on purpose, or another video by now: nothing went wrong.
+    return !v || bgWatch.explicitPause || (!v.paused && v.currentTime !== unseenFrom);
+  };
+  A.unseenFailed = function () {
+    var v = getVideo();
+    if (v && v.paused && !v.ended && !bgWatch.explicitPause && !bgWatch.held && bgWatch.wanted) {
+      var p = v.play();
+      if (p && p.catch) p.catch(function () {});
+    }
+  };
+
   /* ---------- 1b. Keep playing when the screen is hidden or in picture in picture ---------- */
   // YouTube's own code (or the browser) may call pause() when the screen changes. While the app is
   // in the background or in a small window, such a pause is ignored; real ones (A.cmd 'pause') go through.
@@ -2159,7 +2202,7 @@
     unseen = on;
     document.documentElement.classList.toggle('aay-unseen', on);
   }
-  window.addEventListener('pointerdown', function () { markUnseen(false); }, true);
+  window.addEventListener('pointerdown', function () { if (Date.now() >= unseenTapUntil) markUnseen(false); }, true);
 
   whenRoot(function () {
     pageObserver = new MutationObserver(function (records) {

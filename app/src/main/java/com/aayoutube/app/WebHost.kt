@@ -1241,11 +1241,14 @@ object WebHost {
     }
 
     fun refreshBackgroundQuality() {
-        (web as? BackgroundWebView)?.unseen = !shown && !inPip.value && !carDisplay && !carProjectionActive() && !PerformanceMonitor.screenOn()
-        AppLog.add("VIEW", "Unseen=${(web as? BackgroundWebView)?.unseen}")
         NativePlayback.onVisibilityChanged()
         js("window.__aay&&window.__aay.setBg(${!shown && !inPip.value},${!PerformanceMonitor.screenOn()})")
         syncWebAudioMode()
+        unseenVideo.refresh()
+    }
+
+    private val unseenVideo = UnseenVideo(main, { web as? BackgroundWebView }) {
+        UnseenVideoPolicy.mayHide(shown, inPip.value, carDisplay || carProjectionActive(), Features.current.backgroundPlay)
     }
 
     fun openUrl(url: String) {
@@ -2145,6 +2148,9 @@ object WebHost {
             if (!playbackWanted || (!shown && !carShown && !inPip.value &&
                     !Features.current.backgroundPlay && !carAudioRetained.value) || web == null) return
             js("window.__aay&&window.__aay.checkBackgroundPlayback&&window.__aay.checkBackgroundPlayback()")
+            val now = snapshot.value
+            if (now.playing) unseenVideo.refresh()
+            else if (!now.buffering && !now.userPaused && !now.ended) unseenVideo.giveBack()
             main.postDelayed(this, 15_000L)
         }
     }
