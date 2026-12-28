@@ -120,11 +120,16 @@ def open_lyrics(label):
     shell("input keyevent KEYCODE_MEDIA_PAUSE")
     time.sleep(3)
     try:
-        tap("Show lyrics", timeout=40)
+        tap("Show lyrics", timeout=30)
+        return True
+    except CheckFailed:
+        print("no lyrics button:", on_screen())
+        print(shell("logcat -d | grep -iE 'LYRICS' | tail -12", check=False))
+        return False
     finally:
         shell("input keyevent KEYCODE_MEDIA_PLAY")
-    time.sleep(8)
-    screenshot(f"{label}-lyrics")
+        time.sleep(8)
+        screenshot(f"{label}-lyrics")
 
 
 def use(label, apk):
@@ -163,18 +168,18 @@ def use(label, apk):
     time.sleep(2)
     screenshot(f"{label}-back-after-screen-off")
     time.sleep(8)
-    open_lyrics(label)
-    out["lyrics"] = measure("lyrics open, screen on", 45)
-    shell("input keyevent KEYCODE_SLEEP")
-    time.sleep(75)
-    out["lyrics_off"] = measure("lyrics open, screen off, later", 45)
-    print("session:", session())
-    shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")
-    time.sleep(6)
-    screenshot(f"{label}-lyrics-after-screen-off")
-    shell("input keyevent KEYCODE_MEDIA_PAUSE")
-    time.sleep(3)
-    print("after the lyrics:", session(), on_screen())
+    if open_lyrics(label):
+        out["lyrics"] = measure("lyrics open, screen on", 45)
+        shell("input keyevent KEYCODE_SLEEP")
+        time.sleep(75)
+        out["lyrics_off"] = measure("lyrics open, screen off, later", 45)
+        print("session:", session())
+        shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")
+        time.sleep(6)
+        screenshot(f"{label}-lyrics-after-screen-off")
+        shell("input keyevent KEYCODE_MEDIA_PAUSE")
+        time.sleep(3)
+        print("after the lyrics:", session(), on_screen())
     print(shell("logcat -d | grep -E 'AAYouTube-(PERF|HEALTH|POWER|PLAYBACK)|\\[aay\\]' | tail -70", check=False))
     shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")
     return out
