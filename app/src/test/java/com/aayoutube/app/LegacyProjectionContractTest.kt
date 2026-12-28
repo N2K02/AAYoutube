@@ -82,9 +82,9 @@ class LegacyProjectionContractTest {
         assertFalse(activity.contains("WebHost.showOnCar(true, \"legacy-projection\")"))
         assertTrue(activity.contains("WebHost.setHold(false)"))
         assertTrue(activity.indexOf("WebHost.claimCarHost(carToken, onBecameActive)") <
-            activity.indexOf("setContent { AAYoutubeTheme { LegacyProjectionScreen() } }"))
+            activity.indexOf("setContent { AAYoutubeCarTheme { LegacyProjectionScreen() } }"))
         assertTrue(activity.indexOf("WebHost.showOnCar(true, carToken)") <
-            activity.indexOf("setContent { AAYoutubeTheme { LegacyProjectionScreen() } }"))
+            activity.indexOf("setContent { AAYoutubeCarTheme { LegacyProjectionScreen() } }"))
         assertTrue(activity.contains("WebHost.showOnCar(false, carToken)"))
         assertFalse(activity.contains("WebHost.showOnCar(false, \"legacy-projection\")"))
         assertTrue(activity.contains("WebHost.releaseCarHost(carToken)"))

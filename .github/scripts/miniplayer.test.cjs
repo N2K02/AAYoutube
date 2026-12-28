@@ -2252,9 +2252,9 @@ test('brief mini/full toggles never switch quality; a sustained mini player deco
   p.flush();
   assert.equal(p.qualityCalls.length, n, 'brief toggle: no quality switch');
   assert.equal(p.window.__aay.miniSized(), '');
-  // Sustained: after 20 s the fake 320x180 player gets 240p.
+  // Sustained: after 60 s the fake 320x180 player gets 240p.
   p.window.__aay.mini(true);
-  p.advance(21000);
+  p.advance(61000);
   p.emitWindow('yt-navigate-finish');
   p.flush();
   assert.equal(p.window.__aay.miniSized(), 'small');
@@ -2275,7 +2275,7 @@ test('sustained mini sizing is skipped in PiP and on the car', () => {
   p.flush();
   p.window.__aay.mini(true);
   p.window.__aay.pip(true);
-  p.advance(25000);
+  p.advance(65000);
   p.emitWindow('yt-navigate-finish');
   p.flush();
   assert.equal(p.window.__aay.miniSized(), '');
@@ -2318,7 +2318,7 @@ test('mini size is evaluated by its own timer when no DOM mutation or tick happe
   const p = playerPage({ quality: true });
   p.flush();
   p.window.__aay.mini(true);
-  p.advance(20000);
+  p.advance(60000);
   p.flush(); // only the settle timer runs: no mutations, no navigation, no tick trigger
   assert.equal(p.window.__aay.miniSized(), 'small');
   assert.deepEqual(p.qualityCalls.at(-1), ['small', 'small']);
@@ -2330,7 +2330,7 @@ test('mini size measurement retries while dimensions are unavailable, a bounded 
   let calls = 0;
   p.video.getBoundingClientRect = () => (++calls <= 2 ? { width: 0, height: 0 } : { width: 320, height: 180 });
   p.window.__aay.mini(true);
-  p.advance(20000);
+  p.advance(60000);
   p.flush(); // settle timer: 0x0, retry, 0x0, retry, measured
   assert.equal(calls, 3);
   assert.equal(p.window.__aay.miniSized(), 'small');
@@ -2340,7 +2340,7 @@ test('mini size measurement retries while dimensions are unavailable, a bounded 
   let tries = 0;
   q.video.getBoundingClientRect = () => { tries++; return { width: 0, height: 0 }; };
   q.window.__aay.mini(true);
-  q.advance(20000);
+  q.advance(60000);
   q.flush(); // never measurable: stops after the retries, no endless timer chain
   // First measurement plus 6 retries (one more read may come from the layout code).
   assert.ok(tries >= 7 && tries <= 8, 'bounded retries: ' + tries);
@@ -2919,4 +2919,51 @@ test('foreground quality source reload (mini player) also defers other-media jud
   p.video.paused = true; p.video.readyState = 1; p.video.trigger('emptied');
   p.advance(1000); p.window.__aay.checkBackgroundPlayback(); p.flush();
   assert.ok(p.stateReports.at(-1).qualityReloadMs > 0, 'source reload reported to native');
+});
+
+test('mini player: a one-tier saving (480p window) never reloads the stream', () => {
+  const p = playerPage({ quality: true });
+  p.flush();
+  p.video.getBoundingClientRect = () => ({ left: 0, top: 0, width: 800, height: 450, right: 800, bottom: 450 });
+  const n = p.qualityCalls.length;
+  p.window.__aay.mini(true);
+  p.advance(61000);
+  p.emitWindow('yt-navigate-finish');
+  p.flush();
+  assert.equal(p.window.__aay.miniSized(), '', 'large window keeps the 720p ceiling');
+  assert.equal(p.qualityCalls.length, n, 'no source reload');
+});
+
+test('mini player: still open at 30 s keeps the current quality (no reload on a short visit)', () => {
+  const p = playerPage({ quality: true });
+  p.flush();
+  const n = p.qualityCalls.length;
+  p.window.__aay.mini(true);
+  p.advance(30000);
+  p.emitWindow('yt-navigate-finish');
+  p.flush();
+  assert.equal(p.window.__aay.miniSized(), '');
+  assert.equal(p.qualityCalls.length, n);
+  p.window.__aay.mini(false);
+  p.flush();
+  assert.equal(p.qualityCalls.length, n, 'expanding after a short visit reloads nothing');
+});
+
+test('browse page never loads a media stream (feed previews opened a hardware decoder)', () => {
+  const p = playerPage({ browse: true });
+  p.flush();
+  p.video.src = 'blob:https://m.youtube.com/preview';
+  assert.equal(p.video.src, '', 'stream not attached');
+  p.video.srcObject = {};
+  assert.equal(p.video.srcObject, null);
+  assert.doesNotThrow(() => p.video.load());
+  assert.equal(p.window.__aay.browseBlockedLoads(), 2);
+});
+
+test('player page still loads its stream', () => {
+  const p = playerPage();
+  p.flush();
+  p.video.src = 'blob:https://m.youtube.com/main';
+  assert.equal(p.video.src, 'blob:https://m.youtube.com/main');
+  assert.equal(p.window.__aay.browseBlockedLoads, undefined);
 });

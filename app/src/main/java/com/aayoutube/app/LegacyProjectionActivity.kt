@@ -364,7 +364,7 @@ class LegacyProjectionActivity : CarActivity(), LifecycleOwner, ViewModelStoreOw
             setViewTreeLifecycleOwner(this@LegacyProjectionActivity)
             setViewTreeViewModelStoreOwner(this@LegacyProjectionActivity)
             setViewTreeSavedStateRegistryOwner(this@LegacyProjectionActivity)
-            setContent { AAYoutubeTheme { LegacyProjectionScreen() } }
+            setContent { AAYoutubeCarTheme { LegacyProjectionScreen() } }
         }
         setContentView(compose)
         // Legacy CarActivity owns a separate window; configure its actual decor tree.

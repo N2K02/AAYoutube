@@ -43,7 +43,7 @@ class UpdaterColdStartTest {
         assertTrue(app.contains("override fun onCreate()"))
         assertTrue(app.contains("LiveUpdater.init(this)"))
         val projection = source("LegacyProjectionActivity.kt")
-        assertTrue(projection.indexOf("LiveUpdater.init(this)") in 0 until projection.indexOf("setContent { AAYoutubeTheme { LegacyProjectionScreen() } }"))
+        assertTrue(projection.indexOf("LiveUpdater.init(this)") in 0 until projection.indexOf("setContent { AAYoutubeCarTheme { LegacyProjectionScreen() } }"))
         assertFalse(projection.contains("startActivity(Intent(this, MainActivity::class.java))"))
     }
 
