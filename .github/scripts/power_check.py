@@ -140,7 +140,8 @@ def use(label, apk):
     install(apk, PACKAGE)
     standin.send_here(PACKAGE)
     shell(f"pm grant {PACKAGE} android.permission.POST_NOTIFICATIONS", check=False)
-    shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; svc power stayon false; settings put system screen_off_timeout 1800000", check=False)
+    # A slow test machine makes the launcher answer late; its dialog would cover the app.
+    shell("settings put global hide_error_dialogs 1; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; svc power stayon false; settings put system screen_off_timeout 1800000", check=False)
     # The first-start question is answered before a video plays: a playing page cannot be read.
     shell(f"am start -W -n {PACKAGE}/.MainActivity")
     time.sleep(6)
@@ -159,7 +160,7 @@ def use(label, apk):
     time.sleep(25)
     screenshot(f"{label}-playing")
     out = {}
-    out["watching"] = measure("watching, screen on")
+    out["watching"] = measure("watching, screen on", int(os.environ.get("WATCH_S", "60")))
     shell("input keyevent KEYCODE_SLEEP")
     time.sleep(4)
     out["screen_off_start"] = measure("screen off, first minute", 45)
@@ -183,7 +184,7 @@ def use(label, apk):
         shell("input keyevent KEYCODE_MEDIA_PAUSE")
         time.sleep(3)
         print("after the lyrics:", session(), on_screen())
-    print(shell("logcat -d | grep -E 'AAYouTube-(PERF|HEALTH|POWER|PLAYBACK)|\\[aay\\]' | tail -70", check=False))
+    print(shell("logcat -d | grep -E 'AAYouTube-(PERF|HEALTH|POWER|PLAYBACK|VIEW|LYRICS)|\\[aay\\]' | tail -70", check=False))
     shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")
     return out
 

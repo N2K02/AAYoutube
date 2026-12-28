@@ -1241,6 +1241,8 @@ object WebHost {
     }
 
     fun refreshBackgroundQuality() {
+        (web as? BackgroundWebView)?.unseen = !shown && !inPip.value && !carDisplay && !carProjectionActive() && !PerformanceMonitor.screenOn()
+        AppLog.add("VIEW", "Unseen=${(web as? BackgroundWebView)?.unseen}")
         NativePlayback.onVisibilityChanged()
         js("window.__aay&&window.__aay.setBg(${!shown && !inPip.value},${!PerformanceMonitor.screenOn()})")
         syncWebAudioMode()

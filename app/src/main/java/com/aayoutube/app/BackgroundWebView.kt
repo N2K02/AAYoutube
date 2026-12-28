@@ -20,9 +20,21 @@ class BackgroundWebView(context: Context) : WebView(context) {
 
     override fun onWindowVisibilityChanged(visibility: Int) {
         // AABrowser always tells Chromium its primary WebView remains visible.
-        super.onWindowVisibilityChanged(View.VISIBLE)
+        super.onWindowVisibilityChanged(if (unseen) View.INVISIBLE else View.VISIBLE)
         if (visibility == View.VISIBLE) invalidate()
     }
+
+    /**
+     * Playing with the screen off: Chromium may know that nobody can see the video. It then decodes
+     * only the sound. WebHost takes this back when playback does not simply go on.
+     */
+    var unseen = false
+        set(value) {
+            if (field == value) return
+            field = value
+            super.onWindowVisibilityChanged(if (value) View.INVISIBLE else View.VISIBLE)
+            if (!value) invalidate()
+        }
 
     /** Explicit idle cleanup is the only caller allowed to pause this WebView. */
     fun pauseForIdle() = super.onPause()
