@@ -207,6 +207,7 @@ open class BrowseSession(private val onSelected: () -> Unit = {}) {
             WebSettingsCompat.setRequestedWithHeaderOriginAllowList(s, emptySet())
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(w, true)
+        WebSpeed.configure(w, browse = true)
         val token = browseToken
         w.addJavascriptInterface(BrowseBridge(token) { url ->
             main.post { if (web === w && browseToken == token) openInPlayer(url) }

@@ -526,6 +526,7 @@ object WebHost {
         if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
             WebSettingsCompat.setRequestedWithHeaderOriginAllowList(s, emptySet())
         }
+        WebSpeed.configure(w, browse = false)
 
         val cookies = CookieManager.getInstance()
         cookies.setAcceptCookie(true)

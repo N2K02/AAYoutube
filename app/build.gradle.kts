@@ -17,7 +17,7 @@ val v = mapOf(
     "material3" to "1.6.0-alpha01",
     "mediaCompat" to "1.7.1",
     "appCompat" to "1.8.0",
-    "webkit" to "1.14.0",
+    "webkit" to "1.18.0",
     "activityCompose" to "1.11.0",
     "coroutines" to "1.10.2",
 )

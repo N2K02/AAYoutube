@@ -5,6 +5,8 @@ import android.app.Application
 class AAYoutubeApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        // Chromium's start-up runs on a background thread while the rest of the app initialises.
+        WebSpeed.startUp(this)
         // One process, as in AABrowser: screens, WebView, car projection and media service.
         // The WebViews themselves are still created lazily, on first use.
         AppLog.init(this)
