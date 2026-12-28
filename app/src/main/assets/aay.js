@@ -3165,8 +3165,9 @@
   };
   /* Sustained size-based ceiling for the phone's own mini player. A brief mini/full toggle never
    * switches quality: the size tier applies only after the mini player stayed open for
-   * MINI_SIZE_SETTLE_MS, and is checked on the normal tick (no extra timer). */
-  var MINI_SIZE_SETTLE_MS = 20000;
+   * MINI_SIZE_SETTLE_MS, and is checked on the normal tick (no extra timer). Each switch reloads
+   * the stream (and expanding reloads it again), so only a long stay pays off. */
+  var MINI_SIZE_SETTLE_MS = 60000;
   var MINI_SIZE_RETRY_MS = 5000, MINI_SIZE_RETRIES = 6;
   var miniSized = { since: 0, active: false, quality: '', timer: 0, retries: 0 };
   /* Tier for the shown size; '' = large enough for the 720p ceiling; null = size not known yet
@@ -3181,7 +3182,7 @@
     if (!shown) return null;
     if (shown <= 260) return 'small';
     if (shown <= 400) return 'medium';
-    if (shown <= 540) return 'large';
+    // 480p vs the 720p ceiling saves too little to justify two stream reloads.
     return '';
   }
   function miniSizeTimerFired() { miniSized.timer = 0; checkMiniSize(true); }
