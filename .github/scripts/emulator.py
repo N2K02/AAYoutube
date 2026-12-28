@@ -45,8 +45,16 @@ def wait_for(what, probe, timeout=30, every=1.0):
 
 def nodes():
     """Everything on screen as (text or description, centre x, centre y)."""
-    shell("rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml", timeout=60)
-    root = ET.fromstring(shell("cat /sdcard/ui.xml"))
+    # A page that is still moving (YouTube loading) cannot be read: ask again before giving up.
+    for attempt in range(4):
+        said = shell("rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml", check=False, timeout=60)
+        xml = shell("cat /sdcard/ui.xml", check=False)
+        if xml.lstrip().startswith("<"):
+            break
+        time.sleep(2)
+    else:
+        raise CheckFailed(f"the screen cannot be read: {said.strip()[:200]}")
+    root = ET.fromstring(xml)
     found = []
     for node in root.iter("node"):
         box = [int(n) for n in re.findall(r"-?\d+", node.get("bounds", ""))]
