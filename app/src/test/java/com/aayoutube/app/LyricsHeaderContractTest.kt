@@ -40,10 +40,12 @@ class LyricsHeaderContractTest {
         val overlay = read("app/src/main/java/com/aayoutube/app/Lyrics.kt")
         assertFalse(overlay.substringAfter("internal fun LyricsOverlay(").contains("LyricsProviders.fetch(context, snap)"))
         assertFalse(overlay.contains("internal fun LyricsFloatingButton("))
-        assertTrue(root.contains("WebHost.setLyricsTracking(lyricsOnScreen && foundLyrics.lines.isNotEmpty())"))
-        assertTrue(root.contains("onDispose { WebHost.setLyricsTracking(false) }"))
-        assertTrue(overlay.contains("latestClock.positionFor(snap.id, tickAt, offsetMs)"))
-        assertTrue(overlay.contains("LaunchedEffect(snap.id, offsetMs)"))
+        assertTrue(root.contains("val timed = lyricsOnScreen && foundLyrics.lines.isNotEmpty()"))
+        // Also off while the app itself is not visible.
+        assertTrue(root.contains("WebHost.setLyricsTracking(timed && source.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))"))
+        assertTrue(Regex("lyricsLifecycle\\.removeObserver\\(observer\\)\\s+WebHost\\.setLyricsTracking\\(false\\)").containsMatchIn(root))
+        assertTrue(overlay.contains("clock.positionFor(snap.id, tickAt, offsetMs)"))
+        assertTrue(overlay.contains("LaunchedEffect(snap.id, offsetMs, lines, lifecycleOwner)"))
         assertTrue(overlay.contains("Crossfade(targetState = index"))
     }
 
