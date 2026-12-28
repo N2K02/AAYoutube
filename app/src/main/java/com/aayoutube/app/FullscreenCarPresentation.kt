@@ -150,7 +150,7 @@ internal class FullscreenCarPresentation(
             setViewTreeLifecycleOwner(this@FullscreenCarPresentation)
             setViewTreeSavedStateRegistryOwner(this@FullscreenCarPresentation)
             setViewTreeViewModelStoreOwner(this@FullscreenCarPresentation)
-            setContent { AAYoutubeTheme { FullscreenCarOverlay() } }
+            setContent { AAYoutubeCarTheme { FullscreenCarOverlay() } }
         }
         root.addView(overlay, FrameLayout.LayoutParams(-1, -1))
 

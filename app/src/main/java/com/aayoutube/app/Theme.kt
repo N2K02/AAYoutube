@@ -2,9 +2,16 @@ package com.aayoutube.app
 
 import androidx.compose.runtime.Composable
 import dev.n2k02.theme.N2K02Theme
+import dev.n2k02.theme.N2K02TouchFeedback
 
 /** Shared Material 3 Expressive design system used by all N2K02 apps. */
 @Composable
 fun AAYoutubeTheme(content: @Composable () -> Unit) {
     N2K02Theme(content = content)
+}
+
+/** On the car's screen, a tap must not vibrate the phone somewhere else in the car. */
+@Composable
+fun AAYoutubeCarTheme(content: @Composable () -> Unit) = AAYoutubeTheme {
+    N2K02TouchFeedback(enabled = false, content = content)
 }
