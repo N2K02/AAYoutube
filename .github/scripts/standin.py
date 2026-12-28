@@ -161,6 +161,5 @@ def explain(package):
       for N in 1 $(pidof zygote64) $P; do
         echo "pid $N"; nsenter --mount=/proc/$N/ns/mnt -- /bin/sh -c 'ls -d /apex/com.android.conscrypt*/cacerts* /system/etc/security/*; ls /apex/com.android.conscrypt/cacerts | wc -l; ls -lZ /apex/com.android.conscrypt/cacerts | tail -2; ls /data/local/tmp/*.0'
       done
-      su {uid} curl -sv -o /dev/null --max-time 10 https://m.youtube.com/ 2>&1 | tail -15
-      logcat -d | grep -iE 'chromium|cr_|ssl|avc: ' | tail -30
+      logcat -d | grep -iE 'chromium|cr_X509|cr_Net|CertPath' | tail -20
     """, check=False))

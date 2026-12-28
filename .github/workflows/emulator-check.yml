@@ -47,6 +47,8 @@ jobs:
           "$BT/apksigner" sign --ks "$RUNNER_TEMP/check.p12" --ks-pass pass:android \
             --out "$RUNNER_TEMP/app.apk" app/build/outputs/apk/release/app-release-unsigned.apk
       - name: Start the emulator
+        env:
+          POWER: ${{ github.event.inputs.power }}
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
@@ -54,6 +56,8 @@ jobs:
           # Android 17 has the local network rules; use Android 16 if its image can't be had.
           IMAGE=$("$TOOLS/sdkmanager" --list 2>/dev/null | grep -oE 'system-images;android-37[^;|]*;google_apis;x86_64' | sort -V | tail -1)
           IMAGE=${IMAGE:-system-images;android-36;google_apis;x86_64}
+          # Android 17 wants public transparency records for the stand-in page's certificate.
+          [ -z "$POWER" ] || IMAGE='system-images;android-35;google_apis;x86_64'
           echo "Using $IMAGE"
           yes | "$TOOLS/sdkmanager" --install emulator platform-tools "$IMAGE" >/dev/null
           # Newer runners make both tools look in different places unless told where.
