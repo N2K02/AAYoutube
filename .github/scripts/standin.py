@@ -1,0 +1,140 @@
+"""A stand-in for YouTube on the emulator, for measuring only.
+
+YouTube asks test machines to sign in, so its videos do not play there. This server answers the
+app's own HTTPS requests with a small page that has a real video and the player calls the app uses.
+It needs a rooted emulator: only this app's traffic is sent here, and only this emulator trusts it.
+"""
+import json
+import os
+import re
+import ssl
+import subprocess
+import tempfile
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from emulator import adb, shell
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PORT = 8443
+NAMES = ["youtube.com", "*.youtube.com", "google.com", "*.google.com", "*.googlevideo.com", "*.ytimg.com",
+         "*.ggpht.com", "*.googleapis.com", "*.gstatic.com", "*.doubleclick.net", "lrclib.net"]
+SECONDS = 1500
+
+
+def run(*args):
+    subprocess.run(args, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+
+
+def lyrics():
+    """One line every 4 seconds."""
+    return "\n".join(f"[{t // 60:02d}:{t % 60:02d}.00] Line {t // 4 + 1}" for t in range(0, SECONDS, 4))
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    files = {}
+    seen = {}
+
+    def log_message(self, *args):
+        pass
+
+    def answer(self, body, kind, status=200, extra=()):
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        for name, value in extra:
+            self.send_header(name, value)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def do_GET(self):
+        host, path = self.headers.get("Host", ""), self.path.split("?")[0]
+        Handler.seen[host + path] = Handler.seen.get(host + path, 0) + 1
+        if path in self.files:
+            data = self.files[path]
+            m = re.match(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
+            start = int(m.group(1)) if m else 0
+            end = min(int(m.group(2)) if m and m.group(2) else len(data) - 1, len(data) - 1)
+            extra = [("Accept-Ranges", "bytes")]
+            if m:
+                extra.append(("Content-Range", f"bytes {start}-{end}/{len(data)}"))
+            self.answer(data[start:end + 1], "video/mp4", 206 if m else 200, extra)
+        elif host.startswith("lrclib.net"):
+            hit = {"id": 1, "trackName": "Stand-in song", "artistName": "Test artist", "albumName": "Test",
+                   "duration": SECONDS, "instrumental": False, "plainLyrics": "Line 1", "syncedLyrics": lyrics()}
+            self.answer(json.dumps([hit] if "search" in path else hit).encode(), "application/json")
+        elif "youtube.com" in host and path in ("/", "/watch"):
+            with open(os.path.join(HERE, "standin_page.html"), "rb") as f:
+                self.answer(f.read(), "text/html; charset=utf-8")
+        else:
+            self.answer(b"", "text/plain", 404)
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        self.answer(b"{}", "application/json", 404)
+
+    do_HEAD = do_GET
+
+
+def start():
+    """Serves the page and makes the emulator trust it. Returns the server's request counts."""
+    work = tempfile.mkdtemp()
+    at = lambda name: os.path.join(work, name)
+    for name, size, rate in (("hd720", "1280x720", "1500k"), ("tiny", "256x144", "90k")):
+        run("ffmpeg", "-y", "-f", "lavfi", "-i", f"testsrc2=size={size}:rate=30", "-f", "lavfi", "-i", "sine=frequency=330",
+            "-t", str(SECONDS), "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-g", "60", "-b:v", rate,
+            "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart", at(name + ".mp4"))
+        with open(at(name + ".mp4"), "rb") as f:
+            Handler.files[f"/{name}.mp4"] = f.read()
+    run("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "30", "-subj", "/CN=Emulator check only",
+        "-addext", "basicConstraints=critical,CA:TRUE", "-keyout", at("ca.key"), "-out", at("ca.pem"))
+    run("openssl", "req", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=standin", "-keyout", at("key.pem"), "-out", at("csr.pem"))
+    with open(at("ext"), "w") as f:
+        f.write("basicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\nsubjectAltName=" + ",".join("DNS:" + n for n in NAMES))
+    run("openssl", "x509", "-req", "-in", at("csr.pem"), "-CA", at("ca.pem"), "-CAkey", at("ca.key"), "-CAcreateserial",
+        "-days", "30", "-extfile", at("ext"), "-out", at("cert.pem"))
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(at("cert.pem"), at("key.pem"))
+    server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    server.daemon_threads = True
+    # Each connection does its own handshake, so one that is refused cannot hold up the others.
+    server.socket = context.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
+    server.handle_error = lambda *args: None
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    digest = subprocess.run(["openssl", "x509", "-subject_hash_old", "-noout", "-in", at("ca.pem")],
+                            capture_output=True, text=True, check=True).stdout.strip()
+    adb("push", at("ca.pem"), f"/data/local/tmp/{digest}.0")
+    # Newer Android reads its certificates from a module that every running process mounts by itself.
+    shell(f"""
+      set -e
+      D=/data/local/tmp/certs; mkdir -p $D
+      SRC=/apex/com.android.conscrypt/cacerts; [ -d $SRC ] || SRC=/system/etc/security/cacerts
+      cp $SRC/* $D/; cp /data/local/tmp/{digest}.0 $D/; chmod 644 $D/*
+      mount -t tmpfs tmpfs /system/etc/security/cacerts
+      cp $D/* /system/etc/security/cacerts/
+      chown root:root /system/etc/security/cacerts/*; chmod 644 /system/etc/security/cacerts/*
+      chcon u:object_r:system_security_cacerts_file:s0 /system/etc/security/cacerts/* || chcon u:object_r:system_file:s0 /system/etc/security/cacerts/*
+      if [ -d /apex/com.android.conscrypt/cacerts ]; then
+        for P in 1 $(pidof zygote64) $(pidof zygote); do
+          nsenter --mount=/proc/$P/ns/mnt -- /bin/mount --bind /system/etc/security/cacerts /apex/com.android.conscrypt/cacerts
+        done
+      fi
+    """)
+    adb("reverse", f"tcp:{PORT}", f"tcp:{PORT}")
+    return Handler.seen
+
+
+def send_here(package):
+    """Only this app's web traffic goes to the stand-in."""
+    uid = re.search(r"uid:(\d+)", shell(f"pm list packages -U {package}")).group(1)
+    owner = f"-m owner --uid-owner {uid}"
+    shell(f"""
+      iptables -t nat -F OUTPUT 2>/dev/null
+      iptables -t nat -I OUTPUT -p tcp --dport 443 {owner} -j REDIRECT --to-ports {PORT}
+      iptables -I OUTPUT -p udp --dport 443 {owner} -j REJECT
+      ip6tables -I OUTPUT -p tcp --dport 443 {owner} -j REJECT
+      ip6tables -I OUTPUT -p udp --dport 443 {owner} -j REJECT
+    """)

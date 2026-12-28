@@ -2,8 +2,10 @@
 """Compares how much work one or more builds of AAYoutube cause while doing the same things.
 
 An emulator has no real battery, so this counts what costs battery on a phone: CPU time and thread
-wake-ups of the app and its page renderer, in fixed windows, per scenario.
-Usage: power_check.py <video url> label=app.apk [label=app.apk ...]
+wake-ups of the app and its page renderer, in fixed windows, per scenario. YouTube does not play on test
+machines, so the video comes from a stand-in page (see standin.py); the numbers compare builds of this
+app with each other and say nothing about YouTube's own page.
+Usage: power_check.py label=app.apk [label=app.apk ...]
 """
 import json
 import os
@@ -11,9 +13,11 @@ import re
 import sys
 import time
 
+import standin
 from emulator import OUT, CheckFailed, become_root, install, nodes, screenshot, shell, tap, texts, wait_for
 
 PACKAGE = "com.aayoutube.app"
+URL = "https://m.youtube.com/watch?v=standin0001"
 WINDOW_S = int(os.environ.get("WINDOW_S", "60"))
 # Reads every thread of the app, its sandboxed page renderer, and the system parts that draw and decode for it.
 SAMPLE = r'''
@@ -111,10 +115,22 @@ def start_video():
     return playing()
 
 
-def use(label, apk, url):
+def open_lyrics(label):
+    """The page holds still while paused, so the button can be found."""
+    shell("input keyevent KEYCODE_MEDIA_PAUSE")
+    time.sleep(3)
+    try:
+        tap("Show lyrics", timeout=40)
+    finally:
+        shell("input keyevent KEYCODE_MEDIA_PLAY")
+    time.sleep(8)
+    screenshot(f"{label}-lyrics")
+
+
+def use(label, apk):
     print(f"===== {label}", flush=True)
     install(apk, PACKAGE)
-    become_root()
+    standin.send_here(PACKAGE)
     shell(f"pm grant {PACKAGE} android.permission.POST_NOTIFICATIONS", check=False)
     shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; svc power stayon false; settings put system screen_off_timeout 1800000", check=False)
     # The first-start question is answered before a video plays: a playing page cannot be read.
@@ -122,13 +138,14 @@ def use(label, apk, url):
     time.sleep(6)
     if any("Not now" == t for t in on_screen()):
         tap("Not now")
-    shell(f"am start -W -a android.intent.action.VIEW -d '{url}' -n {PACKAGE}/.MainActivity")
+    shell(f"am start -W -a android.intent.action.VIEW -d '{URL}' -n {PACKAGE}/.MainActivity")
     time.sleep(15)
     try:
         wait_for("the video plays", start_video, 90, 4)
     except CheckFailed:
         screenshot(f"{label}-not-playing")
         print("screen:", on_screen())
+        print("asked for:", json.dumps(standin.Handler.seen))
         print(shell("logcat -d | grep -E 'AAYouTube' | tail -60", check=False))
         raise
     time.sleep(25)
@@ -143,20 +160,21 @@ def use(label, apk, url):
     out["screen_off"] = measure("screen off, later")
     print("session:", session())
     shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")
-    time.sleep(12)
-    shell("input keyevent KEYCODE_HOME")
-    time.sleep(10)
-    screenshot(f"{label}-pip")
-    out["floating"] = measure("floating window", 45)
-    shell(f"am start -W -n {PACKAGE}/.MainActivity")
+    time.sleep(2)
+    screenshot(f"{label}-back-after-screen-off")
     time.sleep(8)
-    shell("input keyevent KEYCODE_MEDIA_PAUSE")
-    time.sleep(10)
-    print("session:", session())
-    out["paused"] = measure("paused, screen on", 45)
+    open_lyrics(label)
+    out["lyrics"] = measure("lyrics open, screen on", 45)
     shell("input keyevent KEYCODE_SLEEP")
-    time.sleep(50)
-    out["paused_off"] = measure("paused, screen off", 45)
+    time.sleep(75)
+    out["lyrics_off"] = measure("lyrics open, screen off, later", 45)
+    print("session:", session())
+    shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")
+    time.sleep(6)
+    screenshot(f"{label}-lyrics-after-screen-off")
+    shell("input keyevent KEYCODE_MEDIA_PAUSE")
+    time.sleep(3)
+    print("after the lyrics:", session(), on_screen())
     print(shell("logcat -d | grep -E 'AAYouTube-(PERF|HEALTH|POWER|PLAYBACK)|\\[aay\\]' | tail -70", check=False))
     shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")
     return out
@@ -164,9 +182,17 @@ def use(label, apk, url):
 
 if __name__ == "__main__":
     results = {}
-    for item in sys.argv[2:]:
+    become_root()
+    standin.start()
+    for item in sys.argv[1:]:
         name, apk_path = item.split("=", 1)
-        results[name] = use(name, apk_path, sys.argv[1])
+        results[name] = use(name, apk_path)
     with open(os.path.join(OUT, "power.json"), "w") as f:
         json.dump(results, f, indent=1)
     print("RESULT " + json.dumps(results))
+    labels = list(results)
+    for scenario in results[labels[0]]:
+        for part in ("app", "page"):
+            cells = [results[x].get(scenario, {}).get(part, {}) for x in labels]
+            print(f"{scenario:18}{part:6}" + "   ".join(
+                f"{x}: {c.get('cpu_ms_per_s', 0):7.1f} ms/s {c.get('wakes_per_s', 0):7.1f} wakes/s" for x, c in zip(labels, cells)))

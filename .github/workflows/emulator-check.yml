@@ -14,10 +14,6 @@ on:
         description: 'false measures the released version alone'
         required: false
         default: 'true'
-      video:
-        description: 'Video to play for that comparison'
-        required: false
-        default: 'https://m.youtube.com/watch?v=aqz-KE-bpKQ'
 permissions:
   contents: read
 concurrency:
@@ -82,13 +78,13 @@ jobs:
         env:
           CHECK_OUT: ${{ runner.temp }}/emulator-out
           POWER: ${{ github.event.inputs.power }}
-          VIDEO: ${{ github.event.inputs.video }}
           GH_TOKEN: ${{ github.token }}
         run: |
           if [ -z "$POWER" ]; then python3 .github/scripts/emulator_check.py "$RUNNER_TEMP/app.apk"; exit; fi
+          command -v ffmpeg >/dev/null || { sudo apt-get update -q; sudo apt-get install -yq ffmpeg; } >/dev/null
           gh release download "$POWER" --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --output "$RUNNER_TEMP/before.apk"
           AFTER=(); [ ! -f "$RUNNER_TEMP/app.apk" ] || AFTER=("after=$RUNNER_TEMP/app.apk")
-          python3 .github/scripts/power_check.py "$VIDEO" "before=$RUNNER_TEMP/before.apk" "${AFTER[@]}"
+          python3 .github/scripts/power_check.py "before=$RUNNER_TEMP/before.apk" "${AFTER[@]}"
       - name: Keep screenshots and log
         if: always()
         uses: actions/upload-artifact@v7
