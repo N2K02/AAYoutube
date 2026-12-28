@@ -120,7 +120,10 @@ def open_lyrics(label):
     shell("input keyevent KEYCODE_MEDIA_PAUSE")
     time.sleep(3)
     try:
-        tap("Show lyrics", timeout=30)
+        # Before the first tap the button can already say "Hide lyrics": the last choice is remembered.
+        _, x, y = wait_for("the lyrics button", lambda: next(
+            (n for n in on_screen(nodes) if n[0] in ("Show lyrics", "Hide lyrics")), None), 30)
+        shell(f"input tap {x} {y}")
         return True
     except CheckFailed:
         print("no lyrics button:", on_screen())
