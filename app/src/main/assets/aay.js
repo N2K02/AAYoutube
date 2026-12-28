@@ -693,6 +693,19 @@
         return Promise.reject(new DOMException('Videos play in the AAYoutube player', 'NotAllowedError'));
       };
     } catch (e) {}
+    // Blocking play() is not enough: a feed preview still attaches its stream, downloads video
+    // and opens a hardware decoder (seen on a Pixel while the mini player played). No media
+    // source is ever loaded on the browse page: the decoder and bandwidth stay with the player.
+    var browseBlockedLoads = 0;
+    try {
+      var mp = HTMLMediaElement.prototype;
+      Object.defineProperty(mp, 'src', { configurable: true,
+        get: function () { return ''; }, set: function () { browseBlockedLoads++; } });
+      Object.defineProperty(mp, 'srcObject', { configurable: true,
+        get: function () { return null; }, set: function () { browseBlockedLoads++; } });
+      mp.load = function () {};
+    } catch (e) {}
+    A.browseBlockedLoads = function () { return browseBlockedLoads; };
   }
 
   /* ---------- 1e. Swipe down on the video to enter the in-app mini player ---------- */

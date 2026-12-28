@@ -2948,3 +2948,22 @@ test('mini player: still open at 30 s keeps the current quality (no reload on a 
   p.flush();
   assert.equal(p.qualityCalls.length, n, 'expanding after a short visit reloads nothing');
 });
+
+test('browse page never loads a media stream (feed previews opened a hardware decoder)', () => {
+  const p = playerPage({ browse: true });
+  p.flush();
+  p.video.src = 'blob:https://m.youtube.com/preview';
+  assert.equal(p.video.src, '', 'stream not attached');
+  p.video.srcObject = {};
+  assert.equal(p.video.srcObject, null);
+  assert.doesNotThrow(() => p.video.load());
+  assert.equal(p.window.__aay.browseBlockedLoads(), 2);
+});
+
+test('player page still loads its stream', () => {
+  const p = playerPage();
+  p.flush();
+  p.video.src = 'blob:https://m.youtube.com/main';
+  assert.equal(p.video.src, 'blob:https://m.youtube.com/main');
+  assert.equal(p.window.__aay.browseBlockedLoads, undefined);
+});
