@@ -11,7 +11,7 @@ import re
 import sys
 import time
 
-from emulator import OUT, CheckFailed, adb, become_root, install, screenshot, shell, texts, wait_for
+from emulator import OUT, CheckFailed, become_root, install, nodes, screenshot, shell, tap, texts, wait_for
 
 PACKAGE = "com.aayoutube.app"
 WINDOW_S = int(os.environ.get("WINDOW_S", "60"))
@@ -87,6 +87,22 @@ def playing():
     return "PLAYING" in state or state == "3"
 
 
+def start_video():
+    """Playing, or one more try the way a person would: the play key, then YouTube's own button."""
+    if playing():
+        return True
+    shell("input keyevent KEYCODE_MEDIA_PLAY")
+    time.sleep(4)
+    if not playing():
+        for label in ("Play", "Tap to unmute"):
+            hit = [n for n in nodes() if n[0] == label]
+            if hit:
+                shell(f"input tap {hit[0][1]} {hit[0][2]}")
+                break
+        time.sleep(3)
+    return playing()
+
+
 def use(label, apk, url):
     print(f"===== {label}", flush=True)
     install(apk, PACKAGE)
@@ -94,12 +110,15 @@ def use(label, apk, url):
     shell(f"pm grant {PACKAGE} android.permission.POST_NOTIFICATIONS", check=False)
     shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; svc power stayon false; settings put system screen_off_timeout 1800000", check=False)
     shell(f"am start -W -a android.intent.action.VIEW -d '{url}' -n {PACKAGE}/.MainActivity")
+    time.sleep(12)
+    if any("Not now" == t for t in texts()):
+        tap("Not now")
     try:
-        wait_for("the video plays", playing, 120, 3)
+        wait_for("the video plays", start_video, 90, 4)
     except CheckFailed:
         screenshot(f"{label}-not-playing")
         print("screen:", texts())
-        print(shell("logcat -d | grep -E 'AAYouTube|chromium' | tail -60", check=False))
+        print(shell("logcat -d | grep -E 'AAYouTube' | tail -60", check=False))
         raise
     time.sleep(25)
     screenshot(f"{label}-playing")
