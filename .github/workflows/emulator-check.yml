@@ -5,6 +5,15 @@ on:
     branches: [main]
     types: [opened, synchronize, reopened]
   workflow_dispatch:
+    inputs:
+      power:
+        description: 'Compare battery-related work with this released version instead (for example v10.0)'
+        required: false
+        default: ''
+      video:
+        description: 'Video to play for that comparison'
+        required: false
+        default: 'https://m.youtube.com/watch?v=aqz-KE-bpKQ'
 permissions:
   contents: read
 concurrency:
@@ -67,7 +76,13 @@ jobs:
       - name: Use the app
         env:
           CHECK_OUT: ${{ runner.temp }}/emulator-out
-        run: python3 .github/scripts/emulator_check.py "$RUNNER_TEMP/app.apk"
+          POWER: ${{ github.event.inputs.power }}
+          VIDEO: ${{ github.event.inputs.video }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -z "$POWER" ]; then python3 .github/scripts/emulator_check.py "$RUNNER_TEMP/app.apk"; exit; fi
+          gh release download "$POWER" --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --output "$RUNNER_TEMP/before.apk"
+          python3 .github/scripts/power_check.py "$VIDEO" "before=$RUNNER_TEMP/before.apk" "after=$RUNNER_TEMP/app.apk"
       - name: Keep screenshots and log
         if: always()
         uses: actions/upload-artifact@v7
