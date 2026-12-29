@@ -425,7 +425,7 @@ test('other app audio focus immediately pauses an actively playing video without
   assert.equal(p.video.paused, true, 'yield sound immediately, do not wait for Chromium');
   p.window.__aay.cmd('play');
   assert.equal(p.video.paused, true, 'native Play is deferred while another app owns sound');
-  p.video.paused = false; // YouTube emits a delayed Play after focus was taken
+  p.video.play(); // YouTube's delayed play() after focus was taken
   p.video.trigger('play');
   assert.equal(p.video.paused, true, 'late page Play cannot steal audio focus');
   p.runIntervals();
@@ -3038,6 +3038,46 @@ test('a stream that just started is hidden only when the browser can stop its de
   assert.equal(a.unseenReady(), 'just started');
   p.advance(1100);
   assert.equal(a.unseenReady(), 'ok');
+});
+
+test('after a call the browser plays on by itself, and nothing here stops it again', () => {
+  const p = playerPage({ quality: true });
+  const a = p.window.__aay;
+  p.video.paused = false;
+  p.video.readyState = 4;
+  p.flush();
+  p.video.paused = true; // Android took the sound
+  p.video.trigger('pause');
+  a.mediaHold(true);
+  p.advance(6000);
+  p.video.paused = false; // and gave it back: no script called play()
+  p.video.trigger('play');
+  assert.equal(p.video.paused, false);
+  p.flush();
+  assert.equal(p.stateReports.at(-1).playing, true, 'the app learns it at once');
+  let state = 2, asked = 0; // YouTube still believes in the pause
+  p.player.getPlayerState = () => state;
+  p.player.playVideo = () => { asked++; state = 1; };
+  p.video.pause();
+  assert.equal(p.video.paused, false, 'its pause at the next tick is dropped');
+  p.advance(500); p.flush();
+  assert.ok(asked >= 1);
+  a.cmd('pause');
+  assert.equal(p.video.paused, true, 'your own Pause still counts');
+});
+
+test('a play() of the page does not take the sound from another app', () => {
+  const p = playerPage({ quality: true });
+  const a = p.window.__aay;
+  p.video.paused = false;
+  p.flush();
+  p.video.paused = true;
+  p.video.trigger('pause');
+  a.mediaHold(true);
+  p.advance(6000);
+  p.video.play();
+  p.video.trigger('play');
+  assert.equal(p.video.paused, true);
 });
 
 // The middle button after coming back while the video plays.

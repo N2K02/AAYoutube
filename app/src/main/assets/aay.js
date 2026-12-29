@@ -413,6 +413,7 @@
   /* ---------- 1b. Keep playing when the screen is hidden or in picture in picture ---------- */
   // YouTube's own code (or the browser) may call pause() when the screen changes. While the app is
   // in the background or in a small window, such a pause is ignored; real ones (A.cmd 'pause') go through.
+  var scriptPlayAt = 0; // the last play() of any script; the browser's own resume makes none
   var allowPause = false, ignored = 0, userPauseEligibleUntil = 0;
   var pauseStorm = { since: 0, count: 0, logged: false };
   var userResumeEligibleUntil = 0;
@@ -616,6 +617,11 @@
     console.log('[aay] intentional YouTube player pause');
   }
   try {
+    var origPlay = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function () {
+      scriptPlayAt = Date.now();
+      return origPlay.apply(this, arguments);
+    };
     var origPause = HTMLMediaElement.prototype.pause;
     HTMLMediaElement.prototype.pause = function () {
       var manual = !allowPause && Date.now() <= userPauseEligibleUntil;
@@ -1902,6 +1908,12 @@
       bgWatch.attempts = 0;
       bgWatch.lastAttemptAt = 0;
       if (giveUp) bgWatch.wanted = false;
+      else {
+        // YouTube still believes in the pause and would stop the video again at its next tick.
+        A.transit(2500);
+        stateFixAt = 0;
+        later(function () { syncPlayerState(true); }, 500);
+      }
     }
     schedReport(0);
   };
@@ -2074,6 +2086,11 @@
             // A play the user just asked for: the hold ends, the app learns it from the report.
             bgWatch.held = false;
             PAUSED = false; bgWatch.wanted = true; bgWatch.explicitPause = false;
+          } else if (bgWatch.held && Date.now() - scriptPlayAt > 1000) {
+            // No script asked for it: Android gave the sound back (a call ended) and the browser plays on.
+            console.log('[aay] the sound is ours again: media hold ends');
+            PAUSED = false; bgWatch.wanted = true; bgWatch.explicitPause = false;
+            A.mediaHold(false);
           } else if (bgWatch.held) {
             // YouTube can issue a delayed play() after another app takes audio.
             allowPause = true;
