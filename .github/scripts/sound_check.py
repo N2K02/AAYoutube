@@ -633,7 +633,7 @@ def use(label, apk):
             print(f"  {label:8} {title:32} {shown}", flush=True)
             if None not in (at, then, gaps) and "next" not in step.__name__:
                 # Behind the clock by the silence is no loss: the video waited. The rest was skipped or heard twice.
-                off = round(then - at + sum(g[1] for g in gaps))
+                off = (round(then - at + sum(g[1] for g in gaps)) + 5_000_000) % 10_000_000 - 5_000_000  # that clock starts anew
                 print(f"  {label:8} {title:32} {'skipped' if off > 0 else 'repeated'} {abs(off)} ms", flush=True)
                 if label == "after" and abs(off) > 500:
                     PROBLEMS.append(f"{title}: {'skipped' if off > 0 else 'repeated'} {abs(off)} ms")
