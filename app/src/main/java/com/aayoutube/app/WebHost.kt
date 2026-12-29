@@ -1247,6 +1247,15 @@ object WebHost {
         unseenVideo.refresh()
     }
 
+    private fun unexpectedlySilent(): Boolean = snapshot.value.let {
+        playbackWanted && !it.playing && !it.buffering && !it.userPaused && !it.ended &&
+            qualityReloadDelay() == 0L && otherMediaHeldSince == 0L && !NetworkMonitor.recentlyDisrupted()
+    }
+
+    internal fun postNewStream(generation: Int) {
+        main.post { if (generation == webGeneration) unseenVideo.onNewStream() }
+    }
+
     private val unseenVideo = UnseenVideo(main, { web as? BackgroundWebView }) {
         UnseenVideoPolicy.mayHide(shown, inPip.value, carDisplay || carProjectionActive(), Features.current.backgroundPlay)
     }
@@ -1367,7 +1376,7 @@ object WebHost {
                 "perfLevel=${PerformanceMonitor.level.value} mirrorRenderer=${PhoneMirror.rendererAllocated} " +
                 "size=${metric("width", 8192)}x${metric("height", 8192)} tier=$tier " +
                 "codec=${codec.ifEmpty { "unknown" }} thermal=${thermalStatus()} " +
-                "audioOnly=${d.optBoolean("audioOnly", false)} car=$carShown mode=${mode.value} " +
+                "audioOnly=${d.optBoolean("audioOnly", false)} unseen=[${unseenVideo.state}] car=$carShown mode=${mode.value} " +
                 "javaHeapKb=${(Runtime.getRuntime().let { it.totalMemory() - it.freeMemory() }) / 1024} " +
                 "nativeHeapKb=${android.os.Debug.getNativeHeapAllocatedSize() / 1024}")
             if (Features.current.nativeAudio) {
@@ -2150,7 +2159,7 @@ object WebHost {
             js("window.__aay&&window.__aay.checkBackgroundPlayback&&window.__aay.checkBackgroundPlayback()")
             val now = snapshot.value
             if (now.playing) unseenVideo.refresh()
-            else if (!now.buffering && !now.userPaused && !now.ended) unseenVideo.giveBack()
+            else if (unexpectedlySilent()) unseenVideo.onSilence(::unexpectedlySilent)
             main.postDelayed(this, 15_000L)
         }
     }
@@ -2842,6 +2851,13 @@ class WebBridge(private val generation: Int, private val bridgeToken: String) {
     fun lyricsTime(id: String, seconds: Double, playing: Boolean, buffering: Boolean, rate: Double, token: String?) {
         if (!authorized(token)) return
         WebHost.onJsLyricsTime(id, seconds, playing, buffering, rate, generation)
+    }
+
+    /** Another stream starts loading on the hidden page: see UnseenVideo. */
+    @JavascriptInterface
+    fun newStream(token: String?) {
+        if (!authorized(token)) return
+        WebHost.postNewStream(generation)
     }
 
     /** Aggregated metrics; never URLs, tokens or video IDs. */

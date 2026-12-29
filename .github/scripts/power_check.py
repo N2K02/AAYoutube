@@ -106,6 +106,30 @@ def picture_after_return():
     raise CheckFailed("the picture did not come back after the screen was off")
 
 
+def silences():
+    """Every time the app itself saw the sound stop, from its log, in seconds."""
+    found, since = [], None
+    for line in shell("logcat -d -v epoch | grep AAYouTube-PLAYBACK", check=False).splitlines():
+        m = re.search(r"^\s*(\d+\.\d+).*transition (\S+) -> (\S+)", line)
+        if not m:
+            continue
+        if m.group(2) == "playing" and m.group(3) == "recovering":
+            since = float(m.group(1))
+        elif m.group(3) == "playing" and since:
+            found.append(round(float(m.group(1)) - since, 2))
+            since = None
+    return found
+
+
+def unseen(label):
+    """What the app logged about the hidden video. The new build must end with the decoder stopped."""
+    lines = re.findall(r"Unseen video[^\n]*", shell("logcat -d | grep AAYouTube-POWER", check=False))
+    print("unseen:", lines)
+    print("sound stopped for (s):", silences())
+    if label == "after" and (not lines or "decoding stopped" not in lines[-1]):
+        raise CheckFailed(f"the unseen video is still decoded: {lines}")
+
+
 def on_screen(read=texts):
     """What can be read now; nothing while the page moves too much to be read."""
     try:
@@ -189,11 +213,12 @@ def use(label, apk):
     time.sleep(35)
     out["screen_off"] = measure("screen off, later")
     print("session:", session())
+    unseen(label)
     shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")
     picture_after_return()
     screenshot(f"{label}-back-after-screen-off")
     time.sleep(8)
-    if open_lyrics(label):
+    if os.environ.get("QUICK") != "true" and open_lyrics(label):
         out["lyrics"] = measure("lyrics open, screen on", 45)
         shell("input keyevent KEYCODE_SLEEP")
         time.sleep(75)
@@ -213,6 +238,7 @@ def use(label, apk):
 if __name__ == "__main__":
     results = {}
     become_root()
+    print(shell("dumpsys package com.google.android.webview | grep -m1 versionName; logcat -G 8M", check=False))
     standin.start()
     for item in sys.argv[1:]:
         name, apk_path = item.split("=", 1)

@@ -1,15 +1,33 @@
 package com.aayoutube.app
 
 import android.os.Handler
+import android.os.SystemClock
 
 internal object UnseenVideoPolicy {
     /** Longer than any change between phone, picture in picture and car takes. */
     const val SETTLE_MS = 3_000L
+    /** A new stream (next video, other quality) is hidden again as soon as it plays. */
+    const val RELOAD_POLL_MS = 400L
+    const val RELOAD_POLLS = 40
     const val TAP_MS = 150L
     const val PROOF_MS = 2_500L
+    /** Chromium stops the decoder 10 s after the page was hidden. */
+    const val DECODER_STOP_MS = 14_000L
+    const val DECODER_WATCH_MS = 4_000L
+    /** Playing, but reported as not playing: a new stream needs a moment before it counts as silence. */
+    const val SILENCE_MS = 4_000L
+    private const val MAX_FAILURES = 3
+    private const val RETRY_MS = 5 * 60_000L
 
     fun mayHide(shown: Boolean, inPip: Boolean, car: Boolean, backgroundPlay: Boolean): Boolean =
         !shown && !inPip && !car && backgroundPlay
+
+    /** One failure can be a coincidence (another app's sound, a lost connection), three are not. */
+    fun mayTry(failures: Int, sinceLastFailureMs: Long): Boolean =
+        failures == 0 || (failures < MAX_FAILURES && sinceLastFailureMs >= RETRY_MS)
+
+    /** Decoded pictures counted twice, [DECODER_WATCH_MS] apart. A smaller count is a new stream. */
+    fun stillDecoding(before: Long, after: Long): Boolean = before >= 0L && after - before > 8L
 }
 
 /**
@@ -17,64 +35,134 @@ internal object UnseenVideoPolicy {
  * nobody sees. Chromium stops decoding it by itself once it knows the page is hidden, but it also
  * pauses the video at that moment and lets only a user's play go on. So, in this order: the page
  * says it is really playing, a tap on its hidden content counts as that user, Chromium is told, and
- * the page plays on at once. If the sound does not go on, the picture is given back and this is
- * not tried again with this player.
+ * the page plays on at once.
+ *
+ * Chromium decides this when the page is hidden. A stream that starts later, on a page that is
+ * hidden already (the next video, the 144p saver), is decoded for good. The page reports it, the
+ * picture is given back while it loads, and the same steps follow when it plays.
+ *
+ * Every step is logged as "Unseen video: ...", and the PERF lines carry [state].
  */
 internal class UnseenVideo(
     private val main: Handler,
     private val view: () -> BackgroundWebView?,
     private val allowed: () -> Boolean,
 ) {
+    var state = "seen"
+        private set(value) {
+            if (field == value) return
+            field = value
+            AppLog.add("POWER", "Unseen video: $value")
+        }
+    private var failures = 0
+    private var failedAt = 0L
     private var failedFor: BackgroundWebView? = null
     private var step = 0
     private var waiting = false
+    private var polls = 0
     private val start = Runnable { waiting = false; begin() }
 
     /** Call on every change of screen, window or car, and now and then while playing. */
     fun refresh() {
         val w = view() ?: return
         if (!allowed()) {
-            step++
-            waiting = false
-            main.removeCallbacks(start)
+            cancel()
             w.unseen = false
-        } else if (!w.unseen && failedFor !== w && !waiting) {
-            waiting = true
-            main.postDelayed(start, UnseenVideoPolicy.SETTLE_MS)
+            state = "seen"
+        } else if (!w.unseen && !waiting && mayTry(w)) {
+            schedule(UnseenVideoPolicy.SETTLE_MS, 0)
         }
+    }
+
+    /** The page loads another stream while it is hidden. */
+    fun onNewStream() {
+        val w = view() ?: return
+        if (!w.unseen || !allowed()) return
+        cancel()
+        w.unseen = false
+        state = "new stream"
+        schedule(UnseenVideoPolicy.RELOAD_POLL_MS, UnseenVideoPolicy.RELOAD_POLLS)
+    }
+
+    /** Sound is wanted, but none is reported. */
+    fun onSilence(stillSilent: () -> Boolean) {
+        val w = view() ?: return
+        if (!w.unseen) return
+        val mine = step
+        main.postDelayed({
+            if (mine == step && view() === w && w.unseen && stillSilent()) fail(w, "silence")
+        }, UnseenVideoPolicy.SILENCE_MS)
+    }
+
+    private fun mayTry(w: BackgroundWebView): Boolean {
+        if (failedFor !== w) failures = 0
+        return UnseenVideoPolicy.mayTry(failures, SystemClock.elapsedRealtime() - failedAt)
+    }
+
+    private fun cancel() {
+        step++
+        waiting = false
+        main.removeCallbacks(start)
+    }
+
+    private fun schedule(delayMs: Long, retries: Int) {
+        polls = retries
+        waiting = true
+        main.postDelayed(start, delayMs)
     }
 
     private fun begin() {
         val w = view() ?: return
         val mine = ++step
-        fun still() = mine == step && view() === w && allowed()
-        fun ask(call: String, then: (Boolean) -> Unit) =
-            w.evaluateJavascript("!!(window.__aay&&window.__aay.$call&&window.__aay.$call())") {
-                if (still()) then(it == "true")
+        fun later(ms: Long, then: () -> Unit) =
+            main.postDelayed({ if (mine == step && view() === w && allowed()) then() }, ms)
+        fun ask(call: String, then: (String) -> Unit) =
+            w.evaluateJavascript("String(window.__aay&&window.__aay.$call?window.__aay.$call():'no page')") {
+                if (mine == step && view() === w && allowed()) then(it.orEmpty().trim('"'))
             }
         ask("unseenReady") { ready ->
-            if (!ready) return@ask
+            if (ready != "ok") {
+                state = "not hidden: $ready"
+                if (polls > 0) schedule(UnseenVideoPolicy.RELOAD_POLL_MS, polls - 1)
+                return@ask
+            }
             w.tapUnseenPage()
-            main.postDelayed({
-                if (still()) ask("unseenGo") { go ->
-                    if (!go) return@ask
+            later(UnseenVideoPolicy.TAP_MS) {
+                ask("unseenGo") { go ->
+                    if (go == "not playing") { state = "not hidden: $go"; return@ask }
+                    if (go != "ok") { fail(w, go); return@ask }
                     w.unseen = true
-                    main.postDelayed({
-                        if (still()) ask("unseenWorks") { works ->
-                            AppLog.add("POWER", "Unseen video not decoded: works=$works")
-                            if (!works) giveBack(w)
+                    later(UnseenVideoPolicy.PROOF_MS) {
+                        ask("unseenWorks") { works ->
+                            if (works == "ok") {
+                                state = "hidden, sound goes on"
+                                later(UnseenVideoPolicy.DECODER_STOP_MS) {
+                                    ask("unseenFrames") { before ->
+                                        later(UnseenVideoPolicy.DECODER_WATCH_MS) {
+                                            ask("unseenFrames") { after ->
+                                                state = if (UnseenVideoPolicy.stillDecoding(
+                                                        before.toLongOrNull() ?: -1L, after.toLongOrNull() ?: -1L))
+                                                    "hidden, still decoding" else "hidden, decoding stopped"
+                                            }
+                                        }
+                                    }
+                                }
+                            } else if (works != "new stream") fail(w, works)
                         }
-                    }, UnseenVideoPolicy.PROOF_MS)
+                    }
                 }
-            }, UnseenVideoPolicy.TAP_MS)
+            }
         }
     }
 
-    /** Wanted, but not playing: whatever the reason, rule this one out. */
-    fun giveBack(w: BackgroundWebView? = view()) {
-        if (w == null || !w.unseen) return
+    private fun fail(w: BackgroundWebView, reason: String) {
+        cancel()
+        failures++
         failedFor = w
+        failedAt = SystemClock.elapsedRealtime()
+        val hidden = w.unseen
         w.unseen = false
-        w.evaluateJavascript("window.__aay&&window.__aay.unseenFailed&&window.__aay.unseenFailed()", null)
+        state = "given up ($failures): $reason"
+        if (hidden) w.evaluateJavascript("window.__aay&&window.__aay.unseenFailed&&window.__aay.unseenFailed()", null)
     }
 }

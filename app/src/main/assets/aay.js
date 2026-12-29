@@ -298,7 +298,7 @@
   /* The app is about to tell the browser that nobody sees the page, so that it stops decoding the
    * video (UnseenVideo.kt). The browser pauses the video then, and only a play that follows a tap
    * goes on. The app's own tap lands on the page's hidden content; nothing on the page may react. */
-  var unseenTapUntil = 0, unseenPlayUntil = 0, unseenFrom = -1;
+  var unseenTapUntil = 0, unseenPlayUntil = 0, unseenFrom = null;
   ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'mousemove', 'mousedown', 'mouseup', 'click'].forEach(function (type) {
     window.addEventListener(type, function (e) {
       if (Date.now() < unseenTapUntil) e.stopImmediatePropagation();
@@ -311,24 +311,42 @@
     console.log('[aay] sound goes on without the picture');
     var p = v.play();
     if (p && p.catch) p.catch(function () {});
+    // YouTube took the browser's pause for a real one. Left like that it pauses the video four times
+    // a second, and its next stream (another quality, the next video) waits for a play that never comes.
+    later(function () { syncPlayerState(true); }, 300);
   }, true);
+  // The browser stops the decoder of a stream it hid itself. One that starts on the hidden page is
+  // decoded for good, so the app shows the page to the browser again and hides it once this one plays.
+  window.addEventListener('loadstart', function (e) {
+    if (!A.isBg || e.target !== getVideo() || !realHidden() || !N || typeof N.newStream !== 'function') return;
+    try { N.newStream(BRIDGE_TOKEN); } catch (err) {}
+  }, true);
+  // These answer 'ok' or, in a few words for the log, why not.
   A.unseenReady = function () {
     var v = getVideo();
-    if (!A.isBg || !unseen || !v || v.paused || v.ended || v.readyState < 3 || isAd() || nativeAudio.owned) return false;
+    var no = !A.isBg || !unseen ? 'seen' : !v ? 'no video' : nativeAudio.owned ? 'native sound' : v.ended ? 'ended' :
+      v.paused ? 'paused' : v.readyState < 3 ? 'loading' : isAd() ? 'ad' : '';
+    if (no) return no;
     unseenTapUntil = Date.now() + 1000;
-    return true;
+    return 'ok';
   };
   A.unseenGo = function () {
-    var v = getVideo(), tapped = !!(navigator.userActivation && navigator.userActivation.isActive);
-    if (!tapped || !A.isBg || !v || v.paused) return false;
+    var v = getVideo();
+    if (!A.isBg || !v || v.paused) return 'not playing';
+    if (!(navigator.userActivation && navigator.userActivation.isActive)) return 'tap not counted';
     unseenPlayUntil = Date.now() + 2000;
-    unseenFrom = v.currentTime;
-    return true;
+    unseenFrom = { src: v.currentSrc, at: v.currentTime };
+    return 'ok';
   };
   A.unseenWorks = function () {
     var v = getVideo();
-    // Paused on purpose, or another video by now: nothing went wrong.
-    return !v || bgWatch.explicitPause || (!v.paused && v.currentTime !== unseenFrom);
+    if (!v || !unseenFrom || v.currentSrc !== unseenFrom.src || v.readyState < 3) return 'new stream';
+    if (bgWatch.explicitPause) return 'ok'; // paused on purpose: nothing went wrong
+    return v.paused ? 'paused' : v.currentTime === unseenFrom.at ? 'stuck' : 'ok';
+  };
+  A.unseenFrames = function () {
+    var v = getVideo();
+    try { return v.getVideoPlaybackQuality().totalVideoFrames; } catch (e) { return -1; }
   };
   A.unseenFailed = function () {
     var v = getVideo();
@@ -1588,7 +1606,7 @@
     later(function () { stateRepairPending = false; syncPlayerState(); }, delay);
   }
   function syncPlayerState(transitionRepair) {
-    if (BROWSE || A.audioOnly || nativeAudio.owned) return;
+    if (BROWSE || (A.audioOnly && !A.backgroundAudioMode) || nativeAudio.owned) return;
     var v = getVideo(), p = ytPlayer();
     if (!v || !p || typeof p.getPlayerState !== 'function' || typeof p.playVideo !== 'function') return;
     if (v.paused || v.ended || v.readyState < 3 || PAUSED || bgWatch.explicitPause || bgWatch.held ||

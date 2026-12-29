@@ -14,10 +14,18 @@ on:
         description: 'false measures the released version alone'
         required: false
         default: 'true'
+      image:
+        description: 'Android for that comparison; newer ones have a newer WebView'
+        required: false
+        default: 'android-35'
+      quick:
+        description: 'true leaves out the lyrics and watches for 15 s only'
+        required: false
+        default: 'false'
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ github.event.inputs.image }}
   cancel-in-progress: true
 jobs:
   emulator:
@@ -49,6 +57,7 @@ jobs:
       - name: Start the emulator
         env:
           POWER: ${{ github.event.inputs.power }}
+          POWER_IMAGE: ${{ github.event.inputs.image }}
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
@@ -57,7 +66,7 @@ jobs:
           IMAGE=$("$TOOLS/sdkmanager" --list 2>/dev/null | grep -oE 'system-images;android-37[^;|]*;google_apis;x86_64' | sort -V | tail -1)
           IMAGE=${IMAGE:-system-images;android-36;google_apis;x86_64}
           # Android 17 wants public transparency records for the stand-in page's certificate.
-          [ -z "$POWER" ] || IMAGE='system-images;android-35;google_apis;x86_64'
+          [ -z "$POWER" ] || IMAGE="system-images;$POWER_IMAGE;google_apis;x86_64"
           echo "Using $IMAGE"
           yes | "$TOOLS/sdkmanager" --install emulator platform-tools "$IMAGE" >/dev/null
           # Newer runners make both tools look in different places unless told where.
@@ -83,6 +92,7 @@ jobs:
           CHECK_OUT: ${{ runner.temp }}/emulator-out
           POWER: ${{ github.event.inputs.power }}
           WATCH_S: '15'
+          QUICK: ${{ github.event.inputs.quick }}
           GH_TOKEN: ${{ github.token }}
         run: |
           if [ -z "$POWER" ]; then python3 .github/scripts/emulator_check.py "$RUNNER_TEMP/app.apk"; exit; fi

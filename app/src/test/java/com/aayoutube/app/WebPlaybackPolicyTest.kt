@@ -35,7 +35,10 @@ class WebPlaybackPolicyTest {
         assertFalse(read("WebHost.kt").contains(".unseen = "))
         val hide = read("UnseenVideo.kt")
         assertEquals(1, Regex("\\.unseen = true").findAll(hide).count())
-        assertTrue(hide.substringAfter(".unseen = true").contains("if (!works) giveBack(w)"))
+        assertTrue(hide.substringAfter(".unseen = true").contains("else if (works != \"new stream\") fail(w, works)"))
+        // A stream that starts on the hidden page gets its picture back before it is hidden again.
+        assertTrue(read("WebHost.kt").contains("unseenVideo.onNewStream()"))
+        assertTrue(hide.substringAfter("fun onNewStream()").substringBefore("fun onSilence").contains("w.unseen = false"))
         assertFalse(method.contains("super.onWindowVisibilityChanged(visibility)"))
         assertFalse(method.contains("if (visibility != View.VISIBLE"))
         assertFalse(method.contains("Features.current"))

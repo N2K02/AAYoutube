@@ -15,6 +15,7 @@ function playerPage(options = {}) {
   const stateReports = [];
   const accountReports = [];
   const lyricReports = [];
+  let newStreams = 0;
   const intervals = [];
   const requests = [];
   const qualityCalls = [];
@@ -127,6 +128,7 @@ function playerPage(options = {}) {
       account(status) { accountReports.push(status); },
       lyricsTime(...args) { lyricReports.push(args); },
       mini() { miniRequests++; },
+      newStream() { newStreams++; },
       quality(choice) { selectedQualities.push(choice); },
       speed(choice) { selectedSpeeds.push(choice); },
       perf(payload) { perfReports.push(JSON.parse(payload)); },
@@ -189,6 +191,7 @@ function playerPage(options = {}) {
       for (const fn of windowCallbacks.get(type) || []) fn(event);
     },
     get miniRequests() { return miniRequests; },
+    get newStreams() { return newStreams; },
     get resizeEvents() { return resizeEvents; },
     replaceVideo() { activeVideo = new Media(); return activeVideo; },
     player: mockPlayer,
@@ -3047,22 +3050,25 @@ test('the picture is dropped only for a playing, unseen video after a real tap',
   p.video.paused = false;
   p.video.readyState = 4;
   p.navigator.userActivation = { isActive: false };
-  assert.equal(a.unseenReady(), false, 'visible');
+  assert.equal(a.unseenReady(), 'seen');
   a.setBg(true);
   p.video.paused = true;
-  assert.equal(a.unseenReady(), false, 'paused');
+  assert.equal(a.unseenReady(), 'paused');
   p.video.paused = false;
-  assert.equal(a.unseenReady(), true);
+  p.video.readyState = 1;
+  assert.equal(a.unseenReady(), 'loading');
+  p.video.readyState = 4;
+  assert.equal(a.unseenReady(), 'ok');
   // The app's own tap reaches no listener of the page and does not bring the page back.
   let stopped = 0;
   p.emitWindow('pointerdown', { isPrimary: true, stopImmediatePropagation() { stopped++; } });
   assert.equal(stopped, 1);
   assert.equal(p.classNames.has('aay-unseen'), true);
-  assert.equal(a.unseenGo(), false, 'the browser did not count the tap');
+  assert.equal(a.unseenGo(), 'tap not counted');
   p.navigator.userActivation.isActive = true;
-  assert.equal(a.unseenGo(), true);
+  assert.equal(a.unseenGo(), 'ok');
   a.setBg(false);
-  assert.equal(a.unseenReady(), false);
+  assert.equal(a.unseenReady(), 'seen');
 });
 
 test('the browser\'s own pause while hiding the picture is answered once, a user pause never', () => {
@@ -3072,18 +3078,65 @@ test('the browser\'s own pause while hiding the picture is answered once, a user
   p.navigator.userActivation = { isActive: true };
   p.video.paused = false;
   p.video.readyState = 4;
+  p.video.currentSrc = 'blob:one';
   a.setBg(true);
   let plays = 0;
   p.video.play = () => { plays++; p.video.paused = false; return Promise.resolve(); };
   const pausedByBrowser = () => { p.video.paused = true; p.emitWindow('pause', { target: p.video }); };
-  assert.equal(a.unseenReady() && a.unseenGo(), true);
-  assert.equal(a.unseenWorks(), false, 'the position must have moved');
+  assert.equal(a.unseenReady(), 'ok');
+  assert.equal(a.unseenGo(), 'ok');
+  assert.equal(a.unseenWorks(), 'stuck', 'the position must have moved');
   pausedByBrowser();
   assert.equal(plays, 1);
   pausedByBrowser();
   assert.equal(plays, 1, 'no fight with the browser');
-  assert.equal(a.unseenWorks(), false);
+  assert.equal(a.unseenWorks(), 'paused');
   p.video.paused = false;
   p.video.currentTime += 2;
-  assert.equal(a.unseenWorks(), true);
+  assert.equal(a.unseenWorks(), 'ok');
+  p.video.currentSrc = 'blob:two';
+  assert.equal(a.unseenWorks(), 'new stream', 'a reload is no failure');
+});
+
+test('YouTube does not stay on Paused after the browser paused the hidden video', () => {
+  const p = playerPage({ quality: true });
+  const a = p.window.__aay;
+  p.flush();
+  a.audioMode(false, true); // sound in the background, as after the screen went off
+  a.setBg(true);
+  let state = 1, asked = 0;
+  p.player.getPlayerState = () => state;
+  p.player.playVideo = () => { asked++; state = 1; };
+  p.navigator.userActivation = { isActive: true };
+  p.video.paused = false;
+  p.video.readyState = 4;
+  p.video.play = () => { p.video.paused = false; return Promise.resolve(); };
+  p.flush();
+  a.unseenReady();
+  assert.equal(a.unseenGo(), 'ok');
+  state = 2; // YouTube heard the pause
+  p.video.paused = true;
+  p.emitWindow('pause', { target: p.video });
+  p.flush();
+  assert.equal(p.video.paused, false);
+  assert.equal(asked, 1, 'its next stream would otherwise stay paused');
+  assert.equal(state, 1);
+});
+
+test('a stream that starts on the hidden page is reported, one on a seen page is not', () => {
+  const p = playerPage();
+  const a = p.window.__aay;
+  p.flush();
+  const start = () => p.emitWindow('loadstart', { target: p.video });
+  start();
+  assert.equal(p.newStreams, 0);
+  a.setBg(true);
+  start();
+  assert.equal(p.newStreams, 0, 'the browser itself still takes the page for visible');
+  p.setRealHidden(true);
+  start();
+  assert.equal(p.newStreams, 1);
+  a.setBg(false);
+  start();
+  assert.equal(p.newStreams, 1);
 });
