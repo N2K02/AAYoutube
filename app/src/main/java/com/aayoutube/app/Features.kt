@@ -34,7 +34,6 @@ data class FeatureFlags(
     val hideShorts: Boolean = true,
     val hidePromos: Boolean = true,
     val backgroundPlay: Boolean = true,
-    val lowQualityInBackground: Boolean = true,
     /** 720p initially; manual quality picks become the default for subsequent videos. */
     val preferredQuality: String = "hd720",
     /** Quality on mobile data; empty follows [preferredQuality] until one is picked there. */
@@ -74,22 +73,12 @@ data class FeatureFlags(
     val seekSeconds: Int = PlayerPrefsPolicy.YOUTUBE_SEEK_SECONDS,
     val hideComments: Boolean = false,
     val hideEndCards: Boolean = false,
-    /**
-     * Experimental Media3 audio engine (off until validated). Needs an authorized stream
-     * source; without one the WebView engine keeps playing.
-     */
-    val nativeAudio: Boolean = false,
-    /** Explicit opt-in for authorized content available in the current WebView session. */
-    val localSabr: Boolean = false,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("blockAds", blockAds)
         .put("hideShorts", hideShorts)
         .put("hidePromos", hidePromos)
         .put("backgroundPlay", backgroundPlay)
-        .put("nativeAudio", nativeAudio)
-        .put("localSabr", localSabr)
-        .put("lowQuality", lowQualityInBackground)
         .put("preferredQuality", preferredQuality)
         .put("autoContinue", autoContinue)
         .put("sponsorBlock", sponsorBlock)
@@ -105,6 +94,22 @@ data class FeatureFlags(
         .put("hideEndCards", hideEndCards)
 }
 
+/**
+ * Settings that no longer exist. Background play never decodes the unseen video, for everyone, so an
+ * old switch that was off must not stay behind and mean something else one day.
+ */
+internal object RetiredSettings {
+    const val OLD_AUDIO_FILE = "aay_native_audio"
+    private val keys = listOf("lowQuality", "qualityPolicyV2", "qualityPolicyV3", "nativeAudio", "localSabr",
+        "nativeAudioProviderUrl", "videoCodec")
+
+    fun clean(prefs: SharedPreferences) {
+        val left = keys.filter(prefs::contains)
+        if (left.isEmpty()) return
+        prefs.edit().apply { left.forEach(::remove) }.apply()
+    }
+}
+
 /** Saved settings (web process only). */
 object Features {
     private lateinit var prefs: SharedPreferences
@@ -116,29 +121,13 @@ object Features {
         if (::prefs.isInitialized) return
         prefs = context.applicationContext.getSharedPreferences("aay_features", Context.MODE_PRIVATE)
         val d = FeatureFlags()
-        // Old installs had background tiny (144p) enabled by default. Migrate once
-        // to 720p continuity; users may deliberately re-enable the battery saver.
-        // V3: the background saver now waits 60 s (144p), never runs in PiP/car/ads/live and
-        // restores quality if audio stalls, so it is on by default once. A later Off by
-        // the user is kept.
-        val lowQuality = if (prefs.getBoolean("qualityPolicyV3", false)) {
-            prefs.getBoolean("lowQuality", true)
-        } else {
-            prefs.edit().putBoolean("lowQuality", true).putBoolean("qualityPolicyV2", true)
-                .putBoolean("qualityPolicyV3", true).apply()
-            true
-        }
-        // One-time cleanup: manual codec selection was removed. The preference
-        // must not influence automatic hardware-aware codec negotiation.
-        if (prefs.contains("videoCodec")) prefs.edit().remove("videoCodec").apply()
-        // Retired external resolvers must not remain configured after an upgrade.
-        if (prefs.contains("nativeAudioProviderUrl")) prefs.edit().remove("nativeAudioProviderUrl").apply()
+        RetiredSettings.clean(prefs)
+        context.applicationContext.deleteSharedPreferences(RetiredSettings.OLD_AUDIO_FILE)
         _state.value = FeatureFlags(
             blockAds = prefs.getBoolean("blockAds", d.blockAds),
             hideShorts = prefs.getBoolean("hideShorts", d.hideShorts),
             hidePromos = prefs.getBoolean("hidePromos", d.hidePromos),
             backgroundPlay = prefs.getBoolean("backgroundPlay", d.backgroundPlay),
-            lowQualityInBackground = lowQuality,
             preferredQuality = VideoQualityPolicy.normalize(prefs.getString("preferredQuality", d.preferredQuality)),
             mobileQuality = VideoQualityPolicy.optional(prefs.getString("mobileQuality", d.mobileQuality)),
             autoPip = prefs.getBoolean("autoPip", d.autoPip),
@@ -167,8 +156,6 @@ object Features {
             seekSeconds = PlayerPrefsPolicy.normalizeSeek(prefs.getInt("seekSeconds", d.seekSeconds)),
             hideComments = prefs.getBoolean("hideComments", d.hideComments),
             hideEndCards = prefs.getBoolean("hideEndCards", d.hideEndCards),
-            nativeAudio = prefs.getBoolean("nativeAudio", d.nativeAudio),
-            localSabr = prefs.getBoolean("localSabr", false),
         )
     }
 
@@ -187,7 +174,6 @@ object Features {
             .putBoolean("hideShorts", n.hideShorts)
             .putBoolean("hidePromos", n.hidePromos)
             .putBoolean("backgroundPlay", n.backgroundPlay)
-            .putBoolean("lowQuality", n.lowQualityInBackground)
             .putString("preferredQuality", n.preferredQuality)
             .putString("mobileQuality", n.mobileQuality)
             .putBoolean("autoPip", n.autoPip)
@@ -212,8 +198,6 @@ object Features {
             .putInt("seekSeconds", n.seekSeconds)
             .putBoolean("hideComments", n.hideComments)
             .putBoolean("hideEndCards", n.hideEndCards)
-            .putBoolean("nativeAudio", n.nativeAudio)
-            .putBoolean("localSabr", n.localSabr)
             .apply()
     }
 }

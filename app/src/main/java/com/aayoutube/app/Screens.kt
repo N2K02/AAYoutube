@@ -31,7 +31,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Article
-import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Refresh
@@ -173,7 +172,6 @@ private enum class Tab(val label: String, val icon: ImageVector) {
     Settings("Settings", Icons.Filled.Settings),
     // Append to preserve previously saved tab ordinals when updating the app.
     // (Ordinal 6 was the removed Experimental video page; a saved tab there opens this.)
-    NativeAudio("Native audio engine", Icons.Filled.GraphicEq),
     InstallationHelp("Android Auto installation", Icons.Filled.InstallMobile),
     SleepTimer("Sleep timer", Icons.Filled.Timer),
 }
@@ -971,7 +969,6 @@ private fun SettingsPageContent(page: Tab, onSelect: (Tab) -> Unit) {
     when (page) {
         Tab.Watch -> Unit
         Tab.Features -> FeaturesPage()
-        Tab.NativeAudio -> NativeAudioPage()
         Tab.InstallationHelp -> AndroidAutoInstallationPage()
         Tab.SleepTimer -> SleepTimerPage()
         Tab.Lyrics -> LyricsSettingsPage()
@@ -1041,7 +1038,7 @@ private fun AAYoutubeSettingsMenu(
                 modifier = Modifier.padding(start = 16.dp, top = 6.dp, bottom = 12.dp),
             )
             if (webView.needsAction) WebViewHealthCard(webView)
-            listOf(Tab.Features, Tab.SleepTimer, Tab.NativeAudio, Tab.InstallationHelp, Tab.Lyrics, Tab.Info, Tab.Update).forEach { destination ->
+            listOf(Tab.Features, Tab.SleepTimer, Tab.InstallationHelp, Tab.Lyrics, Tab.Info, Tab.Update).forEach { destination ->
                 if (destination == Tab.Update) HorizontalDivider()
                 ListItem(
                     headlineContent = {
@@ -1050,7 +1047,6 @@ private fun AAYoutubeSettingsMenu(
                     supportingContent = {
                         Text(when (destination) {
                             Tab.Features -> "Playback, video and display preferences"
-                            Tab.NativeAudio -> "Experimental Media3 audio with hardware offload"
                             Tab.InstallationHelp -> "Video not showing? Installation methods and updates"
                             Tab.SleepTimer -> "Pause playback after a set number of minutes or hours"
                             Tab.Lyrics -> "Lyrics provider and overlay preferences"
@@ -1125,8 +1121,7 @@ fun FeaturesPage() {
             Toggle("Block ads", "Strips ads from video data and skips what remains.", f.blockAds) { s, v -> s.copy(blockAds = v) }
             Toggle("Hide Shorts", "Removes Shorts shelves; Shorts links open as normal videos.", f.hideShorts) { s, v -> s.copy(hideShorts = v) }
             Toggle("Hide promos", "Removes banners that ask you to install or upgrade.", f.hidePromos) { s, v -> s.copy(hidePromos = v) }
-            Toggle("Background play", "Prevents YouTube pausing when the screen is hidden. Android Auto playback also uses the media service.", f.backgroundPlay) { s, v -> s.copy(backgroundPlay = v) }
-            Toggle("Save battery in background", "With the app hidden, only the sound is played and the unseen video is not decoded. On mobile data, videos that start in the background load in 144p. The picture is back as soon as you open the app. Never in PiP or Android Auto; turns itself off if the sound stops.", f.lowQualityInBackground, enabled = f.backgroundPlay) { s, v -> s.copy(lowQualityInBackground = v) }
+            Toggle("Background play", "The sound goes on when you leave the app or turn the screen off. The unseen video is not decoded, which saves battery, and the picture is back when you return.", f.backgroundPlay) { s, v -> s.copy(backgroundPlay = v) }
             Choice("Video quality", "Used for every video. A quality picked in YouTube's menu is saved here.",
                 VideoQualityPolicy.choices, f.preferredQuality, VideoQualityPolicy::label) { v ->
                 Features.update { it.copy(preferredQuality = v) }
@@ -1259,67 +1254,6 @@ fun FeaturesPage() {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-    }
-}
-
-// ---------------------------------------------------------------------------- native audio
-
-/** Settings → Native audio engine: the experimental Media3 engine, off by default. */
-@Composable
-private fun NativeAudioPage() {
-    val flags by Features.state.collectAsState()
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Card {
-            ListItem(
-                headlineContent = { Text("Native audio engine") },
-                supportingContent = {
-                    Text(
-                        "Experimental. When the app is in the background, this tries a separate audio stream " +
-                            "without decoding video. Hardware audio offload is used when supported. " +
-                            "If native playback cannot start, the web player keeps playing and may still decode video."
-                    )
-                },
-                leadingContent = { Icon(Icons.Filled.GraphicEq, contentDescription = null) },
-                trailingContent = {
-                    Switch(
-                        checked = flags.nativeAudio,
-                        onCheckedChange = { enabled ->
-                            Features.update { it.copy(nativeAudio = enabled) }
-                            if (!enabled) NativePlayback.returnToWeb("feature-off")
-                            AppLog.add("NATIVE-AUDIO", "preference=$enabled provider=${StreamProviders.current.id}")
-                        },
-                    )
-                },
-                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-            )
-        }
-        Card {
-            ListItem(
-                headlineContent = { Text("Stream source") },
-                supportingContent = {
-                    Text(
-                        if (flags.localSabr) "On-device SABR (experimental)."
-                        else "No source configured. Web playback remains available."
-                    )
-                },
-                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-            )
-        }
-        Card {
-            ListItem(
-                headlineContent = { Text("On-device SABR") },
-                supportingContent = { Text("Attempt native audio from the current player's available stream metadata, with no external resolver. Enable only for content you are authorized to play separately. Falls back automatically; no access checks are bypassed.") },
-                leadingContent = { Icon(Icons.Filled.MusicNote, contentDescription = null) },
-                trailingContent = { Switch(checked = flags.localSabr, onCheckedChange = { enabled ->
-                    Features.update { it.copy(localSabr = enabled) }
-                    NativePlayback.onVisibilityChanged()
-                }) },
-                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-            )
-        }
     }
 }
 

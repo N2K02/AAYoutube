@@ -52,7 +52,7 @@ class CarPlayerLayoutContractTest {
         // Car keeps the saved user quality; PiP and the mini player are capped at
         // 720p because above 1080p they turned black (user report, Nov 2026).
         assertTrue(js.contains("!A.isBg || A.isCar || A.inPip"))
-        assertTrue(js.contains("(A.isMini && !A.backgroundAudioMode) || !CFG.lowQuality"))
+        assertTrue(js.contains("(A.isMini && !A.backgroundAudioMode)"))
         assertTrue(js.contains("if (bgSaverActive()) return BG_SAVER_QUALITY;"))
         assertTrue(js.contains("A.setBg = function (on, screenOff, decoderStops)"))
         assertTrue(js.contains("applyPreferredQuality();"))

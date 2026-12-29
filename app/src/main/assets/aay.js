@@ -351,7 +351,7 @@
   // These answer 'ok' or, in a few words for the log, why not.
   A.unseenReady = function () {
     var v = getVideo();
-    var no = !A.isBg || !unseen ? 'seen' : !v ? 'no video' : nativeAudio.owned ? 'native sound' : v.ended ? 'ended' :
+    var no = !A.isBg || !unseen ? 'seen' : !v ? 'no video' : v.ended ? 'ended' :
       v.paused ? 'paused' : v.readyState < 3 ? 'loading' : isAd() ? 'ad' : '';
     if (no) return no;
     unseenTapUntil = Date.now() + 1000;
@@ -396,7 +396,7 @@
   // A short transit window drops those involuntary pauses; a real tap on Pause
   // still wins through userPauseEligibleUntil.
   var transitUntil = 0, modeTransitUntil = 0, modeRecoveryTimer = 0;
-  var phoneReturn = null, nativeReturnCap = null;
+  var phoneReturn = null;
   function phoneReturnActive() {
     return !!(phoneReturn && Date.now() < phoneReturn.until &&
       phoneReturn.id === qualityVideoId() && phoneReturn.video === getVideo() && !A.isBg);
@@ -404,7 +404,7 @@
   function fastLayoutRecovery() { return Date.now() < modeTransitUntil || phoneReturnActive(); }
   function startPhoneReturn() {
     var v = getVideo(), id = qualityVideoId();
-    if (BROWSE || A.inPip || A.isCar || !A.backgroundAudioMode || nativeAudio.owned ||
+    if (BROWSE || A.inPip || A.isCar || !A.backgroundAudioMode ||
         !v || !id || v.ended || isAd() || PAUSED || bgWatch.explicitPause || bgWatch.held ||
         (!bgWatch.wanted && v.paused)) return;
     var entry = { video: v, id: id, until: Date.now() + 1600 };
@@ -457,7 +457,7 @@
   function updateCenterTransport(v) {
     var root = document.documentElement;
     if (!root) return;
-    var active = !BROWSE && !A.audioOnly && !nativeAudio.owned && !isAd() && !!v && !v.ended && /^\/(watch|live\/)/.test(location.pathname);
+    var active = !BROWSE && !A.audioOnly && !isAd() && !!v && !v.ended && /^\/(watch|live\/)/.test(location.pathname);
     root.classList.toggle('aay-center-transport', active);
     root.classList.toggle('aay-center-playing', active && !v.paused);
     // Reconcile replacement nodes as YouTube rebuilds the player during a resize.
@@ -543,7 +543,7 @@
     var center = mobileCenterButton(e.target);
     if (!center && !actualPlayPauseButton(e.target)) return;
     var v = getVideo(), p = ytPlayer();
-    if (!v || v.ended || A.audioOnly || nativeAudio.owned || isAd()) return;
+    if (!v || v.ended || A.audioOnly || isAd()) return;
     if (center) {
       e.preventDefault(); e.stopImmediatePropagation();
       if (!v.paused) { noteManualPause(); A.cmd('pause'); }
@@ -1383,20 +1383,11 @@
   }
   var lastSent = null;
   var lastStateJson = '', lastStateAt = 0, STATE_REPEAT_MS = 15000;
-  /* Experimental native audio: while the app's Media3 engine owns playback of `id`, the web
-   * video stays paused (explicit pause: no background recovery resumes it) at the lowest
-   * quality so it neither sounds nor downloads/decodes video. Metadata and queue still report. */
-  var nativeAudio = { owned: false, id: '' };
   // Nothing on screen shows the position while hidden (Android extrapolates the
   // media-session position): send progress less often; state changes stay instant.
   var BG_PROGRESS_MS = 10000;
   function report() {
     if (!N) return;
-    // The page moved to another video: native ownership was only for the previous one.
-    if (nativeAudio.owned && nativeAudio.id && qualityVideoId() && qualityVideoId() !== nativeAudio.id) {
-      nativeAudio.owned = false; nativeAudio.id = '';
-      console.log('[aay] native audio released: page changed video');
-    }
     // Away from a watch page, only small feed previews play: they are not "the video". Tell the app
     // nothing is playing (no picture in picture, no media controls for a preview).
     if (!/^\/(watch|live\/)/.test(location.pathname)) {
@@ -1439,7 +1430,7 @@
       rate: v.playbackRate || 1,
       next: !!H.nexttrack,
       prev: !!H.previoustrack,
-      native: !!nativeAudio.owned, qualityReloadMs: qualityReloadRemaining(v)
+      qualityReloadMs: qualityReloadRemaining(v)
     };
     var json = JSON.stringify(state), sentAt = Date.now();
     lastSent = state;
@@ -1635,7 +1626,7 @@
     later(function () { stateRepairPending = false; syncPlayerState(); }, delay);
   }
   function syncPlayerState(transitionRepair) {
-    if (BROWSE || (A.audioOnly && !A.backgroundAudioMode) || nativeAudio.owned) return;
+    if (BROWSE || (A.audioOnly && !A.backgroundAudioMode)) return;
     var v = getVideo(), p = ytPlayer();
     if (!v || !p || typeof p.getPlayerState !== 'function' || typeof p.playVideo !== 'function') return;
     if (v.paused || v.ended || v.readyState < 3 || PAUSED || bgWatch.explicitPause || bgWatch.held ||
@@ -1662,66 +1653,6 @@
   }
   function ytPlayer() {
     return document.getElementById('movie_player') || document.querySelector('.html5-video-player');
-  }
-  // Feasibility probe only. Never log signed URLs, tokens or response bodies.
-  // A stale SPA response must not be attributed to the currently playing video.
-  // Explicit opt-in only. Use only fields already supplied to this active player.
-  // No cookies, client impersonation, challenge computation or signature deciphering.
-  A.localAudioDescriptor = function (id) {
-    if (!CFG.nativeAudio || !CFG.localSabr || BROWSE || !A.backgroundAudioMode ||
-        A.inPip || A.isCar || isAd() || !id || qualityVideoId() !== id) return null;
-    try {
-      var p = ytPlayer(), v = getVideo(), r = p && p.getPlayerResponse ? p.getPlayerResponse() : null;
-      function matches(x) { return x && x.videoDetails && x.videoDetails.videoId === id; }
-      if (!matches(r)) r = window.ytInitialPlayerResponse;
-      if (!matches(r) || !v || v.ended || v.paused || !isFinite(v.duration) || v.duration <= 0 ||
-          r.videoDetails.isLiveContent || !r.playabilityStatus || r.playabilityStatus.status !== 'OK') return null;
-      var data = r.streamingData || {}, config = r.playerConfig || {};
-      var media = config.mediaCommonConfig || {}, us = media.mediaUstreamerRequestConfig || {};
-      var uc = us.videoPlaybackUstreamerConfig || data.videoPlaybackUstreamerConfig || '';
-      var formats = (Array.isArray(data.adaptiveFormats) ? data.adaptiveFormats : []).slice(0, 64);
-      var audio = [];
-      formats.forEach(function (f) {
-        if (!f || typeof f.mimeType !== 'string' || !/^audio\//i.test(f.mimeType) ||
-            f.isDrc || (f.audioTrack && f.audioTrack.audioIsDefault !== true)) return;
-        audio.push({itag: Number(f.itag), mimeType: f.mimeType.slice(0, 128),
-          bitrate: Number(f.bitrate), audioSampleRate: Number(f.audioSampleRate), audioChannels: Number(f.audioChannels),
-          contentLength: String(f.contentLength || '').slice(0, 24), lastModified: String(f.lastModified || '').slice(0, 24),
-          approxDurationMs: String(f.approxDurationMs || '').slice(0, 24), xtags: String(f.xtags || '').slice(0, 256),
-          initRange: f.initRange ? {start: String(f.initRange.start), end: String(f.initRange.end)} : null,
-          indexRange: f.indexRange ? {start: String(f.indexRange.start), end: String(f.indexRange.end)} : null,
-          url: typeof f.url === 'string' ? f.url.slice(0, 8192) : ''});
-      });
-      return {videoId: id, durationMs: Math.round(v.duration * 1000), audio: audio.slice(0, 16),
-        serverAbrStreamingUrl: typeof data.serverAbrStreamingUrl === 'string' ? data.serverAbrStreamingUrl.slice(0, 8192) : '',
-        ustreamerConfig: typeof uc === 'string' ? uc.slice(0, 16384) : ''};
-    } catch (e) { return null; }
-  };
-  function audioStreamProbe(p) {
-    var out = { audioFormats: -1, audioDirect: -1, audioWrapped: -1, audioAac: -1, audioOpus: -1, audioSabr: -1, audioHls: -1, audioDash: -1 };
-    if (!CFG.nativeAudio || BROWSE || isAd()) return out;
-    try {
-      var id = qualityVideoId(), response = p && p.getPlayerResponse ? p.getPlayerResponse() : null;
-      function matches(r) { return r && r.videoDetails && r.videoDetails.videoId === id && id; }
-      if (!matches(response)) response = window.ytInitialPlayerResponse;
-      if (!matches(response)) return out;
-      var data = response.streamingData || {};
-      var formats = data.adaptiveFormats;
-      out.audioSabr = typeof data.serverAbrStreamingUrl === 'string' && data.serverAbrStreamingUrl.length > 0 ? 1 : 0;
-      out.audioHls = typeof data.hlsManifestUrl === 'string' && data.hlsManifestUrl.length > 0 ? 1 : 0;
-      out.audioDash = typeof data.dashManifestUrl === 'string' && data.dashManifestUrl.length > 0 ? 1 : 0;
-      if (!Array.isArray(formats)) return out;
-      out.audioFormats = 0; out.audioDirect = 0; out.audioWrapped = 0; out.audioAac = 0; out.audioOpus = 0;
-      formats.slice(0, 256).forEach(function (f) {
-        if (!f || typeof f.mimeType !== 'string' || !/^audio\//i.test(f.mimeType)) return;
-        out.audioFormats++;
-        if (typeof f.url === 'string' && /^https:\/\//i.test(f.url)) out.audioDirect++;
-        else if (f.signatureCipher || f.cipher) out.audioWrapped++;
-        if (/mp4a|audio\/aac/i.test(f.mimeType)) out.audioAac++;
-        if (/opus/i.test(f.mimeType)) out.audioOpus++;
-      });
-    } catch (e) {}
-    return out;
   }
   function applyPlayerPrefs() {
     if (BROWSE) return;
@@ -1798,7 +1729,7 @@
   var qualityReload = { id: '', until: 0, observed: false };
   function qualityReloadRemaining(v) {
     if (!v || !v.paused || v.ended || PAUSED || bgWatch.explicitPause || bgWatch.held ||
-        nativeAudio.owned || !bgWatch.wanted || !qualityReload.observed || qualityReload.id !== qualityVideoId()) return 0;
+        !bgWatch.wanted || !qualityReload.observed || qualityReload.id !== qualityVideoId()) return 0;
     return Math.max(0, qualityReload.until - Date.now());
   }
   function qualityVideoId() {
@@ -2315,7 +2246,7 @@
       // may intentionally skip frames, so it must never drive visible-video quality pressure.
       var visible = !A.audioOnly && (!A.isBg || A.inPip || A.isCar);
       var prior = perf.frameWindow, policyDrop = -1;
-      if (playing && visible && same && prior.visible && !v.seeking && !nativeAudio.owned) {
+      if (playing && visible && same && prior.visible && !v.seeking) {
         if (typeof v.requestVideoFrameCallback !== 'function') {
           policyDrop = droppedPct; // legacy browsers without compositor samples
         } else if (prior.pct >= 0 && displayed >= 0 &&
@@ -2330,7 +2261,6 @@
       perf.frameWindow = { id: frameId, start: perf.lastAt, end: now, frames: df, dropped: dd,
         pct: droppedPct, visible: visible && playing && !v.seeking };
       if (playing && N && typeof N.perf === 'function') try {
-        var audioProbe = audioStreamProbe(p);
         N.perf(JSON.stringify({ sec: Math.round(span / 1000), ticks: perf.ticks,
           tickMs: Math.round(perf.tickMs), mutations: perf.mutations,
           sourceLoads: perf.sourceLoads, layout: perf.layoutChanges,
@@ -2343,10 +2273,7 @@
           clockStallMs: clockStallMs,
           dupReports: perf.dupReports, observed: pageObserved, level: perfState.level,
           width: v.videoWidth || 0, height: v.videoHeight || 0,
-          codec: codec, tier: tier, audioOnly: !!A.audioOnly, nativeAudioOwns: !!nativeAudio.owned,
-          audioFormats: audioProbe.audioFormats, audioDirect: audioProbe.audioDirect,
-          audioWrapped: audioProbe.audioWrapped, audioAac: audioProbe.audioAac, audioOpus: audioProbe.audioOpus,
-          audioSabr: audioProbe.audioSabr, audioHls: audioProbe.audioHls, audioDash: audioProbe.audioDash,
+          codec: codec, tier: tier, audioOnly: !!A.audioOnly,
           centerCount: centerCount, centerPlaying: !v.paused }), BRIDGE_TOKEN);
       } catch (e) {}
       perf.lastAt = now; perf.lastFrames = frames; perf.lastDropped = dropped;
@@ -2536,91 +2463,6 @@
     } catch (e) {}
     schedReport(200);
   };
-
-  /* on: the native engine owns playback of the current video (pause, lowest quality, no recovery).
-   * off: continue at posSec (-1 keeps position), playing only when resume. */
-  var returnPreparation = null;
-  function matchesReturnVideo(id) {
-    var url = urlId();
-    return /^\/(watch|live\/)/.test(location.pathname) && qualityVideoId() === id && (!url || url === id);
-  }
-  function holdNativeReturnQuality(id) {
-    if (!id || A.isCar || A.inPip || A.isBg) return;
-    var cap = { id: id, until: Date.now() + 1200 };
-    nativeReturnCap = cap;
-    later(function () {
-      if (nativeReturnCap !== cap) return;
-      nativeReturnCap = null;
-      applyPreferredQuality();
-    }, 1200);
-  }
-  function keepNativeReturnQuality() {
-    return nativeReturnCap && nativeReturnCap.id === qualityVideoId() && Date.now() < nativeReturnCap.until;
-  }
-  A.prepareNativeWebReturn = function (id, posSec, first) {
-    var v = getVideo();
-    if (first) returnPreparation = null;
-    if (BROWSE || !v || !id || isAd() || v.ended || !nativeAudio.owned ||
-        nativeAudio.id !== id || !matchesReturnVideo(id)) return false;
-    if (!returnPreparation || returnPreparation.video !== v || returnPreparation.id !== id) {
-      if (isFinite(posSec) && posSec >= 0 && Math.abs(v.currentTime - posSec) > 0.25) {
-        try { v.currentTime = posSec; } catch (e) { return false; }
-      }
-      returnPreparation = { video: v, id: id };
-    }
-    return v.paused && !v.seeking && v.readyState >= 3;
-  };
-
-  A.nativeAudio = function (on, posSec, resume, expectedId) {
-    var v = getVideo();
-    if (on) {
-      returnPreparation = null;
-      nativeAudio.owned = true;
-      nativeAudio.id = qualityVideoId();
-      AUTO = false; PAUSED = true; bgWatch.explicitPause = true; bgWatch.wanted = false; ++skipSerial;
-      if (v) enforceExplicitPause(v);
-      console.log('[aay] native audio owns playback; web paused');
-    } else {
-      var primed = returnPreparation;
-      returnPreparation = null;
-      // Match the document's video at execution time, not just the last
-      // asynchronously reported player state. Never seek or play a new item.
-      if (expectedId && (!matchesReturnVideo(expectedId) || isAd() ||
-          (nativeAudio.owned && nativeAudio.id !== expectedId))) {
-        if (nativeAudio.id === expectedId) { nativeAudio.owned = false; nativeAudio.id = ''; }
-        schedReport(0);
-        return;
-      }
-      var was = nativeAudio.owned;
-      nativeAudio.owned = false; nativeAudio.id = '';
-      // Only a successful, already-buffered warmup may trade a small amount
-      // of drift for avoiding a second seek before the first audible frame.
-      var close = resume && primed && primed.video === v && primed.id === expectedId &&
-        v.paused && !v.seeking && v.readyState >= 3 && Math.abs(v.currentTime - posSec) <= 0.65;
-      if (v && posSec >= 0 && isFinite(posSec) && !close) {
-        try { v.currentTime = posSec; } catch (e) {}
-      }
-      if (resume) {
-        if (was && expectedId) holdNativeReturnQuality(expectedId);
-        A.cmd('play');
-      } else if (v && posSec >= 0) {
-        AUTO = false; PAUSED = true; bgWatch.explicitPause = true; bgWatch.wanted = false; ++skipSerial;
-        enforceExplicitPause(v);
-      }
-      if (was) console.log('[aay] web engine owns playback again');
-    }
-    if (!keepNativeReturnQuality()) qualityApply.key = '';
-    applyPreferredQuality();
-    schedReport(0);
-  };
-  A.confirmNativeSilence = function (id) {
-    var v = getVideo();
-    if (BROWSE || !v || v.ended || isAd() || !id || qualityVideoId() !== id) return false;
-    A.nativeAudio(true, -1, false);
-    updateCenterTransport(v);
-    return nativeAudio.owned && v.paused && qualityVideoId() === id;
-  };
-  A.nativeOwned = function () { return nativeAudio.owned; };
 
   A.__cfg = function () { return CFG; };
   A.config = function (c) {
@@ -3185,7 +3027,7 @@
     A.setBg(A.isBg);
     if (leavingMini && v) {
       [500, 1400, 2900].forEach(function (ms) { later(function () {
-        if (serial !== miniExpandSerial || A.isMini || A.inPip || A.audioOnly || nativeAudio.owned || PAUSED ||
+        if (serial !== miniExpandSerial || A.isMini || A.inPip || A.audioOnly || PAUSED ||
             bgWatch.explicitPause || bgWatch.held || Date.now() <= userPauseEligibleUntil || isAd()) return;
         var current = getVideo();
         if (!current || current !== v || current.ended || qualityVideoId() !== expandId || urlId() !== expandRoute) return;
@@ -3263,7 +3105,7 @@
     catch (e) { return false; }
   }
   function bgSaverActive() {
-    if ((A.audioOnly && !A.backgroundAudioMode) || !A.isBg || A.isCar || A.inPip || (A.isMini && !A.backgroundAudioMode) || !CFG.lowQuality || CFG.backgroundPlay === false) return false;
+    if ((A.audioOnly && !A.backgroundAudioMode) || !A.isBg || A.isCar || A.inPip || (A.isMini && !A.backgroundAudioMode) || CFG.backgroundPlay === false) return false;
     if (bgSaver.broken || !bgSaver.since || (!bgSaver.armed && Date.now() - bgSaver.since < bgSaverDelay())) return false;
     if (isAd()) return false;
     if (unseenOk && !CFG.metered) return false; // nothing decodes the video: 144p would only save data
@@ -3390,7 +3232,7 @@
   }
   function overloadCheck(v) {
     var p = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
-    if (!p || !v || v.paused || v.ended || v.seeking || isAd() || nativeAudio.owned) { resetOverloadWindow(); return; }
+    if (!p || !v || v.paused || v.ended || v.seeking || isAd()) { resetOverloadWindow(); return; }
     var id = qualityVideoId();
     if (overload.video !== v || overload.id !== id) {
       resetOverloadWindow(); overload.video = v; overload.id = id;
@@ -3466,7 +3308,6 @@
   }
   A.logPlayingFormat = logPlayingFormat;
   function desiredQuality() {
-    if (nativeAudio.owned || keepNativeReturnQuality()) return 'tiny';
     if (bgSaverActive()) return BG_SAVER_QUALITY;
     var q = capForDevice(savedQuality());
     // Phone mini player shown for a sustained period: decode for its real size (240p-480p).
@@ -3522,7 +3363,7 @@
     // Each video uses its highest available tier at or below the saved
     // maximum. Only Auto is adaptive, including under temporary device/PiP
     // ceilings. A lower-res video must never change the persisted maximum.
-    var adaptive = savedQuality() === 'auto' && !bgSaverActive() && !nativeAudio.owned && !keepNativeReturnQuality();
+    var adaptive = savedQuality() === 'auto' && !bgSaverActive();
     var low = adaptive ? 'tiny' : chosen;
     var high = adaptive ? (chosen === 'auto' ? 'highres' : chosen) : chosen;
     var qualityId = qualityVideoId();
@@ -3535,7 +3376,7 @@
     // Any automatic tier change on a playing video swaps YouTube's source: the brief pause and
     // our own audio tail must not pass for another app's media (mini player, full, background).
     if (qualityId && qualityApply.last.indexOf(qualityId + ':') === 0 &&
-        qualityApply.last !== key && activeVideo && !activeVideo.paused && !activeVideo.ended && !nativeAudio.owned) {
+        qualityApply.last !== key && activeVideo && !activeVideo.paused && !activeVideo.ended) {
       qualityReload = { id: qualityId, until: Date.now() + 12000, observed: false };
     }
     try {
@@ -3758,7 +3599,7 @@
     if (typeof decoderStops === 'boolean') unseenOk = decoderStops;
     A.isBg = !!on;
     if (!A.isBg && wasBg) startPhoneReturn();
-    if (A.isBg) { phoneReturn = null; nativeReturnCap = null; }
+    if (A.isBg) phoneReturn = null;
     if (A.isBg && !wasBg) {
       bgSaver.since = Date.now();
       bgSaver.screenOff = !!screenOff;
