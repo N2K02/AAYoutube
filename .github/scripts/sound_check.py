@@ -104,6 +104,7 @@ class Recording:
 
 
 PROBLEMS = []
+LOOKED = []
 
 
 def explain_silence():
@@ -291,6 +292,30 @@ def fast_windows():
     time.sleep(6)
 
 
+def colours():
+    """How much of the screen has the test picture's strong colours, in thousandths: next to nothing if it is black."""
+    raw = adb("exec-out", "screencap", binary=True)[16:]
+    red, green, blue = raw[0::4 * 7], raw[1::4 * 7], raw[2::4 * 7]
+    strong = sum(max(p) - min(p) > 120 for p in zip(red, green, blue))
+    return 1000 * strong // max(1, len(red))
+
+
+def look_at_picture():
+    """The picture is there in every size of the window."""
+    seen = {}
+    for title, go in (("full", None), ("small", small), ("full again", tap_small), ("floating", home), ("back", back_to_app)):
+        if go:
+            go()
+        time.sleep(4)
+        seen[title] = colours()
+    LOOKED.append(seen)
+    print(f"  strong colours on the screen, in thousandths: {seen}", flush=True)
+    if len(LOOKED) == 2:
+        for title, much in LOOKED[0].items():
+            if seen[title] < 0.6 * much:
+                PROBLEMS.append(f"the picture is not there as before: {title}")
+
+
 def long_small():
     """More than a minute in the small player, then full again."""
     small()
@@ -379,7 +404,7 @@ def swiped_away():
 SCREEN = []
 GROUPS = {
     "display": [nothing, to_the_other_screen, back_to_the_phone, swiped_away, return_from_home, nothing],
-    "fast": [nothing, small_player, fast_windows, long_small, fast_floating],
+    "fast": [nothing, small_player, look_at_picture, fast_windows, long_small, fast_floating],
     "apps": [nothing, use_other_apps, return_from_home, use_other_apps, unseen_screen_off, return_unlocked],
     "screen": [nothing, screen_off, screen_on_locked, unlock, quick_screen, other_app, off_behind_other_app],
     "home": [nothing, go_home, unseen_screen_off, return_unlocked, quick_switches, network_change, mini_player],
