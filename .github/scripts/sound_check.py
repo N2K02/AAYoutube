@@ -493,7 +493,9 @@ def ends(label):
             ("end, Autoplay off", home, "&after=never&autoplay=off", None),
             ("end of a playlist", home, "&after=never&list=PLstandin", None)):
         shell(f"logcat -c; log -t CHECK 'step {title}'", check=False)
-        begin("&left=75" + watch)
+        if label == "before" and not comes:
+            continue
+        begin("&left=73" + watch)  # not at the edge of a segment: the sound may begin a little later there
         leave()
         time.sleep(2)
         key("SLEEP")
@@ -501,6 +503,10 @@ def ends(label):
         deadline = time.time() + 100
         while "[standin] ended" not in shell("logcat -d -s AAYouTube-JS", check=False) and time.time() < deadline:
             time.sleep(1)
+        if "[standin] ended" not in shell("logcat -d -s AAYouTube-JS", check=False):
+            print(shell("logcat -d | grep AAYouTube- | tail -60", check=False))
+            screenshot(f"{label}-no-end")
+            raise CheckFailed(f"{title}: the video did not end")
         time.sleep(3)
         held = "AAYouTube:BackgroundAudio" in shell("dumpsys power | grep -E 'WAKE_LOCK'", check=False)
         time.sleep(42)
@@ -512,14 +518,12 @@ def ends(label):
         longest = None if gaps is None else max([g[1] for g in gaps], default=0)
         result[title] = gaps
         print(f"  {label:8} {title:46} ended {ended}, videos heard {ids}, longest silence {longest} ms, awake after 3 s {held}, after 45 s {awake}", flush=True)
-        print("\n".join(line[:200] for line in log.splitlines() if re.search(r"Next video|next video|video ended|wake lock|\[standin\] ended|did not advance|fallback", line)))
+        print("\n".join(line[:200] for line in log.splitlines() if re.search(r"Next video|next video|video ended|wake lock|\[standin\] ended|did not advance|fallback|WebView created|video play event", line) and "HISTORY" not in line))
         if label != "after":
             continue
-        if not ended:
-            PROBLEMS.append(f"{title}: the video did not end")
-        elif comes and (len(ids) != 2 or longest is None or longest > comes * 1000 or not held or not awake):
+        if comes and (len(ids) != 2 or longest is None or longest > comes * 1000 or not held or not awake):
             PROBLEMS.append(f"{title}: the next video did not follow well")
-        elif not comes and (len(ids) != 1 or awake):
+        if not comes and (len(ids) != 1 or awake):
             PROBLEMS.append(f"{title}: it did not stop there")
     return result
 
