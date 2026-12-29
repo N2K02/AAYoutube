@@ -9,6 +9,7 @@ import array
 import json
 import math
 import os
+import socket
 import subprocess
 import sys
 import threading
@@ -23,6 +24,14 @@ FRAME = 4  # 16 bits, two channels
 STEP = RATE // 200  # 5 ms
 HEARD_MS = 20
 SOUND = os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "sound.wav")
+
+
+def emulator_command(line):
+    with socket.create_connection(("127.0.0.1", 4446), timeout=10) as monitor:
+        time.sleep(0.3)
+        monitor.sendall((line + "\n").encode())
+        time.sleep(0.7)
+        return monitor.recv(65536).decode(errors="replace")
 
 
 def silent_stretches(samples):
@@ -80,6 +89,7 @@ class Recording:
 
 
 def explain_silence():
+    print(emulator_command("info capture"))
     print(subprocess.run(f"ls -la {SOUND}; grep -iE 'audio|wav' $RUNNER_TEMP/emulator.log | head", shell=True,
                          capture_output=True, text=True).stdout)
     print(shell("dumpsys audio | grep -iE 'STREAM_MUSIC' -A6 | head -12; dumpsys media.audio_flinger | grep -iE 'Output thread|Standby|frames written|write errors|HAL|Tracks' | head -40",
@@ -295,6 +305,7 @@ if __name__ == "__main__":
     become_root()
     print(shell("dumpsys package com.google.android.webview | grep -m1 versionName; logcat -G 16M", check=False))
     standin.start()
+    print(emulator_command(f"wavcapture {SOUND} {RATE} 16 2"))
     results, failure = {}, None
     for item in sys.argv[1:]:
         name, path = item.split("=", 1)
