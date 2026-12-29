@@ -455,8 +455,8 @@ def shown():
 
 def place():
     """How far the video is ahead of the phone's clock, from the page itself: the same as long as it just plays."""
-    said = re.findall(r"\[standin\] at ([\d.]+) on (\d+)", shell("logcat -d -s AAYouTube-JS | grep 'standin. at' | tail -1", check=False))
-    return float(said[-1][0]) * 1000 - int(said[-1][1]) if said else None
+    said = re.findall(r"\[standin\] at ([\d.]+) on ([\d.]+)", shell("logcat -d -s AAYouTube-JS | grep 'standin. at' | tail -1", check=False))
+    return 1000 * (float(said[-1][0]) - float(said[-1][1])) if said else None
 
 
 def icon(label):

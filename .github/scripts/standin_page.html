@@ -115,7 +115,7 @@ v.addEventListener('timeupdate', () => {
   for (const end = performance.now() + 12; performance.now() < end;) bar.getBoundingClientRect();
 });
 // Where the video is on the phone's clock, for the check that a move neither skips nor repeats.
-setInterval(() => { if (!v.paused && v.readyState > 2) console.log(`[standin] at ${v.currentTime.toFixed(3)} on ${Date.now()}`); }, 1000);
+setInterval(() => { if (!v.paused && v.readyState > 2) console.log(`[standin] at ${v.currentTime.toFixed(3)} on ${(Date.now() / 1000 % 10000).toFixed(3)}`); }, 1000);
 let shown = 0;
 setInterval(() => {
   const all = v.getVideoPlaybackQuality().totalVideoFrames;
