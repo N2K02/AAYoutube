@@ -496,6 +496,9 @@ def ends(label):
         if label == "before" and not comes:
             continue
         begin("&left=73" + watch)  # not at the edge of a segment: the sound may begin a little later there
+        if not re.search(r"playing=true buffering=false.* pos=14\d\ds", shell("logcat -d -s AAYouTube-PLAY", check=False)):
+            print(shell("logcat -d | grep AAYouTube- | tail -60", check=False))
+            raise CheckFailed(f"{title}: the video did not start near its end")
         leave()
         time.sleep(2)
         key("SLEEP")

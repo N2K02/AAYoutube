@@ -34,7 +34,7 @@ async function load(q, at, play) {
   await new Promise(r => source.addEventListener('sourceopen', r, { once: true }));
   source.duration = DURATION;
   const tracks = [[q, 'video/mp4; codecs="CODEC"'], ['audio', 'audio/mp4; codecs="mp4a.40.2"']].map(([name, type]) =>
-    ({ name: name === 'audio' || name === 'hd720' ? name : 'tiny', buffer: source.addSourceBuffer(type), next: Math.floor(at / SEG) + 1, init: false }));
+    ({ name: name === 'audio' || name === 'hd720' ? name : 'tiny', buffer: source.addSourceBuffer(type), next: Math.max(1, Math.floor(at / SEG) - 1), init: false }));  // sound segments are a little longer than 5 s
   v.currentTime = at;
   if (play) start();
   const last = Math.floor(DURATION / SEG);
@@ -47,7 +47,10 @@ async function load(q, at, play) {
       t.buffer.appendBuffer(data);
       await new Promise(r => t.buffer.addEventListener('updateend', r, { once: true }));
     }
-    if (mine === loads) setTimeout(() => fill(t), 2000);
+    if (mine !== loads) return;
+    if (t.next <= last) return void setTimeout(() => fill(t), 2000);
+    t.done = true;
+    if (tracks.every((other) => other.done)) source.endOfStream(); // or the video would wait at its end
   };
   tracks.forEach(fill);
 }
