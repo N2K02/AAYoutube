@@ -495,13 +495,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
         }
     }
     private fun publish(s: Snap) {
-        val state = when {
-            s.playing -> PlaybackStateCompat.STATE_PLAYING
-            s.buffering || s.recovering || s.betweenVideos -> PlaybackStateCompat.STATE_BUFFERING
-            s.ended -> PlaybackStateCompat.STATE_STOPPED
-            s.id.isNotEmpty() -> PlaybackStateCompat.STATE_PAUSED
-            else -> PlaybackStateCompat.STATE_NONE
-        }
+        val state = MediaStatePolicy.stateOf(s)
         val position = s.posMs.coerceAtLeast(0L)
         val speed = when {
             !s.playing -> 0f

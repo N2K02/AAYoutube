@@ -13,3 +13,4 @@ captures/
 *.jks
 *.p12
 keys.tar
+__pycache__/

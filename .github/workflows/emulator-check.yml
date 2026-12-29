@@ -19,7 +19,7 @@ on:
         required: false
         default: 'android-35'
       sound:
-        description: 'fast, apps, display, screen, home, next, ends, call, others, floating or all: records the sound instead and measures its gaps on every way to and from the background'
+        description: 'fast, apps, display, screen, home, next, ends, call, others, icon, floating or all: records the sound instead and measures its gaps on every way to and from the background'
         required: false
         default: 'false'
       quick:
@@ -111,7 +111,7 @@ jobs:
             curl -sfL --retry 3 -o "$RUNNER_TEMP/scrcpy-server" https://github.com/Genymobile/scrcpy/releases/download/v3.3.4/scrcpy-server-v3.3.4
             echo "8588238c9a5a00aa542906b6ec7e6d5541d9ffb9b5d0f6e1bc0e365e2303079e  $RUNNER_TEMP/scrcpy-server" | sha256sum -c
           fi
-          if [ "$SOUND" = others ]; then
+          if [ "$SOUND" = others ] || [ "$SOUND" = icon ]; then
             SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"; mkdir -p "$RUNNER_TEMP/other"
             JAR=$(ls "$SDK"/platforms/android-3[5-9]*/android.jar | sort -V | tail -1)
             javac --release 11 -cp "$JAR" -d "$RUNNER_TEMP/other" .github/scripts/OtherApp.java

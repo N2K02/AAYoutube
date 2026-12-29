@@ -124,7 +124,7 @@ class BackgroundQualityRecoveryContractTest {
         assertTrue(web.contains("incoming.copy(recovering = !incoming.playing"))
         assertTrue(web.contains("&& incoming.id.isNotBlank() && keepRecovering()"))
         assertTrue(media.contains("recoveringPlayback = recovery.active || fresh.recovering"))
-        assertTrue(media.contains("s.buffering || s.recovering || s.betweenVideos -> PlaybackStateCompat.STATE_BUFFERING"))
+        assertTrue(media.contains("MediaStatePolicy.stateOf(s)"))
     }
 
     @Test fun transportPauseStopAndQuitDropStaleRecoveryImmediately() {

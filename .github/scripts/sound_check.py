@@ -386,6 +386,7 @@ GROUPS = {
     "next": [nothing, next_video_unseen, unseen_screen_off, next_with_screen_off, return_unlocked, leave_while_starting, return_from_home],
     "call": [nothing, go_home, unseen_screen_off],
     "others": [nothing, go_home, unseen_screen_off],
+    "icon": [],
     "ends": [],
     "floating": [nothing, floating, floating_screen_off, floating_back],
 }
@@ -419,6 +420,38 @@ def pictures(label, after):
     print(f"  {label:8} pictures decoded in 20 s, over a minute after {after}: {seen[-1] if seen else '?'}", flush=True)
     if label == "after" and (not seen or int(seen[-1]) > 40):
         PROBLEMS.append(f"the unseen video is decoded again after {after}")
+
+
+def shown():
+    """What the notification shows for our app: 2 a Play button, 3 Pause, 6 a loading sign."""
+    session = re.search(rf"package={PACKAGE}\b.*?state=PlaybackState \{{state=(?:\w+\()?(\d+)", shell("dumpsys media_session"), re.S)
+    return int(session[1]) if session else None
+
+
+def icon(label):
+    """Another app plays for long, like a feed of short videos: a Play button, and one tap brings our sound back."""
+    adb("push", os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "other-app.jar"), "/data/local/tmp/other-app.jar")
+    shell("chmod 644 /data/local/tmp/other-app.jar")
+    result = {}
+    for title, how in (("a sound for a moment", "transient 1 15000 0"), ("a sound for good", "for-good 1 15000 0")):
+        before = shown()
+        other = threading.Thread(target=lambda: shell(
+            f"su 2000 sh -c 'CLASSPATH=/data/local/tmp/other-app.jar app_process / OtherApp {how}' 2>&1", check=False, timeout=60))
+        other.start()
+        states = []
+        for _ in range(8):
+            time.sleep(1)
+            states.append(shown())
+        shell("cmd media_session dispatch play")
+        time.sleep(3)
+        pressed = shown()
+        other.join()
+        time.sleep(5)
+        result[title] = [before, states, pressed, shown()]
+        print(f"  {label:8} {title}: before {before}, during it {states}, after a tap on Play {pressed}, later {result[title][3]}", flush=True)
+        if label == "after" and (before != 3 or 6 in states or states[-1] != 2 or pressed != 3 or result[title][3] != 3):
+            PROBLEMS.append(f"the notification's button is wrong during {title}")
+    return result
 
 
 def others(label):
@@ -573,6 +606,8 @@ def use(label, apk):
                     raise CheckFailed("nothing can be measured without a tone")
         if name == "call":
             result["call"] = call(label)
+        if name == "icon":
+            result.update(icon(label))
         if name == "others":
             result.update(others(label))
     print(shell("logcat -d | grep -E 'CHECK|AAYouTube-(POWER|PLAYBACK|PLAY|FOCUS|JS|VIEW|SURFACE|CAR)' | tail -600", check=False, timeout=60))
