@@ -14,7 +14,7 @@ class VideoCodecPolicyTest {
         val screen = read("app/src/main/java/com/aayoutube/app/Screens.kt")
         val js = read("app/src/main/assets/aay.js")
         assertFalse(flags.contains("val videoCodec"))
-        assertTrue(flags.contains("prefs.edit().remove(\"videoCodec\").apply()"))
+        assertTrue(flags.substringAfter("private val keys = listOf(").substringBefore(")").contains("\"videoCodec\""))
         assertFalse(screen.contains("CodecPicker("))
         assertFalse(screen.contains("Video format"))
         assertFalse(js.contains("CFG.videoCodec"))

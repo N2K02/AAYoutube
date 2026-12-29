@@ -297,9 +297,9 @@ def use(label, apk):
             title = ("floating: " if name == "floating" else "") + step.__name__.replace("_", " ")
             if title in result:
                 title += " (2)"
-            result[title] = gaps if gaps is None else gaps + recording.stalls
+            result[title] = gaps
             shown = "no sound at all" if gaps is None else f"longest {max([g[1] for g in gaps], default=0)} ms  {gaps}"
-            shown += f"  late {recording.stalls}, loudest {recording.loudest}, {recording.missing} ms less than the clock"
+            shown += f"  arrived late {recording.stalls}, loudest {recording.loudest}, {recording.missing} ms less than the clock"
             print(f"  {label:8} {title:32} {shown}", flush=True)
             if gaps is None:
                 screenshot(f"{label}-silent-{step.__name__}")

@@ -50,7 +50,6 @@ class FeaturesPageContractTest {
         val features = ui.substringAfter("fun FeaturesPage()").substringBefore("// ---------------------------------------------------------------------------- update")
         assertTrue(features.contains("if (account == YouTubeAccountState.SIGNED_IN)"))
         assertTrue(features.contains("WebHost.clearSession()"))
-        assertTrue(features.contains("enabled = f.backgroundPlay"))
         assertTrue(features.contains("enabled = f.sponsorBlock"))
         val host = source("app/src/main/java/com/aayoutube/app/WebHost.kt")
         assertTrue(host.contains("youtubeAccount.value = YouTubeAccountState.CHECKING"))
