@@ -94,6 +94,9 @@ internal class UnseenVideo(
         }, UnseenVideoPolicy.SILENCE_MS)
     }
 
+    /** False: the page falls back to its 144p saver, which reloads the playing stream. */
+    fun usable(): Boolean = view()?.let { failedFor !== it || failures == 0 } ?: true
+
     private fun mayTry(w: BackgroundWebView): Boolean {
         if (failedFor !== w) failures = 0
         return UnseenVideoPolicy.mayTry(failures, SystemClock.elapsedRealtime() - failedAt)
@@ -136,6 +139,7 @@ internal class UnseenVideo(
                         ask("unseenWorks") { works ->
                             if (works == "ok") {
                                 state = "hidden, sound goes on"
+                                failures = 0
                                 later(UnseenVideoPolicy.DECODER_STOP_MS) {
                                     ask("unseenFrames") { before ->
                                         later(UnseenVideoPolicy.DECODER_WATCH_MS) {
@@ -160,9 +164,8 @@ internal class UnseenVideo(
         failures++
         failedFor = w
         failedAt = SystemClock.elapsedRealtime()
-        val hidden = w.unseen
         w.unseen = false
         state = "given up ($failures): $reason"
-        if (hidden) w.evaluateJavascript("window.__aay&&window.__aay.unseenFailed&&window.__aay.unseenFailed()", null)
+        w.evaluateJavascript("window.__aay&&window.__aay.unseenFailed&&window.__aay.unseenFailed()", null)
     }
 }

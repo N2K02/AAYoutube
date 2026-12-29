@@ -1126,7 +1126,7 @@ fun FeaturesPage() {
             Toggle("Hide Shorts", "Removes Shorts shelves; Shorts links open as normal videos.", f.hideShorts) { s, v -> s.copy(hideShorts = v) }
             Toggle("Hide promos", "Removes banners that ask you to install or upgrade.", f.hidePromos) { s, v -> s.copy(hidePromos = v) }
             Toggle("Background play", "Prevents YouTube pausing when the screen is hidden. Android Auto playback also uses the media service.", f.backgroundPlay) { s, v -> s.copy(backgroundPlay = v) }
-            Toggle("Save battery in background", "With the app hidden for a minute, the unseen video drops to 144p while the audio keeps playing. Your quality returns as soon as you open the app. Never in PiP, Android Auto, ads or live streams; turns itself off if audio stalls.", f.lowQualityInBackground, enabled = f.backgroundPlay) { s, v -> s.copy(lowQualityInBackground = v) }
+            Toggle("Save battery in background", "With the app hidden, only the sound is played and the unseen video is not decoded. On mobile data, videos that start in the background load in 144p. The picture is back as soon as you open the app. Never in PiP or Android Auto; turns itself off if the sound stops.", f.lowQualityInBackground, enabled = f.backgroundPlay) { s, v -> s.copy(lowQualityInBackground = v) }
             Choice("Video quality", "Used for every video. A quality picked in YouTube's menu is saved here.",
                 VideoQualityPolicy.choices, f.preferredQuality, VideoQualityPolicy::label) { v ->
                 Features.update { it.copy(preferredQuality = v) }

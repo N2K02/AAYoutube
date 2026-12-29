@@ -299,14 +299,16 @@
    * video (UnseenVideo.kt). The browser pauses the video then, and only a play that follows a tap
    * goes on. The app's own tap lands on the page's hidden content; nothing on the page may react. */
   var unseenTapUntil = 0, unseenPlayUntil = 0, unseenFrom = null;
+  // While the app can stop the decoder there is no reason to reload a playing stream in the background.
+  var unseenOk = false;
   ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'mousemove', 'mousedown', 'mouseup', 'click'].forEach(function (type) {
     window.addEventListener(type, function (e) {
       if (Date.now() < unseenTapUntil) e.stopImmediatePropagation();
     }, true);
   });
-  window.addEventListener('pause', function (e) {
+  function soundGoesOn() {
     var v = getVideo();
-    if (Date.now() >= unseenPlayUntil || !v || e.target !== v || v.ended || bgWatch.explicitPause) return;
+    if (Date.now() >= unseenPlayUntil || !v || !v.paused || v.ended || bgWatch.explicitPause) return;
     unseenPlayUntil = 0;
     console.log('[aay] sound goes on without the picture');
     var p = v.play();
@@ -314,6 +316,31 @@
     // YouTube took the browser's pause for a real one. Left like that it pauses the video four times
     // a second, and its next stream (another quality, the next video) waits for a play that never comes.
     later(function () { syncPlayerState(true); }, 300);
+  }
+  // The browser pauses while it tells the page that it is hidden; the pause event comes later. Every
+  // millisecond in between is silence, so look right then. Timers are too slow on a hidden page.
+  window.addEventListener('visibilitychange', function () {
+    if (Date.now() >= unseenPlayUntil || !realHidden() || typeof MessageChannel !== 'function') return;
+    var channel = new MessageChannel(), until = Date.now() + 100;
+    channel.port1.onmessage = function () {
+      soundGoesOn();
+      if (unseenPlayUntil && Date.now() < until) channel.port2.postMessage(0); else channel.port1.close();
+    };
+    channel.port2.postMessage(0);
+    soundGoesOn();
+  }, true);
+  window.addEventListener('pause', function (e) { if (e.target === getVideo()) soundGoesOn(); }, true);
+  // Our own quality change reloads the stream, and a player that thinks it is paused leaves it silent.
+  window.addEventListener('canplay', function (e) {
+    var v = e.target;
+    if (v !== getVideo() || qualityReloadRemaining(v) <= 0) return;
+    later(function () {
+      if (v !== getVideo() || qualityReloadRemaining(v) <= 0) return;
+      console.log('[aay] new quality plays on');
+      var p = ytPlayer(), started;
+      if (p && typeof p.playVideo === 'function') p.playVideo();
+      if (v.paused) { started = v.play(); if (started && started.catch) started.catch(function () {}); }
+    }, 150);
   }, true);
   // The browser stops the decoder of a stream it hid itself. One that starts on the hidden page is
   // decoded for good, so the app shows the page to the browser again and hides it once this one plays.
@@ -349,6 +376,8 @@
     try { return v.getVideoPlaybackQuality().totalVideoFrames; } catch (e) { return -1; }
   };
   A.unseenFailed = function () {
+    unseenOk = false;
+    armBgSaverTimer();
     var v = getVideo();
     if (v && v.paused && !v.ended && !bgWatch.explicitPause && !bgWatch.held && bgWatch.wanted) {
       var p = v.play();
@@ -3218,6 +3247,8 @@
    *    keep decoding 720p at full frame rate behind other apps (~100% CPU measured);
    *  - never in PiP, the mini player, on the car screen, during an ad or on a live stream;
    *  - the saved quality comes back the moment the app is visible again;
+   *  - only for videos that start in the background, and only on mobile data, while the app can
+   *    stop the decoder instead (unseenOk): changing a playing stream interrupts the sound;
    *  - circuit breaker: if audio stalls after the switch, go back to the saved
    *    quality and do not try again in this session. */
   var BG_SAVER_DELAY = 60000, BG_SAVER_SCREEN_OFF_DELAY = 20000, BG_SAVER_QUALITY = 'tiny';
@@ -3235,6 +3266,7 @@
     if ((A.audioOnly && !A.backgroundAudioMode) || !A.isBg || A.isCar || A.inPip || (A.isMini && !A.backgroundAudioMode) || !CFG.lowQuality || CFG.backgroundPlay === false) return false;
     if (bgSaver.broken || !bgSaver.since || (!bgSaver.armed && Date.now() - bgSaver.since < bgSaverDelay())) return false;
     if (isAd()) return false;
+    if (unseenOk && !CFG.metered) return false; // nothing decodes the video: 144p would only save data
     var v = getVideo();
     if (!v || !isFinite(v.duration)) return false; // never on live streams
     if (!bgSaver.armed) { bgSaver.armed = true; bgSaver.switchedAt = Date.now(); bgSaver.pos = -1; }
@@ -3496,6 +3528,9 @@
     var qualityId = qualityVideoId();
     var key = qualityId + ':' + low + '-' + high;
     if (qualityApply.player === p && qualityApply.key === key) return;
+    // Another quality is another stream, with a gap in the sound. In the background it waits for the next video.
+    if (unseenOk && A.isBg && !A.inPip && !A.isCar && qualityId &&
+        qualityApply.player === p && qualityApply.last.indexOf(qualityId + ':') === 0) return;
     var activeVideo = getVideo();
     // Any automatic tier change on a playing video swaps YouTube's source: the brief pause and
     // our own audio tail must not pass for another app's media (mini player, full, background).
@@ -3718,8 +3753,9 @@
       applyPreferredQuality();
     }, Math.max(0, bgSaverDelay() - (Date.now() - bgSaver.since)) + 500);
   }
-  A.setBg = function (on, screenOff) {
+  A.setBg = function (on, screenOff, decoderStops) {
     var wasBg = A.isBg;
+    if (typeof decoderStops === 'boolean') unseenOk = decoderStops;
     A.isBg = !!on;
     if (!A.isBg && wasBg) startPhoneReturn();
     if (A.isBg) { phoneReturn = null; nativeReturnCap = null; }
@@ -3730,7 +3766,6 @@
     } else if (!A.isBg) {
       clearTimeout(bgSaver.timer); bgSaver.timer = 0;
       bgSaver.since = 0; bgSaver.switchedAt = 0; bgSaver.pos = -1; bgSaver.armed = false;
-      if (wasBg) qualityApply.key = ''; // visible again: saved quality right away
     }
     applyPreferredQuality();
     refreshPageObserver();

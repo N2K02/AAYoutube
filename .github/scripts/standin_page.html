@@ -18,8 +18,8 @@ video{width:100%;height:100%;object-fit:contain}
 // - the media comes through Media Source Extensions, 5 s at a time, and another quality is a reload;
 // - the player has a state of its own. A pause it did not ask for makes it "paused", a play() on the
 //   element does not change that back, and while "paused" it pauses a moving video at every timeupdate.
-const v = document.querySelector('video'), p = document.getElementById('movie_player'), id = 'standin0001', SEG = 5;
-let quality = '', state = -1, asked = '', loads = 0;
+const v = document.querySelector('video'), p = document.getElementById('movie_player'), SEG = 5;
+let number = 1, id = 'standin0001', quality = '', state = -1, asked = '', loads = 0;
 async function load(q, at, play) {
   const mine = ++loads, source = new MediaSource();
   quality = q;
@@ -53,7 +53,15 @@ function change(q) {
   asked = 'load';
   load(q, at, play);
 }
+function next() {
+  id = 'standin' + String(++number).padStart(4, '0');
+  history.pushState({}, '', '/watch?v=' + id);
+  asked = 'load';
+  load(quality, 0, true);
+}
+v.addEventListener('ended', next);
 Object.assign(p, {
+  nextVideo: next, previousVideo: next,
   getVideoData: () => ({ video_id: id, title: 'Stand-in song', author: 'Test artist', isLive: false }),
   getPlayerResponse: () => ({ videoDetails: { videoId: id, title: 'Stand-in song', author: 'Test artist',
     lengthSeconds: String(DURATION), isLiveContent: false }, playabilityStatus: { status: 'OK' } }),

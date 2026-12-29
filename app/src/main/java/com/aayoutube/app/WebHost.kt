@@ -1242,7 +1242,7 @@ object WebHost {
 
     fun refreshBackgroundQuality() {
         NativePlayback.onVisibilityChanged()
-        js("window.__aay&&window.__aay.setBg(${!shown && !inPip.value},${!PerformanceMonitor.screenOn()})")
+        js("window.__aay&&window.__aay.setBg(${!shown && !inPip.value},${!PerformanceMonitor.screenOn()},${unseenVideo.usable()})")
         syncWebAudioMode()
         unseenVideo.refresh()
     }
@@ -1257,7 +1257,8 @@ object WebHost {
     }
 
     private val unseenVideo = UnseenVideo(main, { web as? BackgroundWebView }) {
-        UnseenVideoPolicy.mayHide(shown, inPip.value, carDisplay || carProjectionActive(), Features.current.backgroundPlay)
+        UnseenVideoPolicy.mayHide(shown, inPip.value, carDisplay || carProjectionActive(),
+            Features.current.backgroundPlay && Features.current.lowQualityInBackground)
     }
 
     fun openUrl(url: String) {
@@ -2668,7 +2669,7 @@ object WebHost {
             if (sessionClearing) return
             if (mode.value == PlayerMode.MINI) view.evaluateJavascript("window.__aay&&window.__aay.mini(true)", null)
             if (inPip.value) view.evaluateJavascript("window.__aay&&window.__aay.pip(true)", null)
-            view.evaluateJavascript("window.__aay&&window.__aay.setBg(${!shown && !inPip.value},${!PerformanceMonitor.screenOn()})", null)
+            view.evaluateJavascript("window.__aay&&window.__aay.setBg(${!shown && !inPip.value},${!PerformanceMonitor.screenOn()},${unseenVideo.usable()})", null)
             syncWebAudioMode()
             view.evaluateJavascript("window.__aay&&window.__aay.car(${carDisplay || carShown})", null)
             if (landscapeFill.value) view.evaluateJavascript("window.__aay&&window.__aay.land&&window.__aay.land(true)", null)
