@@ -24,11 +24,30 @@ public class OtherApp {
         @Override public Context getApplicationContext() { return this; }
     }
 
-    public static void main(String[] args) throws Exception {
+    public static void main(String[] args) {
+        try {
+            run(args);
+        } catch (Throwable error) { // otherwise Android only says "Killed"
+            error.printStackTrace(System.out);
+            System.out.flush();
+            System.exit(1);
+        }
+    }
+
+    private static void run(String[] args) throws Exception {
         Looper.prepareMainLooper();
+        // A main thread without an app, made like scrcpy's server does it.
         Class<?> thread = Class.forName("android.app.ActivityThread");
-        Object main = thread.getMethod("systemMain").invoke(null);
-        Context context = new Shell((Context) thread.getMethod("getSystemContext").invoke(main));
+        java.lang.reflect.Constructor<?> made = thread.getDeclaredConstructor();
+        made.setAccessible(true);
+        Object main = made.newInstance();
+        java.lang.reflect.Field current = thread.getDeclaredField("sCurrentActivityThread");
+        current.setAccessible(true);
+        current.set(null, main);
+        java.lang.reflect.Field system = thread.getDeclaredField("mSystemThread");
+        system.setAccessible(true);
+        system.setBoolean(main, true);
+        Context context = new Shell((Context) thread.getDeclaredMethod("getSystemContext").invoke(main));
         AudioManager audio = create(context);
         AudioAttributes media = new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
             .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build();

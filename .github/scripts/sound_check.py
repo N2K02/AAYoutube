@@ -302,7 +302,7 @@ def others(label):
         recording = Recording()
         said = shell(f"su 2000 sh -c 'CLASSPATH=/data/local/tmp/other-app.jar app_process / OtherApp {how}' 2>&1", check=False, timeout=60)
         if "granted" not in said:
-            raise CheckFailed("the other app got no sound: " + said[-600:])
+            raise CheckFailed("the other app got no sound: " + said[:1500])
         time.sleep(15)
         gaps = recording.gaps()
         result[title] = gaps
