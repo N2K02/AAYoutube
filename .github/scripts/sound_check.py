@@ -11,47 +11,79 @@ import math
 import os
 import subprocess
 import sys
+import threading
 import time
 
 import standin
 from emulator import OUT, CheckFailed, adb, become_root, install, screenshot, shell
 from power_check import PACKAGE, URL, on_screen, playing, start_video, tap
 
-RATE = 16000
+RATE = 44100
+FRAME = 4  # 16 bits, two channels
 STEP = RATE // 200  # 5 ms
 HEARD_MS = 20
+SOUND = os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "sound.wav")
+
+
+def silent_stretches(samples):
+    """Stretches of 20 ms and more without the tone, as (second, milliseconds). None without any tone."""
+    level = [math.sqrt(sum(s * s for s in samples[i:i + STEP]) / STEP) for i in range(0, len(samples) - STEP, STEP)]
+    loud = sorted(level)[int(len(level) * 0.9)] if level else 0
+    if loud < 50:
+        return None
+    found, start = [], None
+    for i, value in enumerate(level + [loud]):
+        if value < loud * 0.1:
+            start = i if start is None else start
+        elif start is not None:
+            if (i - start) * 5 >= HEARD_MS:
+                found.append((round(start * 0.005, 1), (i - start) * 5))
+            start = None
+    return found
 
 
 class Recording:
-    def __init__(self, name):
-        self.file = os.path.join(OUT, name + ".raw")
-        self.process = subprocess.Popen(
-            ["parec", "-d", "check.monitor", "--format=s16le", f"--rate={RATE}", "--channels=1", "--latency-msec=20",
-             "--raw", self.file])
-        time.sleep(1)
+    """The part of the emulator's sound file written from now on. The file stands still while nothing plays."""
+
+    def __init__(self):
+        self.start = os.path.getsize(SOUND)
+        self.began = time.time()
+        self.stalls, self.on = [], True
+        self.watcher = threading.Thread(target=self.watch)
+        self.watcher.start()
+
+    def watch(self):
+        size, since = self.start, time.time()
+        while self.on:
+            time.sleep(0.01)
+            now = os.path.getsize(SOUND)
+            if now != size:
+                self.stalled(since)
+                size, since = now, time.time()
+        self.stalled(since)
+
+    def stalled(self, since):
+        ms = int((time.time() - since) * 1000)
+        if ms >= 150:
+            self.stalls.append((round(since - self.began, 1), ms))
 
     def gaps(self):
-        """Silent stretches as (second it started, milliseconds), and how loud the tone was."""
-        self.process.terminate()
-        self.process.wait()
-        with open(self.file, "rb") as f:
+        self.on = False
+        self.watcher.join()
+        seconds = time.time() - self.began
+        with open(SOUND, "rb") as f:
+            f.seek(44 + (self.start - 44) // FRAME * FRAME if self.start > 44 else 44)
             raw = f.read()
-        os.remove(self.file)
-        samples = array.array("h", raw[:len(raw) // 2 * 2])
-        level = [math.sqrt(sum(s * s for s in samples[i:i + STEP]) / STEP) for i in range(0, len(samples) - STEP, STEP)]
-        loud = sorted(level)[int(len(level) * 0.9)] if level else 0
-        if loud < 50:
-            return None, loud
-        found, start = [], None
-        for i, value in enumerate(level + [loud]):
-            if value < loud * 0.1:
-                start = i if start is None else start
-            elif start is not None:
-                ms = (i - start) * 5
-                if ms >= HEARD_MS:
-                    found.append((round(start * 0.005 - 1, 1), ms))
-                start = None
-        return found, loud
+        samples = array.array("h", raw[:len(raw) // FRAME * FRAME])[::2]
+        self.missing = int((seconds - len(samples) / RATE) * 1000)
+        return silent_stretches(samples)
+
+
+def explain_silence():
+    print(subprocess.run(f"ls -la {SOUND}; grep -iE 'audio|wav' $RUNNER_TEMP/emulator.log | head", shell=True,
+                         capture_output=True, text=True).stdout)
+    print(shell("dumpsys audio | grep -iE 'STREAM_MUSIC' -A6 | head -12; dumpsys media.audio_flinger | grep -iE 'Output thread|Standby|frames written|write errors|HAL|Tracks' | head -40",
+                check=False))
 
 
 def key(name):
@@ -211,7 +243,7 @@ def begin(**settings):
 
 def call(label):
     """A phone call that rings for 6 s: how long until the sound is back after it."""
-    recording = Recording(f"{label}-call")
+    recording = Recording()
     adb("emu", "gsm", "call", "5551234")
     time.sleep(6)
     adb("emu", "gsm", "cancel", "5551234")
@@ -220,8 +252,8 @@ def call(label):
         time.sleep(0.3)
     back = time.time() - ended
     time.sleep(8)
-    gaps, _ = recording.gaps()
-    print(f"  {label:8} call for 6 s: playing again {back:.1f} s after it; silent stretches {gaps}", flush=True)
+    gaps = recording.gaps()
+    print(f"  {label:8} call for 6 s: playing again {back:.1f} s after it; silent stretches {gaps} {recording.stalls}", flush=True)
     return gaps
 
 
@@ -233,20 +265,26 @@ def use(label, apk):
           "svc power stayon false; settings put system screen_off_timeout 1800000; media volume --stream 3 --set 15", check=False)
     result = {}
     for name, steps, settings in (("full", FIRST, {"autoPip": False}), ("floating", FLOATING, {"autoPip": True})):
+        if os.environ.get("SOUND") in ("full", "floating") and os.environ["SOUND"] != name:
+            continue
         begin(**settings)
         for step in steps:
             shell(f"log -t CHECK 'step {step.__name__}'")
-            recording = Recording(f"{label}-{step.__name__}")
+            recording = Recording()
             step()
-            gaps, loud = recording.gaps()
+            gaps = recording.gaps()
             title = ("floating: " if name == "floating" else "") + step.__name__.replace("_", " ")
             if title in result:
                 title += " (2)"
-            result[title] = gaps
+            result[title] = gaps if gaps is None else gaps + recording.stalls
             shown = "no sound at all" if gaps is None else f"longest {max([g[1] for g in gaps], default=0)} ms  {gaps}"
+            shown += f"  file stood still {recording.stalls}, {recording.missing} ms less than the clock"
             print(f"  {label:8} {title:32} {shown}", flush=True)
             if gaps is None:
                 screenshot(f"{label}-silent-{step.__name__}")
+                if step is nothing:
+                    explain_silence()
+                    raise CheckFailed("nothing can be measured without a tone")
         if name == "full":
             result["call"] = call(label)
     print(shell("logcat -d | grep -E 'CHECK|AAYouTube-(POWER|PLAYBACK|PLAY|FOCUS|JS|VIEW)' | tail -400", check=False, timeout=60))

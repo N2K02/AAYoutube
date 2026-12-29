@@ -19,7 +19,7 @@ on:
         required: false
         default: 'android-35'
       sound:
-        description: 'true records the sound instead and measures its gaps on every way to and from the background'
+        description: 'full, floating or all: records the sound instead and measures its gaps on every way to and from the background'
         required: false
         default: 'false'
       quick:
@@ -74,14 +74,10 @@ jobs:
           [ -z "$POWER" ] || IMAGE="system-images;$POWER_IMAGE;google_apis;x86_64"
           echo "Using $IMAGE"
           SOUND_ARGS=-no-audio
-          if [ "$SOUND" = true ]; then
-            # The emulator plays into a silent device whose sound can be recorded.
-            { sudo apt-get update -q; sudo apt-get install -yq pulseaudio pulseaudio-utils; } >/dev/null
-            pulseaudio --start --exit-idle-time=-1
-            pactl load-module module-null-sink sink_name=check rate=48000
-            pactl set-default-sink check
-            export QEMU_AUDIO_DRV=pa
-            SOUND_ARGS='-audio pa'
+          if [ -n "$SOUND" ] && [ "$SOUND" != false ]; then
+            # The emulator writes what it plays to a file.
+            export QEMU_AUDIO_DRV=wav QEMU_WAV_PATH="$RUNNER_TEMP/sound.wav"
+            SOUND_ARGS='-audio wav'
           fi
           yes | "$TOOLS/sdkmanager" --install emulator platform-tools "$IMAGE" >/dev/null
           # Newer runners make both tools look in different places unless told where.
@@ -115,7 +111,7 @@ jobs:
           command -v ffmpeg >/dev/null || { sudo apt-get update -q; sudo apt-get install -yq ffmpeg; } >/dev/null
           gh release download "$POWER" --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --output "$RUNNER_TEMP/before.apk"
           AFTER=(); [ ! -f "$RUNNER_TEMP/app.apk" ] || AFTER=("after=$RUNNER_TEMP/app.apk")
-          CHECK=power_check; [ "$SOUND" != true ] || CHECK=sound_check
+          CHECK=power_check; [ -z "$SOUND" ] || [ "$SOUND" = false ] || CHECK=sound_check
           python3 .github/scripts/$CHECK.py "before=$RUNNER_TEMP/before.apk" "${AFTER[@]}"
       - name: Keep screenshots and log
         if: always()
