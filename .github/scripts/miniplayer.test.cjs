@@ -3339,7 +3339,7 @@ test('a page that takes over from another screen asks for no sound before loud()
 test('the new player changes over where the old one is, whether it came early or late', () => {
   const start = source.indexOf('  A.loud = function () {'), end = source.indexOf('  // Bounded, aggregated counters only', start);
   assert.ok(start > 0 && end > start);
-  const run = (ahead, { seekMs = 200, rate = 1, stopped = false } = {}) => {
+  const run = (ahead, { seekMs = 200, rate = 1, stopped = false, undo = false } = {}) => {
     let now = 100000, timers = [], listener;
     class V {
       constructor(at) { this.at = at; this.since = now; this.speed = rate; this.readyState = 4; this.jumps = 0; }
@@ -3360,7 +3360,7 @@ test('the new player changes over where the old one is, whether it came early or
     old.paused = stopped;
     const pass = (ms) => { const until = now + ms; for (; now < until; now++) for (const t of timers.filter((x) => x[0] <= now)) { timers.splice(timers.indexOf(t), 1); t[1](); } };
     let took = 0;
-    for (let wait; (wait = b.meet(a.where())) > 0; took += wait) { assert.ok(took < 9000, 'comes to an end'); pass(wait); }
+    for (let wait; (wait = b.meet(a.where())) > 0; took += wait) { assert.ok(took < 9000, 'comes to an end'); if (undo && took < 500) { pass(5); fresh.playbackRate = rate; } pass(wait); }
     return { apart: Math.abs(fresh.currentTime - old.currentTime), fresh, took, meet: b.meet, a, pass, listener };
   };
   for (const ahead of [2.5, 4, 0.03, -0.1, -0.5, -6]) {
@@ -3369,6 +3369,8 @@ test('the new player changes over where the old one is, whether it came early or
     assert.equal(r.fresh.playbackRate, 1, 'it moves again');
     assert.ok(r.fresh.jumps <= (ahead < -0.2 ? 2 : 0), 'only one that is late jumps');
   }
+  const undone = run(4, { undo: true });
+  assert.ok(undone.apart < 0.3, 'also when somebody sets the speed meanwhile: ' + undone.apart);
   const fast = run(4, { rate: 2 });
   assert.ok(fast.apart < 0.21);
   assert.equal(fast.fresh.playbackRate, 2, 'the chosen speed comes back');

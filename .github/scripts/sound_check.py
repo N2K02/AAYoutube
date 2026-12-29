@@ -454,13 +454,9 @@ def shown():
 
 
 def place():
-    """How far the video is ahead of the phone's own clock: the same number as long as it just plays."""
-    said = shell("cat /proc/uptime; dumpsys media_session")
-    session = re.search(rf"package={PACKAGE}\b.*?state=PlaybackState \{{state=(?:\w+\()?(\d+)\)?, position=(-?\d+).*?speed=([\d.]+), updated=(\d+)", said, re.S)
-    if not session or session[1] != "3":
-        return None
-    now, position, updated = float(said.split()[0]) * 1000, int(session[2]), int(session[4])
-    return position + (now - updated) * float(session[3]) - now
+    """How far the video is ahead of the phone's clock, from the page itself: the same as long as it just plays."""
+    said = re.findall(r"\[standin\] at ([\d.]+) on (\d+)", shell("logcat -d -s AAYouTube-JS | grep 'standin. at' | tail -1", check=False))
+    return float(said[-1][0]) * 1000 - int(said[-1][1]) if said else None
 
 
 def icon(label):
@@ -639,7 +635,7 @@ def use(label, apk):
                 # Behind the clock by the silence is no loss: the video waited. The rest was skipped or heard twice.
                 off = round(then - at + sum(g[1] for g in gaps))
                 print(f"  {label:8} {title:32} {'skipped' if off > 0 else 'repeated'} {abs(off)} ms", flush=True)
-                if label == "after" and abs(off) > 1000:
+                if label == "after" and abs(off) > 500:
                     PROBLEMS.append(f"{title}: {'skipped' if off > 0 else 'repeated'} {abs(off)} ms")
             if gaps is None:
                 screenshot(f"{label}-silent-{step.__name__}")

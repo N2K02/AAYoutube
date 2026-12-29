@@ -274,12 +274,14 @@
       still = null;
     }
     if (!v) return;
-    if (!still) { still = { v: v, rate: v.playbackRate || 1 }; v.playbackRate = 0; }
+    if (!still) still = { v: v, rate: v.playbackRate || 1 };
+    if (v.playbackRate) v.playbackRate = 0;
     clearTimeout(still.timer);
     still.timer = setTimeout(function () { standStill(null); }, ms + 700); // nobody came back for it
   }
+  function standsStill(v) { return !!still && still.v === v; }
   window.addEventListener('ratechange', function (e) {
-    if (still && e.target === still.v) e.stopImmediatePropagation();
+    if (standsStill(e.target)) e.stopImmediatePropagation();
   }, true);
   /** Answers after how many ms to ask again; 0: change over now. */
   A.meet = function (old) {
@@ -288,7 +290,8 @@
     if (v.seeking || v.readyState < 3) return 120;
     var rate = old[2], there = old[0] + (Date.now() - old[1]) / 1000 * rate;
     var ahead = (v.currentTime - there) / rate * 1000;
-    if (ahead > 60) { standStill(v, ahead); return Math.max(10, Math.round(ahead - 30)); }
+    // Asked again soon: whoever sets the speed meanwhile (YouTube, a setting) must not end the waiting.
+    if (ahead > 60) { standStill(v, ahead); return Math.min(250, Math.max(10, Math.round(ahead - 30))); }
     if (ahead < -200 && jumps < 2) {
       standStill(null);
       // Loading there takes time too: 0.6 s at first, then as long as it took the last time.
@@ -1923,7 +1926,8 @@
     if (!v) return;
     try { if (v.loop !== !!CFG.loop) v.loop = !!CFG.loop; } catch (e) {}
     var speed = Number(CFG.speed) || 1;
-    if (!isAd() && v.duration !== Infinity && Math.abs(v.playbackRate - speed) > 0.01) {
+    if (standsStill(v)) still.rate = speed; // for a moment, see A.meet; it gets its speed after that
+    else if (!isAd() && v.duration !== Infinity && Math.abs(v.playbackRate - speed) > 0.01) {
       try {
         if (p && typeof p.setPlaybackRate === 'function') p.setPlaybackRate(speed);
         if (Math.abs(v.playbackRate - speed) > 0.01) v.playbackRate = speed;
