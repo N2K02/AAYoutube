@@ -863,7 +863,8 @@ fun WebPane(modifier: Modifier = Modifier, bottomInset: androidx.compose.ui.unit
             // Do not let a still-resumed phone screen steal the car's player.
             if (!projectedToCar || onCar) key(version) {
                 AndroidView(
-                    modifier = playerMod,
+                    // Every picture of the video redraws this view. In a layer of its own nothing around it is drawn again.
+                    modifier = playerMod.graphicsLayer {},
                     factory = { ctx ->
                         val activity = ctx.findActivity()!!
                         FrameLayout(ctx).also { frame ->

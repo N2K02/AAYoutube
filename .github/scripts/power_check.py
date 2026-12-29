@@ -175,6 +175,33 @@ def open_lyrics(label):
         screenshot(f"{label}-lyrics")
 
 
+def busiest(name, seconds=12):
+    """Where the app's two drawing threads spend their time, by function."""
+    pid = shell(f"pidof {PACKAGE}", check=False).split()[0]
+    render = shell(f"grep -l RenderThread /proc/{pid}/task/*/comm | head -1", check=False).split("/")
+    threads = [("main thread", pid)] + ([("RenderThread", render[4])] if len(render) > 4 else [])
+    for title, tid in threads:
+        out = shell(f"simpleperf record -t {tid} -e cpu-clock -f 1000 -g --duration {seconds} -o /data/local/tmp/p.data >/dev/null 2>&1; "
+                    "simpleperf report -i /data/local/tmp/p.data --children --sort symbol 2>&1 | grep -v '^$' | cut -c1-170 | head -75", check=False, timeout=180)
+        print(f"== {name}, {title}\n{out}", flush=True)
+
+
+def small(label):
+    """The same video full size, in the small window, and at Home with no window at all."""
+    out = {"watching": measure("watching", 30)}
+    print(shell(f"dumpsys gfxinfo {PACKAGE} reset >/dev/null; sleep 10; dumpsys gfxinfo {PACKAGE} | grep -E 'Total frames|Janky|percentile' | head -8", check=False))
+    shell("input keyevent KEYCODE_HOME")
+    time.sleep(8)
+    screenshot(f"{label}-small")
+    if "mIsInPictureInPictureMode=true" not in shell("dumpsys activity activities", check=False) and \
+            "pinned" not in shell("dumpsys activity activities", check=False):
+        raise CheckFailed("no small window")
+    out["small"] = measure("small window", 40)
+    print(shell(f"dumpsys gfxinfo {PACKAGE} reset >/dev/null; sleep 10; dumpsys gfxinfo {PACKAGE} | grep -E 'Total frames|Janky|percentile' | head -8", check=False))
+    busiest("small window")
+    return out
+
+
 def use(label, apk):
     print(f"===== {label}", flush=True)
     install(apk, PACKAGE)
@@ -185,7 +212,7 @@ def use(label, apk):
     # The menu over the video stays, so that its lyrics button can be found.
     data = f"/data/data/{PACKAGE}"
     shell(f"""mkdir -p {data}/shared_prefs
-      echo '<map><int name="topMenuTimeoutSeconds" value="0" /></map>' > {data}/shared_prefs/aay_features.xml
+      echo '<map><int name="topMenuTimeoutSeconds" value="{5 if os.environ.get("QUICK") == "small" else 0}" /><boolean name="autoPip" value="{str(os.environ.get("QUICK") == "small").lower()}" /></map>' > {data}/shared_prefs/aay_features.xml
       chown -R $(stat -c %u:%g {data}) {data}/shared_prefs; restorecon -R {data}/shared_prefs""")
     # The first-start question is answered before a video plays: a playing page cannot be read.
     shell(f"am start -W -n {PACKAGE}/.MainActivity")
@@ -204,6 +231,8 @@ def use(label, apk):
         raise
     time.sleep(25)
     screenshot(f"{label}-playing")
+    if os.environ.get("QUICK") == "small":
+        return small(label)
     out = {}
     out["watching"] = measure("watching, screen on", int(os.environ.get("WATCH_S", "60")))
     shell("input keyevent KEYCODE_SLEEP")

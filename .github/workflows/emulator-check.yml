@@ -23,7 +23,7 @@ on:
         required: false
         default: 'false'
       quick:
-        description: 'true leaves out the lyrics and watches for 15 s only'
+        description: 'true leaves out the lyrics and watches for 15 s only; small looks at the small window'
         required: false
         default: 'false'
 permissions:
