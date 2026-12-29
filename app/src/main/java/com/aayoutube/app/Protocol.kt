@@ -75,6 +75,9 @@ data class Snap(
     /** Playlist / Mix / Up next, including the current video. Empty: only the current video. */
     val queue: List<QItem> = emptyList(),
 ) {
+    /** The next video is on its way, and nobody has pressed Pause since. */
+    val betweenVideos: Boolean get() = advancing && !userPaused
+
     /** Same state without the moving position: for UI that must not recompose on every report. */
     fun withoutPosition(): Snap = if (posMs == 0L) this else copy(posMs = 0L)
 
