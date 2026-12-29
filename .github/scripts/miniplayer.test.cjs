@@ -3140,3 +3140,47 @@ test('a stream that starts on the hidden page is reported, one on a seen page is
   start();
   assert.equal(p.newStreams, 1);
 });
+
+test('a playing stream keeps its quality in the background while the decoder can stop', () => {
+  const p = playerPage({ quality: true });
+  const a = p.window.__aay;
+  a.config({ lowQuality: true, metered: false });
+  p.flush();
+  const before = p.qualityCalls.length;
+  a.setBg(true, true, true);
+  p.advance(61000);
+  p.flush();
+  a.applyQuality();
+  a.config({ metered: true, preferredQuality: 'medium' }); // Wi-Fi lost: mobile data has its own quality
+  p.advance(61000);
+  p.flush();
+  a.applyQuality();
+  assert.equal(p.qualityCalls.length, before, 'another quality is a gap in the sound');
+  a.setBg(false, false, true);
+  assert.deepEqual(p.qualityCalls.at(-1), ['medium', 'medium'], 'seen again: the chosen quality');
+});
+
+test('coming back to an unchanged quality does not touch the stream', () => {
+  const p = playerPage({ quality: true });
+  const a = p.window.__aay;
+  p.flush();
+  a.applyQuality();
+  const before = p.qualityCalls.length;
+  for (let i = 0; i < 5; i++) { a.setBg(true, false, true); p.advance(2000); a.setBg(false, false, true); p.advance(2000); }
+  p.flush();
+  assert.equal(p.qualityCalls.length, before);
+});
+
+test('without a stopped decoder the 144p saver still steps in', () => {
+  const p = playerPage({ quality: true });
+  const a = p.window.__aay;
+  a.config({ lowQuality: true });
+  p.flush();
+  a.setBg(true, true, true);
+  p.advance(30000);
+  p.flush();
+  assert.notDeepEqual(p.qualityCalls.at(-1), ['tiny', 'tiny']);
+  a.unseenFailed();
+  p.flush();
+  assert.deepEqual(p.qualityCalls.at(-1), ['tiny', 'tiny']);
+});
