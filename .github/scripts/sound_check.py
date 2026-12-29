@@ -201,7 +201,7 @@ def next_video_unseen():
     home()
     time.sleep(12)
     key("MEDIA_NEXT")
-    time.sleep(25)
+    time.sleep(35)
 
 
 def network_change():
@@ -250,7 +250,7 @@ def leave_while_starting():
     key("MEDIA_NEXT")
     time.sleep(0.2)
     home()
-    time.sleep(30)
+    time.sleep(38)
 
 
 GROUPS = {

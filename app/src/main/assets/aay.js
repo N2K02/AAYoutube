@@ -359,11 +359,25 @@
     if (!A.isBg || e.target !== getVideo() || !realHidden() || !N || typeof N.newStream !== 'function') return;
     try { N.newStream(BRIDGE_TOKEN); } catch (err) {}
   }, true);
+  // The browser stops the decoder only for a stream whose key pictures it knows to come often enough.
+  // It learns that from the first two, which YouTube sends about five seconds apart.
+  var STREAM_KNOWN_MS = 8000, stream = { video: null, playingAt: 0 };
+  window.addEventListener('loadstart', function (e) {
+    if (e.target === getVideo()) stream = { video: e.target, playingAt: 0 };
+  }, true);
+  window.addEventListener('playing', function (e) {
+    if (e.target === stream.video && !stream.playingAt) stream.playingAt = Date.now();
+  }, true);
+  function streamJustStarted(v) {
+    if (stream.video !== v) return false;
+    if (!stream.playingAt) stream.playingAt = Date.now();
+    return Date.now() - stream.playingAt < STREAM_KNOWN_MS;
+  }
   // These answer 'ok' or, in a few words for the log, why not.
   A.unseenReady = function () {
     var v = getVideo();
     var no = !A.isBg || !unseen ? 'seen' : !v ? 'no video' : v.ended ? 'ended' :
-      v.paused ? 'paused' : v.readyState < 3 ? 'loading' : isAd() ? 'ad' : '';
+      v.paused ? 'paused' : v.readyState < 3 ? 'loading' : isAd() ? 'ad' : streamJustStarted(v) ? 'just started' : '';
     if (no) return no;
     unseenTapUntil = Date.now() + 1000;
     return 'ok';

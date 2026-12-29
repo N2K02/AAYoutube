@@ -3021,6 +3021,25 @@ test('YouTube believing in a pause in the background is put right, without a loo
   assert.equal(asked, 2);
 });
 
+test('a stream that just started is hidden only when the browser can stop its decoder', () => {
+  const p = playerPage();
+  const a = p.window.__aay;
+  p.flush();
+  a.setBg(true);
+  p.video.paused = false;
+  p.video.readyState = 4;
+  assert.equal(a.unseenReady(), 'ok', 'a stream that played before');
+  p.emitWindow('loadstart', { target: p.video });
+  p.advance(3000); // loading
+  p.emitWindow('playing', { target: p.video });
+  assert.equal(a.unseenReady(), 'just started');
+  p.advance(7000);
+  p.emitWindow('playing', { target: p.video }); // after a short wait for data
+  assert.equal(a.unseenReady(), 'just started');
+  p.advance(1100);
+  assert.equal(a.unseenReady(), 'ok');
+});
+
 // The middle button after coming back while the video plays.
 for (const [from, leave, back] of [
   ['another app or the screen off', a => a.setBg(true), a => a.setBg(false)],
