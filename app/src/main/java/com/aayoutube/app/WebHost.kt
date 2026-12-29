@@ -10,6 +10,7 @@ import android.graphics.Color
 import android.content.Context
 import android.net.Uri
 import android.content.res.Configuration
+import android.hardware.display.DisplayManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -376,9 +377,19 @@ object WebHost {
         }
         scope.launch { Features.state.drop(1).collect { applyFeatures(it) } }
         watchCarConnection(application)
+        watchDisplays(application)
     }
 
     private var carConnectionType = -1
+    /** A screen that is plugged in may take the video over at any time: the parking window has to be ready first. */
+    private fun watchDisplays(application: Application) {
+        application.getSystemService(DisplayManager::class.java)?.registerDisplayListener(object : DisplayManager.DisplayListener {
+            override fun onDisplayAdded(id: Int) { if (playbackWanted) parking.prepare() }
+            override fun onDisplayRemoved(id: Int) = Unit
+            override fun onDisplayChanged(id: Int) = Unit
+        }, main)
+    }
+
     /** Android Auto disconnect ends audio retention: no car can show that renderer again. */
     private fun watchCarConnection(application: Application) {
         runCatching {
@@ -1059,8 +1070,6 @@ object WebHost {
         noteVisibilityChange()
         activityVisible = visible
         if (playbackWanted && !visible) parking.prepare()
-        if (visible && carConnectionType <= CarConnectionPolicy.NOT_CONNECTED)
-            main.postDelayed({ if (activityVisible && !handover.active) parking.releaseIfEmpty() }, 5_000L)
         if (visible) {
             main.removeCallbacks(freezeSoon)
             unfreeze()

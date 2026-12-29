@@ -58,9 +58,6 @@ internal class ParkingWindow(private val app: () -> Application) {
         AppLog.add("SURFACE", "Player parked, attached=${w.isAttachedToWindow}")
     }
 
-    /** Only without a player in it. */
-    fun releaseIfEmpty() { if (frame?.childCount == 0) release() }
-
     fun release() {
         frame?.removeAllViews()
         frame = null

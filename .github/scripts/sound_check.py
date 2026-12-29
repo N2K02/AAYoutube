@@ -520,7 +520,7 @@ def use(label, apk):
             result["call"] = call(label)
         if name == "others":
             result.update(others(label))
-    print(shell("logcat -d | grep -E 'CHECK|AAYouTube-(POWER|PLAYBACK|PLAY|FOCUS|JS|VIEW)' | tail -400", check=False, timeout=60))
+    print(shell("logcat -d | grep -E 'CHECK|AAYouTube-(POWER|PLAYBACK|PLAY|FOCUS|JS|VIEW|SURFACE|CAR)' | tail -600", check=False, timeout=60))
     return result
 
 
