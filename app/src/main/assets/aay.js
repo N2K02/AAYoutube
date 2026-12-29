@@ -3529,14 +3529,14 @@
     var activeVideo = getVideo();
     // Another quality is another stream, with a gap in the sound. In the background it waits for the next video.
     if (A.isBg && !A.inPip && !A.isCar && activeVideo && activeVideo.currentTime > 0.5) return;
-    // Back from the background, and YouTube plays that quality already: asking would only load the stream again.
-    if (!adaptive && activeVideo && !activeVideo.paused && Date.now() - returnedAt < 3000) try {
-      if (typeof p.getPlaybackQuality === 'function' && p.getPlaybackQuality() === chosen) {
-        qualityApply.player = p; qualityApply.key = qualityApply.last = key; qualityApply.at = Date.now();
-        console.log('[aay] quality ' + chosen + ' plays already');
-        return;
-      }
-    } catch (e) {}
+    // Back from the background with a video that started there: asking now would load the stream again,
+    // with a gap in the sound. sharpen() asks when the user pauses.
+    if (activeVideo && !activeVideo.paused && activeVideo.currentTime > 1 && Date.now() - returnedAt < 3000 &&
+        qualityApply.last.indexOf(qualityId + ':') !== 0) {
+      qualityApply.player = p; qualityApply.key = qualityApply.last = key; qualityApply.at = Date.now();
+      console.log('[aay] quality ' + chosen + ' waits for a pause');
+      return;
+    }
     // Any automatic tier change on a playing video swaps YouTube's source: the brief pause and
     // our own audio tail must not pass for another app's media (mini player, full, background).
     if (qualityId && qualityApply.last.indexOf(qualityId + ':') === 0 &&
@@ -3573,6 +3573,24 @@
     }
   }
   A.applyQuality = applyPreferredQuality;
+  // YouTube often starts a video at 480p although 720p was asked for. Asking again loads the stream
+  // anew, which nobody hears while the video is paused on purpose. Once per video.
+  var sharpened = '';
+  function sharpen() {
+    var v = getVideo(), p = ytPlayer(), id = qualityVideoId();
+    if (BROWSE || A.isBg || A.inPip || A.isMini || A.isCar || !v || !v.paused || v.ended || !PAUSED || !id || sharpened === id ||
+        !p || typeof p.getPlaybackQuality !== 'function' || isAd()) return;
+    var chosen = availableQuality(p, desiredQuality()), actual = '';
+    try { actual = p.getPlaybackQuality(); } catch (e) {}
+    if (chosen === 'auto' || qualityOrder.indexOf(actual) < 0 || actual === chosen) return;
+    sharpened = id;
+    qualityApply.key = '';
+    console.log('[aay] paused: quality ' + actual + ' becomes ' + chosen);
+    applyPreferredQuality();
+  }
+  window.addEventListener('pause', function (e) {
+    if (e.target === getVideo()) later(sharpen, 600);
+  }, true);
   function menuQuality(text) {
     var label = String(text || '').replace(/\s+/g, ' ').trim();
     // A parent settings row such as "Quality 720p" is not a resolution pick.

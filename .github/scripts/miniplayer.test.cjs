@@ -3099,6 +3099,31 @@ test('coming back does not ask YouTube for the same quality again', () => {
   assert.equal(p.qualityCalls.length, asked);
 });
 
+test('a video that started unseen keeps its stream on return and gets its quality at the next pause', () => {
+  const p = playerPage({ quality: true, cfg: { preferredQuality: 'hd720' } });
+  const a = p.window.__aay;
+  p.flush();
+  let id = 'unseen00001', plays = 'large';
+  p.player.getVideoData = () => ({ video_id: id, title: 'x', author: 'y' });
+  p.player.getPlaybackQuality = () => plays;
+  p.player.getAvailableQualityLevels = () => ['hd720', 'large', 'tiny'];
+  const asked = p.qualityCalls.length;
+  a.setBg(true); a.audioMode(false, true); p.flush();
+  a.setBg(false); a.audioMode(false, false); p.flush();
+  assert.equal(p.qualityCalls.length, asked, 'no new stream on the way back');
+  p.video.paused = true;
+  p.emitWindow('pause', { target: p.video });
+  p.flush();
+  assert.equal(p.qualityCalls.length, asked, 'a pause nobody asked for changes nothing');
+  a.cmd('pause');
+  p.emitWindow('pause', { target: p.video });
+  p.flush();
+  assert.deepEqual(p.qualityCalls.slice(asked), [['hd720', 'hd720']]);
+  p.emitWindow('pause', { target: p.video });
+  p.flush();
+  assert.equal(p.qualityCalls.length, asked + 1, 'once per video');
+});
+
 test('a player that still thinks it is paused after play() gets the events it waits for', () => {
   const p = playerPage({ quality: true });
   p.flush();

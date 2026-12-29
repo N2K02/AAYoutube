@@ -258,6 +258,7 @@ GROUPS = {
     "home": [nothing, go_home, return_from_home, quick_switches, network_change, mini_player],
     "next": [nothing, next_video_unseen, return_from_home, leave_while_starting, return_from_home],
     "call": [nothing, go_home],
+    "others": [nothing, go_home],
     "floating": [nothing, floating, floating_screen_off, floating_back],
 }
 # The unseen video is decoded no more by the end of these.
@@ -280,6 +281,42 @@ def begin(**settings):
     time.sleep(8)
 
 
+def pictures(label, after):
+    """Chromium plays on by itself once the sound is ours again, and then decodes the hidden picture again."""
+    time.sleep(75)
+    seen = re.findall(r"pictures decoded: (\d+)", shell("logcat -d -s AAYouTube-JS", check=False))
+    print(f"  {label:8} pictures decoded in 20 s, over a minute after {after}: {seen[-1] if seen else '?'}", flush=True)
+    if label == "after" and (not seen or int(seen[-1]) > 40):
+        PROBLEMS.append(f"the unseen video is decoded again after {after}")
+
+
+def others(label):
+    """Another app plays while the video is hidden: ours waits, comes back at once and stays hidden."""
+    adb("push", os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "other-app.jar"), "/data/local/tmp/other-app.jar")
+    shell("chmod 644 /data/local/tmp/other-app.jar")
+    result = {}
+    for title, how, seconds in (("eight short sounds", "transient 8 1300 900", 17.6),
+                                ("one long sound", "transient 1 12000 0", 12),
+                                ("three sounds for good", "for-good 3 2500 800", 9.9)):
+        shell(f"log -t CHECK 'step {title}'")
+        recording = Recording()
+        said = shell(f"su 2000 sh -c 'CLASSPATH=/data/local/tmp/other-app.jar app_process / OtherApp {how}' 2>&1", check=False, timeout=60)
+        if "granted" not in said:
+            raise CheckFailed("the other app got no sound: " + said[-600:])
+        time.sleep(15)
+        gaps = recording.gaps()
+        result[title] = gaps
+        longest = None if gaps is None else max([g[1] for g in gaps], default=0)
+        print(f"  {label:8} {title} ({seconds} s in all): longest silence {longest} ms  {gaps}", flush=True)
+        if label == "after" and (longest is None or longest > seconds * 1000 + 6000):
+            PROBLEMS.append(f"the sound does not come back after {title}")
+        states = re.findall(r"Unseen video: (.*)", shell("logcat -d -s AAYouTube-POWER", check=False))
+        if label == "after" and any("given up" in state for state in states):
+            PROBLEMS.append(f"the saving was given up after {title}")
+        pictures(label, title)
+    return result
+
+
 def call(label):
     """A phone call that rings for 6 s: the silence should be hardly longer."""
     recording = Recording()
@@ -288,12 +325,7 @@ def call(label):
     adb("emu", "gsm", "cancel", "5551234")
     time.sleep(20)
     gaps = recording.gaps()
-    # Chromium plays on by itself after a call and then decodes the hidden picture again.
-    time.sleep(75)
-    pictures = re.findall(r"pictures decoded: (\d+)", shell("logcat -d -s AAYouTube-JS", check=False))
-    print(f"  {label:8} pictures decoded in the last 20 s, over a minute after the call: {pictures[-1] if pictures else '?'}", flush=True)
-    if label == "after" and (not pictures or int(pictures[-1]) > 40):
-        PROBLEMS.append("the unseen video is decoded again after a call")
+    pictures(label, "a call")
     longest = None if gaps is None else max([g[1] for g in gaps], default=0)
     print(f"  {label:8} call for 6 s: longest silence {longest} ms  {gaps}", flush=True)
     if label == "after" and (longest is None or longest > 9000):
@@ -337,6 +369,8 @@ def use(label, apk):
                     raise CheckFailed("nothing can be measured without a tone")
         if name == "call":
             result["call"] = call(label)
+        if name == "others":
+            result.update(others(label))
     print(shell("logcat -d | grep -E 'CHECK|AAYouTube-(POWER|PLAYBACK|PLAY|FOCUS|JS|VIEW)' | tail -400", check=False, timeout=60))
     return result
 
