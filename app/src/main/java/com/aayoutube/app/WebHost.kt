@@ -575,7 +575,8 @@ object WebHost {
         return "if(window.top===window.self)window.__AAY_BRIDGE_TOKEN=" +
             JSONObject.quote(bridgeToken) + ";window.__AAY_CFG=" + cfg +
             ";window.__AAY_CAR=" + (carDisplay || carShown) +
-            ";window.__AAY_AUDIO_ONLY=" + carAudioRetained.value + ";\n" + source
+            ";window.__AAY_AUDIO_ONLY=" + carAudioRetained.value +
+            ";window.__AAY_QUIET_UNTIL=" + handover.until + ";\n" + source
     }
 
     private fun installScript(w: WebView) {
@@ -874,7 +875,10 @@ object WebHost {
     fun isActiveCarHost(token: String): Boolean = carHosts.isActive(token)
 
     private val parking = ParkingWindow { app }
-    private val handover = RendererHandover(main, parking)
+    private val handover = RendererHandover(main, parking) {
+        web?.let(::installScript)
+        js("window.__aay&&window.__aay.loud&&window.__aay.loud()")
+    }
 
     private fun recreateRenderer(context: Context, target: Int, reason: String) {
         val previous = web ?: return

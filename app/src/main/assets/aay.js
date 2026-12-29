@@ -220,7 +220,45 @@
       }, true);
     } catch (e) {}
   }
+  /* Moving to another screen: the old player is heard until this page plays. Android gives the sound to one
+   * page at a time, so this one starts silent: a video that never had sound does not ask for it. YouTube
+   * reads and writes what it wants meanwhile, and gets that with loud(). */
+  var loudNow = null;
+  var quietMs = Math.min(10000, (Number(window.__AAY_QUIET_UNTIL) || 0) - Date.now());
+  if (!BROWSE && quietMs > 0) try {
+    var mutedProp = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'muted');
+    var quietPlay = HTMLMediaElement.prototype.play, wished = new WeakMap(), quieted = new Set();
+    var hush = function (v) {
+      if (!wished.has(v)) wished.set(v, mutedProp.get.call(v));
+      quieted.add(v);
+      mutedProp.set.call(v, true);
+    };
+    Object.defineProperty(HTMLMediaElement.prototype, 'muted', {
+      configurable: true, enumerable: mutedProp.enumerable,
+      get: function () { return loudNow && wished.has(this) ? wished.get(this) : mutedProp.get.call(this); },
+      set: function (on) {
+        if (!loudNow) return mutedProp.set.call(this, on);
+        wished.set(this, !!on);
+        hush(this);
+      }
+    });
+    HTMLMediaElement.prototype.play = function () {
+      if (loudNow) hush(this);
+      return quietPlay.apply(this, arguments);
+    };
+    document.addEventListener('loadstart', function (e) {
+      if (loudNow && e.target instanceof HTMLMediaElement) hush(e.target);
+    }, true);
+    loudNow = function () {
+      loudNow = null;
+      Object.defineProperty(HTMLMediaElement.prototype, 'muted', mutedProp);
+      quieted.forEach(function (v) { try { v.muted = wished.get(v); } catch (e) {} });
+      console.log('[aay] this page has the sound now');
+    };
+    setTimeout(function () { if (loudNow) loudNow(); }, quietMs);
+  } catch (e) { loudNow = null; }
   var A = window.__aay = { H: {}, isBg: false, isCar: !!window.__AAY_CAR, audioOnly: !!window.__AAY_AUDIO_ONLY && !BROWSE, isLand: false };
+  A.loud = function () { if (loudNow) loudNow(); };
   // Bounded, aggregated counters only: no page content, URLs or video identifiers.
   var perf = { ticks: 0, tickMs: 0, mutations: 0, sourceLoads: 0, smallCovers: 0,
     layoutChanges: 0, refits: 0, paintRecoveries: 0, longTasks: 0, lastAt: Date.now(),

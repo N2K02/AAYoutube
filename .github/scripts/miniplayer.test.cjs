@@ -3300,3 +3300,38 @@ test('a video the browser goes on decoding is not hidden a second time', () => {
   nextVideo(p);
   assert.notEqual(a.unseenReady(), 'decoded anyway');
 });
+
+test('a page that takes over from another screen asks for no sound before loud(), and YouTube does not notice', () => {
+  const start = source.indexOf('  var loudNow = null;'), end = source.indexOf('  var A = window.__aay = {', start);
+  assert.ok(start > 0 && end > start);
+  const run = (until, browse) => {
+    class Media { constructor() { this.real = false; } play() { this.playedMuted = this.real; } }
+    Object.defineProperty(Media.prototype, 'muted', {
+      configurable: true, enumerable: true, get() { return this.real; }, set(on) { this.real = !!on; } });
+    const own = Object.getOwnPropertyDescriptor(Media.prototype, 'muted').set, timers = [];
+    const box = { BROWSE: browse, HTMLMediaElement: Media, Date, console: { log() {} }, document: { addEventListener() {} },
+      setTimeout: (f, ms) => timers.push([f, ms]), window: { __AAY_QUIET_UNTIL: until } };
+    vm.runInNewContext(source.slice(start, end) + ';this.loud = () => loudNow && loudNow();', box);
+    return { Media, own, timers, loud: box.loud };
+  };
+  const quiet = run(Date.now() + 10000);
+  const heard = new quiet.Media(), muted = new quiet.Media();
+  heard.play();
+  assert.equal(heard.playedMuted, true, 'never had sound when it starts');
+  assert.equal(heard.muted, false, 'YouTube reads its own value');
+  heard.muted = false;
+  assert.equal(heard.real, true, 'also when YouTube turns the sound on');
+  muted.play();
+  muted.muted = true;
+  assert.equal(quiet.timers.length, 1);
+  assert.ok(quiet.timers[0][1] <= 10000, 'never silent for longer than the handover');
+  quiet.loud();
+  assert.equal(heard.real, false);
+  assert.equal(muted.real, true, 'a video that YouTube muted stays muted');
+  assert.equal(Object.getOwnPropertyDescriptor(quiet.Media.prototype, 'muted').set, quiet.own, 'nothing is left behind');
+  for (const usual of [run(undefined), run(Date.now() - 1), run(Date.now() + 10000, true)]) {
+    const v = new usual.Media();
+    v.play();
+    assert.equal(v.playedMuted, false);
+  }
+});

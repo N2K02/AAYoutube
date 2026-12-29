@@ -46,4 +46,14 @@ class CarAudioHandoffContractTest {
         val take = read("ParkingWindow.kt").substringAfter("fun take(w: WebView) {").substringBefore("\n    }")
         assertTrue("ready before it leaves its old window", take.indexOf("prepare()") in 0 until take.indexOf("removeView(w)"))
     }
+
+    @Test fun theNewScreensPageIsSilentUntilTheOldOneIsGone() {
+        val web = read("WebHost.kt")
+        assertTrue(web.contains("window.__AAY_QUIET_UNTIL=\" + handover.until"))
+        val end = read("RendererHandover.kt").substringAfter("fun end(why: String) {")
+        assertTrue("later pages of this player are not silent", end.indexOf("until = 0L") in 0 until end.indexOf("loud()"))
+        assertTrue("Android gives the sound to the new one first", end.indexOf("loud()") < end.indexOf("old.destroy()"))
+        val loud = web.substringAfter("RendererHandover(main, parking) {").substringBefore("\n    }")
+        assertTrue(loud.contains("installScript") && loud.contains("window.__aay.loud()"))
+    }
 }

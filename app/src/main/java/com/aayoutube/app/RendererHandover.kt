@@ -23,18 +23,25 @@ internal object HandoverPolicy {
 /**
  * A WebView cannot move to another screen: Android Auto and the phone each need their own, which loads the
  * page again, with about five seconds of silence. So the old one plays on in the parking window until
- * the new one is heard. Its reports are ignored already: they belong to an older generation.
+ * the new one is heard. Android gives the sound to one page at a time, so the new one starts silent
+ * (`loud` in aay.js) and does not ask for it before. The old one's reports are ignored already: they belong to an older generation.
  */
-internal class RendererHandover(private val main: Handler, private val parking: ParkingWindow) {
+internal class RendererHandover(private val main: Handler, private val parking: ParkingWindow,
+    private val loud: () -> Unit) {
     private var outgoing: WebView? = null
     private val timeout = Runnable { end("timeout") }
     val active: Boolean get() = outgoing != null
 
+    /** The new page is silent until then, in the page's own clock; 0 without a handover. */
+    var until = 0L
+        private set
+
     fun begin(old: WebView) {
         end("superseded")
         outgoing = old
+        until = System.currentTimeMillis() + HandoverPolicy.MAX_MS
         // YouTube pauses when its window changes; this page has to go on for a few seconds only.
-        old.evaluateJavascript("window.__aay&&(window.__aay.setHold(true),window.__aay.transit(${HandoverPolicy.MAX_MS}))", null)
+        old.evaluateJavascript("window.__aay&&(window.__aay.loud(),window.__aay.setHold(true),window.__aay.transit(${HandoverPolicy.MAX_MS}))", null)
         parking.take(old)
         main.postDelayed(timeout, HandoverPolicy.MAX_MS)
         AppLog.add("PLAY", "Handover: the old player goes on until the new one plays")
@@ -43,6 +50,9 @@ internal class RendererHandover(private val main: Handler, private val parking: 
     fun end(why: String) {
         val old = outgoing ?: return
         outgoing = null
+        until = 0L
+        // First the new page asks Android for the sound, then the old one is gone.
+        loud()
         main.removeCallbacks(timeout)
         (old.parent as? ViewGroup)?.removeView(old)
         old.stopLoading()
