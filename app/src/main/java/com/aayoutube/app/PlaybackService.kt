@@ -426,6 +426,8 @@ class PlaybackService : MediaBrowserServiceCompat() {
         connection = null
         bound = false
         if (wasBound && previous != null) runCatching { unbindService(previous) }
+        // The last report can be ten seconds old, and the video is opened again from here.
+        snapshot = snapshot.copy(posMs = positionNow())
         if (!shuttingDown && !quitRequested && recovery.onLinkLost(snapshot)) {
             recoveringPlayback = true
             idleSince = 0L
