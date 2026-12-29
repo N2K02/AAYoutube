@@ -24,7 +24,8 @@ internal class ParkingWindow(private val app: () -> Application) {
 
     /** Ahead of time: the first layout of a new window comes later than Chromium's look at its visibility. */
     fun prepare() {
-        if (frame != null) return
+        if (window?.isShowing == true) return
+        release()
         runCatching {
             val context = app()
             val metrics = context.resources.displayMetrics

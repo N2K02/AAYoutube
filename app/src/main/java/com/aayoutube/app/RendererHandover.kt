@@ -24,7 +24,8 @@ internal object HandoverPolicy {
  * A WebView cannot move to another screen: Android Auto and the phone each need their own, which loads the
  * page again, with about five seconds of silence. So the old one plays on in the parking window until
  * the new one is heard. Android gives the sound to one page at a time, so the new one starts silent
- * (`loud` in aay.js) and does not ask for it before. The old one's reports are ignored already: they belong to an older generation.
+ * (`loud` in aay.js) and does not ask for it before. The old one's reports are ignored already: they belong
+ * to an older generation.
  */
 internal class RendererHandover(private val main: Handler, private val parking: ParkingWindow,
     private val loud: () -> Unit) {
