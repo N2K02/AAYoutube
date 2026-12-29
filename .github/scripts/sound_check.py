@@ -453,6 +453,16 @@ def shown():
     return int(session[1]) if session else None
 
 
+def place():
+    """How far the video is ahead of the phone's own clock: the same number as long as it just plays."""
+    said = shell("cat /proc/uptime; dumpsys media_session")
+    session = re.search(rf"package={PACKAGE}\b.*?state=PlaybackState \{{state=(?:\w+\()?(\d+)\)?, position=(-?\d+).*?speed=([\d.]+), updated=(\d+)", said, re.S)
+    if not session or session[1] != "3":
+        return None
+    now, position, updated = float(said.split()[0]) * 1000, int(session[2]), int(session[4])
+    return position + (now - updated) * float(session[3]) - now
+
+
 def icon(label):
     """Another app plays for long, like a feed of short videos: a Play button, and one tap brings our sound back."""
     adb("push", os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "other-app.jar"), "/data/local/tmp/other-app.jar")
@@ -607,7 +617,9 @@ def use(label, apk):
         for step in steps:
             shell(f"log -t CHECK 'step {step.__name__}'")
             recording = Recording()
+            at = place()
             step()
+            then = place()
             gaps = recording.gaps()
             title = ("floating: " if name == "floating" else "") + step.__name__.replace("_", " ")
             if title in result:
@@ -623,6 +635,12 @@ def use(label, apk):
             shown = "no sound at all" if gaps is None else f"longest {max([g[1] for g in gaps], default=0)} ms, {len(gaps)} gaps, {sum(g[1] for g in gaps)} ms in all  {gaps}"
             shown += f"  arrived late {recording.stalls}, loudest {recording.loudest}, {recording.missing} ms less than the clock"
             print(f"  {label:8} {title:32} {shown}", flush=True)
+            if None not in (at, then, gaps) and "next" not in step.__name__:
+                # Behind the clock by the silence is no loss: the video waited. The rest was skipped or heard twice.
+                off = round(then - at + sum(g[1] for g in gaps))
+                print(f"  {label:8} {title:32} {'skipped' if off > 0 else 'repeated'} {abs(off)} ms", flush=True)
+                if label == "after" and abs(off) > 1000:
+                    PROBLEMS.append(f"{title}: {'skipped' if off > 0 else 'repeated'} {abs(off)} ms")
             if gaps is None:
                 screenshot(f"{label}-silent-{step.__name__}")
                 if step is nothing:

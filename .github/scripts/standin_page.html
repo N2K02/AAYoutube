@@ -101,7 +101,7 @@ Object.assign(p, {
   },
   setPlaybackQuality: (q) => change(LEVELS.includes(q) ? q : 'hd720'),
 });
-load('hd720', wanted.get('left') ? DURATION - wanted.get('left') : 0, true);
+load('hd720', wanted.get('left') ? DURATION - wanted.get('left') : parseFloat(wanted.get('t')) || 0, true); // t=61s, like YouTube
 navigator.mediaSession.metadata = new MediaMetadata({ title: 'Stand-in song', artist: 'Test artist' });
 const bar = document.querySelector('.bar i'), time = document.getElementById('time');
 v.addEventListener('timeupdate', () => {

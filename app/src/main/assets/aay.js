@@ -258,7 +258,49 @@
     setTimeout(function () { if (loudNow) loudNow(); }, quietMs);
   } catch (e) { loudNow = null; }
   var A = window.__aay = { H: {}, isBg: false, isCar: !!window.__AAY_CAR, audioOnly: !!window.__AAY_AUDIO_ONLY && !BROWSE, isLand: false };
-  A.loud = function () { if (loudNow) loudNow(); };
+  A.loud = function () { standStill(null); if (loudNow) loudNow(); };
+  /* The change-over between two players: the old one says where it is, the new one meets it there. Both are on
+   * this phone, so they read the same clock. Standing still is a speed of 0: unlike a pause it makes YouTube
+   * stop nothing, and it need not know. */
+  A.where = function () {
+    var v = getVideo();
+    return v ? [v.currentTime, Date.now(), v.playbackRate || 1, v.paused || v.ended ? 0 : 1] : null;
+  };
+  var still = null, jumps = 0, jumpAt = 0;
+  function standStill(v, ms) {
+    if (still && (still.v !== v || !v)) {
+      clearTimeout(still.timer);
+      try { still.v.playbackRate = still.rate; } catch (e) {}
+      still = null;
+    }
+    if (!v) return;
+    if (!still) { still = { v: v, rate: v.playbackRate || 1 }; v.playbackRate = 0; }
+    clearTimeout(still.timer);
+    still.timer = setTimeout(function () { standStill(null); }, ms + 700); // nobody came back for it
+  }
+  window.addEventListener('ratechange', function (e) {
+    if (still && e.target === still.v) e.stopImmediatePropagation();
+  }, true);
+  /** Answers after how many ms to ask again; 0: change over now. */
+  A.meet = function (old) {
+    var v = getVideo();
+    if (!v || !old || !old[3] || v.paused || v.ended) { standStill(null); return 0; }
+    if (v.seeking || v.readyState < 3) return 120;
+    var rate = old[2], there = old[0] + (Date.now() - old[1]) / 1000 * rate;
+    var ahead = (v.currentTime - there) / rate * 1000;
+    if (ahead > 60) { standStill(v, ahead); return Math.max(10, Math.round(ahead - 30)); }
+    if (ahead < -200 && jumps < 2) {
+      standStill(null);
+      // Loading there takes time too: 0.6 s at first, then as long as it took the last time.
+      var lead = jumps++ ? Math.min(5, (Date.now() - jumpAt) / 1000 + 0.3) : 0.6;
+      jumpAt = Date.now();
+      v.currentTime = there + lead * rate;
+      return 150;
+    }
+    console.log('[aay] the new player meets the old one: ' + Math.round(ahead) + ' ms apart after ' + jumps + ' jumps');
+    standStill(null);
+    return 0;
+  };
   // Bounded, aggregated counters only: no page content, URLs or video identifiers.
   var perf = { ticks: 0, tickMs: 0, mutations: 0, sourceLoads: 0, smallCovers: 0,
     layoutChanges: 0, refits: 0, paintRecoveries: 0, longTasks: 0, lastAt: Date.now(),

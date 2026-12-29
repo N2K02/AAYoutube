@@ -3336,6 +3336,58 @@ test('a page that takes over from another screen asks for no sound before loud()
   }
 });
 
+test('the new player changes over where the old one is, whether it came early or late', () => {
+  const start = source.indexOf('  A.loud = function () {'), end = source.indexOf('  // Bounded, aggregated counters only', start);
+  assert.ok(start > 0 && end > start);
+  const run = (ahead, { seekMs = 200, rate = 1, stopped = false } = {}) => {
+    let now = 100000, timers = [], listener;
+    class V {
+      constructor(at) { this.at = at; this.since = now; this.speed = rate; this.readyState = 4; this.jumps = 0; }
+      get currentTime() { return this.at + (now - this.since) / 1000 * (now < this.busy ? 0 : this.speed); }
+      set currentTime(t) { this.jumps++; this.at = t; this.since = now; this.busy = now + seekMs; timers.push([now + seekMs, () => { this.since = now; }]); }
+      get seeking() { return now < this.busy; }
+      get playbackRate() { return this.speed; }
+      set playbackRate(r) { this.at = this.currentTime; this.since = now; this.speed = r; }
+    }
+    const page = (v) => {
+      const box = { A: {}, loudNow: null, console: { log() {} }, Date: { now: () => now }, getVideo: () => v,
+        window: { addEventListener: (type, f) => { listener = f; } }, clearTimeout: (t) => { timers = timers.filter((x) => x !== t); },
+        setTimeout: (f, ms) => { const t = [now + ms, f]; timers.push(t); return t; } };
+      vm.runInNewContext(source.slice(start, end), box);
+      return box.A;
+    };
+    const old = new V(60), fresh = new V(60 + ahead), a = page(old), b = page(fresh);
+    old.paused = stopped;
+    const pass = (ms) => { const until = now + ms; for (; now < until; now++) for (const t of timers.filter((x) => x[0] <= now)) { timers.splice(timers.indexOf(t), 1); t[1](); } };
+    let took = 0;
+    for (let wait; (wait = b.meet(a.where())) > 0; took += wait) { assert.ok(took < 9000, 'comes to an end'); pass(wait); }
+    return { apart: Math.abs(fresh.currentTime - old.currentTime), fresh, took, meet: b.meet, a, pass, listener };
+  };
+  for (const ahead of [2.5, 4, 0.03, -0.1, -0.5, -6]) {
+    const r = run(ahead);
+    assert.ok(r.apart < 0.21, ahead + ' s ahead ends ' + r.apart + ' s apart');
+    assert.equal(r.fresh.playbackRate, 1, 'it moves again');
+    assert.ok(r.fresh.jumps <= (ahead < -0.2 ? 2 : 0), 'only one that is late jumps');
+  }
+  const fast = run(4, { rate: 2 });
+  assert.ok(fast.apart < 0.21);
+  assert.equal(fast.fresh.playbackRate, 2, 'the chosen speed comes back');
+  const slow = run(-6, { seekMs: 2000 });
+  assert.ok(slow.apart < 0.21 && slow.fresh.jumps === 2, 'the second jump knows how long one takes');
+  assert.equal(run(4, { stopped: true }).took, 0, 'nothing to wait for');
+  // The app never came back: the video does not stand still for good, and YouTube heard of nothing.
+  const r = run(0);
+  r.fresh.currentTime = r.a.where()[0] + 2;
+  r.pass(300);
+  assert.ok(r.meet(r.a.where()) > 0);
+  assert.equal(r.fresh.playbackRate, 0);
+  let hidden = false;
+  r.listener({ target: r.fresh, stopImmediatePropagation: () => { hidden = true; } });
+  assert.equal(hidden, true);
+  r.pass(4000);
+  assert.equal(r.fresh.playbackRate, 1);
+});
+
 test('after an end the app goes on only when YouTube should have and did not', () => {
   const start = source.indexOf("  var AUTOPLAY_SWITCH = "), end = source.indexOf('  A.cmd = function (c, arg) {', start);
   assert.ok(start > 0 && end > start);

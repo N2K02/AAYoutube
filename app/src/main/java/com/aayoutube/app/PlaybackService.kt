@@ -273,6 +273,9 @@ class PlaybackService : MediaBrowserServiceCompat() {
     private var registrationEpoch = 0
     private var awaitingRegistration = false
     private var recoveringPlayback = false
+    private val positions = PositionClock()
+    /** A hidden page reports its position every ten seconds or so: skips count from where the video really is. */
+    private fun positionNow() = positions.positionMs(snapshot, android.os.SystemClock.elapsedRealtime())
     private val recovery = PlaybackRecovery()
     private val terminalIntent = TerminalTransportIntent()
     /** A binder connection alone is not evidence that the WebView can accept commands. */
@@ -311,6 +314,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
             }
         } else if (message.what == Msg.STATE && !quitRequested && validWebMessage(message)) {
             val fresh = Snap.from(message.data)
+            positions.note(fresh, android.os.SystemClock.elapsedRealtime())
             // A page-originated user Pause is still authoritative, but a
             // transport Pause/Stop clears only after its explicit IPC ACK.
             // Otherwise an old paused snapshot could falsely acknowledge Stop.
@@ -657,12 +661,12 @@ class PlaybackService : MediaBrowserServiceCompat() {
                     recovery.cancel()
                     recoveringPlayback = false
                     send(Msg.PAUSE)
-                    snapshot = snapshot.copy(playing = false, userPaused = true, buffering = false, recovering = false)
+                    snapshot = snapshot.copy(playing = false, userPaused = true, buffering = false, recovering = false, posMs = positionNow())
                     publish(snapshot)
                 }
                 override fun onSkipToNext() {
                     if (Features.current.skipSeeks) {
-                        onSeekTo(VideoFitPolicy.seekTarget(snapshot.posMs, snapshot.durMs, forward = true)); return
+                        onSeekTo(VideoFitPolicy.seekTarget(positionNow(), snapshot.durMs, forward = true)); return
                     }
                     // Native queue is authoritative when it contains the active
                     // video; otherwise the WebView handles the fallback.
@@ -679,10 +683,10 @@ class PlaybackService : MediaBrowserServiceCompat() {
                 }
                 override fun onSkipToPrevious() {
                     if (Features.current.skipSeeks) {
-                        onSeekTo(VideoFitPolicy.seekTarget(snapshot.posMs, snapshot.durMs, forward = false)); return
+                        onSeekTo(VideoFitPolicy.seekTarget(positionNow(), snapshot.durMs, forward = false)); return
                     }
                     val now = android.os.SystemClock.elapsedRealtime()
-                    if (transportSkips.shouldRestartPrevious(snapshot.id, snapshot.posMs, now)) {
+                    if (transportSkips.shouldRestartPrevious(snapshot.id, positionNow(), now)) {
                         AppLog.add("MEDIA", "Previous: restarting current video after 5s")
                         send(Msg.SEEK, Bundle().apply { putLong("ms", 0L) })
                         return
@@ -709,7 +713,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
                     recovery.cancel()
                     recoveringPlayback = false
                     send(Msg.STOP)
-                    snapshot = snapshot.copy(playing = false, userPaused = true, buffering = false, recovering = false)
+                    snapshot = snapshot.copy(playing = false, userPaused = true, buffering = false, recovering = false, posMs = positionNow())
                     publish(snapshot)
                 }
                 override fun onCustomAction(action: String?, extras: Bundle?) {
@@ -723,8 +727,8 @@ class PlaybackService : MediaBrowserServiceCompat() {
                     }
                 }
                 override fun onSeekTo(pos: Long) = send(Msg.SEEK, Bundle().apply { putLong("ms", pos.coerceAtLeast(0L)) })
-                override fun onFastForward() = onSeekTo((snapshot.posMs.coerceAtLeast(0L) + 30_000L).coerceAtMost(snapshot.durMs.takeIf { it > 0 } ?: Long.MAX_VALUE))
-                override fun onRewind() = onSeekTo((snapshot.posMs - 10_000L).coerceAtLeast(0L))
+                override fun onFastForward() = onSeekTo((positionNow().coerceAtLeast(0L) + 30_000L).coerceAtMost(snapshot.durMs.takeIf { it > 0 } ?: Long.MAX_VALUE))
+                override fun onRewind() = onSeekTo((positionNow() - 10_000L).coerceAtLeast(0L))
                 override fun onPlayFromMediaId(mediaId: String?, extras: Bundle?) {
                     transportSkips.clear()
                     when {

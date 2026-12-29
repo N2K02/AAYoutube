@@ -27,9 +27,18 @@ class HandoverPolicyTest {
         assertEquals(60_000, HandoverPolicy.startMs(heard, false))
     }
 
+    @Test fun aPageThatCameTooLateGoesOnWhereTheOldOneStopped() {
+        assertEquals(70_000L, HandoverPolicy.catchUpMs(heard.copy(posMs = 64_000), heard.id, 70_000))
+        assertEquals("near enough", null, HandoverPolicy.catchUpMs(heard.copy(posMs = 69_500), heard.id, 70_000))
+        assertEquals("never back", null, HandoverPolicy.catchUpMs(heard.copy(posMs = 90_000), heard.id, 70_000))
+        assertEquals("another video", null, HandoverPolicy.catchUpMs(heard.copy(posMs = 0), "other", 70_000))
+        assertEquals("met the old one", null, HandoverPolicy.catchUpMs(heard, heard.id, 0))
+    }
+
     @Test fun itEndsWhenTheNewOneIsHeard() {
         assertFalse(HandoverPolicy.arrived(heard.copy(playing = false)))
         assertFalse(HandoverPolicy.arrived(heard.copy(buffering = true)))
+        assertFalse("an ad is not the video", HandoverPolicy.arrived(heard.copy(ad = true)))
         assertTrue(HandoverPolicy.arrived(heard))
         assertTrue("two players never sound together for long", HandoverPolicy.MAX_MS <= 10_000)
     }

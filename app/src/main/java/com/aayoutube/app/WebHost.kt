@@ -885,7 +885,7 @@ object WebHost {
 
     private fun recreateRenderer(context: Context, target: Int, reason: String) {
         val previous = web ?: return
-        val state = snapshot.value
+        val state = snapshot.value.let { it.copy(posMs = positionNow(it)) }
         val oldDisplay = webDisplayId
         val url = previous.url?.takeIf { it.startsWith("https://") } ?: lastUrl ?: home()
         val uri = runCatching { Uri.parse(url) }.getOrNull()
@@ -919,7 +919,7 @@ object WebHost {
         webGeneration++
         runCatching { scriptHandler?.remove() }
         scriptHandler = null
-        if (overlap) handover.begin(previous)
+        if (overlap) handover.begin(previous, state.id)
         if (!overlap) {
             (previous.parent as? ViewGroup)?.removeView(previous)
             previous.stopLoading()
@@ -1105,7 +1105,7 @@ object WebHost {
             userPausedAt = SystemClock.elapsedRealtime()
             unexpectedPauseRecoveryUntil = 0L
             if (snapshot.value.id.isNotBlank())
-                publish(snapshot.value.copy(playing = false, buffering = false, userPaused = true))
+                publish(snapshot.value.copy(playing = false, buffering = false, userPaused = true, posMs = positionNow()))
         } else if (name == "play") {
             playbackWanted = true
             snapshot.value = snapshot.value.copy(userPaused = false)
@@ -1155,6 +1155,10 @@ object WebHost {
     /** Sign-out: selection dedupe must not carry over from the old session. */
     fun resetSelectionGuards() = openDeduper.reset()
 
+    private val positions = PositionClock()
+    /** Where the video is, also between two reports of a hidden page. */
+    internal fun positionNow(s: Snap = snapshot.value): Long = positions.positionMs(s, SystemClock.elapsedRealtime())
+
     /** Seek the single shared player (phone remote, car, media session). */
     fun seekTo(positionMs: Long) {
         if (sessionClearing) return
@@ -1162,6 +1166,7 @@ object WebHost {
         if (s.id.isBlank() || s.live || s.durMs <= 0L) return
         val target = positionMs.coerceIn(0L, s.durMs)
         cmd("seek", (target / 1000.0).toString())
+        handover.leftAtMs = 0L
         snapshot.value = s.copy(posMs = target)
         PhoneMirror.onExplicitTransport()
     }
@@ -1944,8 +1949,9 @@ object WebHost {
         // it causes sound interruptions and extra OPEN -> page load loops.
         if (web != null && snapshot.value.id == id && isOnWatchPage()) {
             AppLog.add("LINK", "Reusing current video instead of reloading")
-            val currentSec = snapshot.value.posMs.coerceAtLeast(0L) / 1000
-            if (startSec > 0 && kotlin.math.abs(startSec - currentSec) > 4)
+            // The asker may know no more than the last report, which can be ten seconds old.
+            val known = listOf(snapshot.value.posMs, positionNow()).map { it.coerceAtLeast(0L) / 1000 }
+            if (startSec > 0 && known.none { kotlin.math.abs(startSec - it) <= 4 })
                 cmd("seek", startSec.toString())
             if (!snapshot.value.playing) autoPlay()
             return
@@ -2086,8 +2092,16 @@ object WebHost {
             qualityReloadUntil = if (!s.playing && !s.userPaused && !s.ended &&
                 s.id.isNotBlank() && qualityReloadMs > 0L)
                 SystemClock.elapsedRealtime() + qualityReloadMs else 0L
-            if (handover.active && HandoverPolicy.arrived(s)) handover.end("the new one plays")
+            positions.note(s, SystemClock.elapsedRealtime())
             publish(s)
+            if (HandoverPolicy.arrived(s)) {
+                if (handover.active) web?.let { handover.meet(it) }
+                else HandoverPolicy.catchUpMs(s, handover.leftId, handover.leftAtMs)?.let {
+                    AppLog.add("PLAY", "The new player goes on where the old one stopped: ${it - s.posMs} ms on")
+                    seekTo(it)
+                }
+                if (!handover.active) handover.leftAtMs = 0L
+            }
         }
     }
 
@@ -2362,7 +2376,7 @@ object WebHost {
         // Yield foreground playback immediately, even if Chromium has not yet
         // delivered its asynchronous pause event. Preserve playbackWanted so
         // the other-media watcher can resume after the focus handoff.
-        publish(snapshot.value.copy(playing = false, buffering = false, userPaused = false))
+        publish(snapshot.value.copy(playing = false, buffering = false, userPaused = false, posMs = positionNow()))
     }
 
     // No CPU wake lock while held: Android wakes us when the other app's player
@@ -2726,7 +2740,7 @@ object WebHost {
             val now = SystemClock.elapsedRealtime()
             rendererCrashCount = if (now - lastRendererCrashAt <= 15_000L) rendererCrashCount + 1 else 1
             lastRendererCrashAt = now
-            val before = snapshot.value
+            val before = snapshot.value.let { it.copy(posMs = positionNow(it)) }
             val mayResume = rendererCrashCount <= 2 && (before.playing || playbackWanted) &&
                 !before.userPaused && before.id.isNotBlank()
             // Stop retaining a phantom recovery intent after the renderer crash
