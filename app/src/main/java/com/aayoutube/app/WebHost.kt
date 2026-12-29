@@ -2173,6 +2173,8 @@ object WebHost {
         main.removeCallbacks(droppedResume)
         main.removeCallbacks(droppedResumeJudge)
         main.postDelayed(droppedResume, OtherMediaHoldPolicy.SETTLE_MS)
+        main.removeCallbacks(showOthers)
+        main.postDelayed(showOthers, OtherMediaHoldPolicy.SELF_SILENCE_MS)
     }
 
     /** Only our own attempts count, not the pauses: another app's short videos cause many of those. */
@@ -2194,6 +2196,8 @@ object WebHost {
     private fun cancelOtherMediaWork(reason: String) {
         qualityReloadUntil = 0L
         main.removeCallbacks(droppedResume)
+        main.removeCallbacks(showOthers)
+        othersHeard = false
         main.removeCallbacks(droppedResumeJudge)
         endOtherMediaHold(reason)
         unregisterOtherMediaWatch() // idempotent: also clears a stray timed wake lock
@@ -2248,6 +2252,19 @@ object WebHost {
         }
     }
 
+    /**
+     * Whether to wait for another app or to play on is decided after [OtherMediaHoldPolicy.SETTLE_MS].
+     * The notification need not show a loading sign that long: what is heard already is not ours.
+     */
+    private var othersHeard = false
+    private val showOthers: Runnable = Runnable {
+        val s = snapshot.value
+        if (s.recovering && !s.playing && !s.buffering && otherMediaHeldSince == 0L && otherMediaActive()) {
+            othersHeard = true
+            publish(s)
+        }
+    }
+
     private val droppedResume: Runnable = Runnable {
         val s = snapshot.value
         if (s.playing || s.buffering || !playbackWanted || s.userPaused || s.ended || s.id.isBlank()) return@Runnable
@@ -2273,6 +2290,7 @@ object WebHost {
             return@Runnable
         }
         val active = otherMediaActive()
+        othersHeard = false
         AppLog.add("FOCUS", "Native recovery decision: external audio or residual output=$active")
         if (active) startOtherMediaHold("native resume") else if (mayResumeAgain()) autoPlay()
     }
@@ -2330,6 +2348,7 @@ object WebHost {
     internal fun startOtherMediaHold(reason: String) {
         if (otherMediaHeldSince != 0L || !playbackWanted) return
         otherMediaHeldSince = SystemClock.elapsedRealtime()
+        othersHeard = false
         otherMediaQuietSince = 0L
         otherMediaCallbackPending = false
         otherMediaQuietFromCallback = false
@@ -2491,9 +2510,10 @@ object WebHost {
                 giveUp = incoming.userPaused || incoming.ended || incoming.id.isBlank())
         // Keep foreground media priority while the active watchdog retries a
         // spontaneous pause. Never preserve this for explicit Pause or ending.
+        if (incoming.playing || incoming.buffering || incoming.userPaused || incoming.id != previous.id) othersHeard = false
         val s = incoming.copy(recovering = !incoming.playing && !incoming.userPaused &&
             !incoming.ended && incoming.id.isNotBlank() && keepRecovering(),
-            advancing = nextVideo.active, held = otherMediaHeldSince != 0L && !incoming.playing)
+            advancing = nextVideo.active, held = otherMediaHeldSince != 0L && !incoming.playing, yielding = othersHeard)
         resumeIfDropped(previous, s)
         ensurePlaybackService(previous, s)
         val key = "${s.id}|${s.playing}|${s.buffering}|${s.ad}|${s.ended}|${s.live}|${s.rate}"

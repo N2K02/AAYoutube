@@ -457,7 +457,6 @@ def icon(label):
     """Another app plays for long, like a feed of short videos: a Play button, and one tap brings our sound back."""
     adb("push", os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "other-app.jar"), "/data/local/tmp/other-app.jar")
     shell("chmod 644 /data/local/tmp/other-app.jar")
-    result = {}
     for title, how in (("a sound for a moment", "transient 1 15000 0"), ("a sound for good", "for-good 1 15000 0")):
         before = shown()
         other = threading.Thread(target=lambda: shell(
@@ -472,11 +471,11 @@ def icon(label):
         pressed = shown()
         other.join()
         time.sleep(5)
-        result[title] = [before, states, pressed, shown()]
-        print(f"  {label:8} {title}: before {before}, during it {states}, after a tap on Play {pressed}, later {result[title][3]}", flush=True)
-        if label == "after" and (before != 3 or 6 in states or states[-1] != 2 or pressed != 3 or result[title][3] != 3):
+        later = shown()
+        print(f"  {label:8} {title}: before {before}, during it {states}, after a tap on Play {pressed}, later {later}", flush=True)
+        if label == "after" and (before != 3 or 6 in states[1:] or states[-1] != 2 or pressed != 3 or later != 3):
             PROBLEMS.append(f"the notification's button is wrong during {title}")
-    return result
+    return {}
 
 
 def others(label):

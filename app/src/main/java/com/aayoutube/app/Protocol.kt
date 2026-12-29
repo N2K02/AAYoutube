@@ -59,6 +59,8 @@ data class Snap(
     val recovering: Boolean = false,
     /** Paused because another app plays media: keep foreground, but no CPU wake lock. */
     val held: Boolean = false,
+    /** Paused, and another app is heard already: shown like [held], while the app still makes sure of it. */
+    val yielding: Boolean = false,
     val buffering: Boolean = false,
     val ended: Boolean = false,
     /** What the page expects after an end, see [NextVideoPolicy]. Only the player's own process needs it. */
@@ -90,6 +92,7 @@ data class Snap(
         putBoolean("userPaused", userPaused)
         putBoolean("recovering", recovering)
         putBoolean("held", held)
+        putBoolean("yielding", yielding)
         putBoolean("buffering", buffering)
         putBoolean("ended", ended)
         putBoolean("advancing", advancing)
@@ -122,6 +125,7 @@ data class Snap(
                 userPaused = b.getBoolean("userPaused"),
                 recovering = b.getBoolean("recovering"),
                 held = b.getBoolean("held"),
+                yielding = b.getBoolean("yielding"),
                 buffering = b.getBoolean("buffering"),
                 ended = b.getBoolean("ended"),
                 advancing = b.getBoolean("advancing"),

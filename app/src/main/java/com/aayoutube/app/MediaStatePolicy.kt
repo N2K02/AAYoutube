@@ -7,7 +7,7 @@ internal object MediaStatePolicy {
     fun stateOf(s: Snap): Int = when {
         s.playing -> PlaybackStateCompat.STATE_PLAYING
         // Another app plays: nothing loads here. Play is what a tap does, and it takes the sound back.
-        s.held -> PlaybackStateCompat.STATE_PAUSED
+        s.held || s.yielding -> PlaybackStateCompat.STATE_PAUSED
         s.buffering || s.recovering || s.betweenVideos -> PlaybackStateCompat.STATE_BUFFERING
         s.ended -> PlaybackStateCompat.STATE_STOPPED
         s.id.isNotEmpty() -> PlaybackStateCompat.STATE_PAUSED
