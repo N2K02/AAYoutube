@@ -257,6 +257,7 @@ GROUPS = {
     "screen": [nothing, screen_off, screen_on_locked, unlock, quick_screen, other_app, off_behind_other_app],
     "home": [nothing, go_home, return_from_home, quick_switches, network_change, mini_player],
     "next": [nothing, next_video_unseen, return_from_home, leave_while_starting, return_from_home],
+    "call": [nothing],
     "floating": [nothing, floating, floating_screen_off, floating_back],
 }
 # The unseen video is decoded no more by the end of these.
@@ -286,12 +287,21 @@ def call(label):
     time.sleep(6)
     adb("emu", "gsm", "cancel", "5551234")
     ended = time.time()
-    while time.time() - ended < 30 and not playing():
+    # Android itself needs a while to let go of the sound after a call: that part is not the app's.
+    free = None
+    while time.time() - ended < 30:
+        if free is None and "Phone_Ring_And_Calls" not in shell("dumpsys audio | sed -n '/Audio Focus stack/,/^$/p'", check=False) \
+                and "mode (internal) = MODE_NORMAL" in shell("dumpsys audio", check=False):
+            free = time.time() - ended
+        if free is not None and playing():
+            break
         time.sleep(0.3)
     back = time.time() - ended
     time.sleep(8)
     gaps = recording.gaps()
-    print(f"  {label:8} call for 6 s: playing again {back:.1f} s after it; silent stretches {gaps} {recording.stalls}", flush=True)
+    if free is None or back - free > 5:
+        print(shell("dumpsys audio | grep -iE 'mode|focus' | tail -40; dumpsys telecom | grep -iE 'state|TC@' | tail -25", check=False))
+    print(f"  {label:8} call for 6 s: Android gives the sound back after {free if free is None else round(free, 1)} s, playing again after {back:.1f} s; silent stretches {gaps} {recording.stalls}", flush=True)
     return gaps
 
 
@@ -328,7 +338,7 @@ def use(label, apk):
                 if step is nothing:
                     explain_silence()
                     raise CheckFailed("nothing can be measured without a tone")
-        if name == "next":
+        if name == "call":
             result["call"] = call(label)
     print(shell("logcat -d | grep -E 'CHECK|AAYouTube-(POWER|PLAYBACK|PLAY|FOCUS|JS|VIEW)' | tail -400", check=False, timeout=60))
     return result
