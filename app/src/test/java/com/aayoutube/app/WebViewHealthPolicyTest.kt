@@ -89,8 +89,32 @@ class WebViewHealthPolicyTest {
         val screens = File(dir, "java/com/aayoutube/app/Screens.kt").readText()
         assertTrue(screens.contains("if (webView.needsAction) WebViewHealthCard(webView)"))
         assertTrue(screens.contains("WebViewHealthCard(remember { WebViewHealth.report(context) })"))
-        assertTrue(screens.contains("WebViewHealth.openStore(context)"))
+        assertTrue(screens.contains("WebViewHealth.act(context, report)"))
         val manifest = File(dir, "AndroidManifest.xml").readText()
         assertTrue(manifest.contains("<package android:name=\"com.google.android.webview\" />"))
+    }
+
+    @Test fun aHuaweiPhoneIsNotSentToGooglesWebView() {
+        val huawei = input(pkg = "com.huawei.webview", version = "15.0.4.326", daysAgo = 900)
+        val r = WebViewHealthPolicy.evaluate(huawei.copy(userAgent = "Mozilla/5.0 (Linux; Android 12) Chrome/114.0.5735.196 Mobile Safari/537.36"))
+        assertEquals("the engine's version, not the maker's number", 114, r.major)
+        assertEquals("nothing newer exists for it, so no warning", Status.OK, r.status)
+        assertFalse(r.needsAction)
+        assertTrue(WebViewHealthPolicy.headline(r).contains("114"))
+        assertFalse(WebViewHealthPolicy.detail(r).contains("Play Store"))
+        assertEquals("Choose WebView", WebViewHealthPolicy.action(r))
+        val old = WebViewHealthPolicy.evaluate(huawei.copy(userAgent = "Chrome/99.0.4844.88"))
+        assertEquals(Status.TOO_OLD, old.status)
+        assertTrue(old.needsAction)
+        assertFalse(WebViewHealthPolicy.detail(old).contains("Play Store"))
+    }
+
+    @Test fun googlesOwnWebViewsStillAskForTheUpdate() {
+        for (pkg in listOf("com.google.android.webview", "com.google.android.webview.beta", "com.android.chrome", "com.android.webview")) {
+            val r = WebViewHealthPolicy.evaluate(input(pkg = pkg, version = "114.0.1"))
+            assertFalse(r.maker)
+            assertEquals(Status.TOO_OLD, r.status)
+            assertEquals("Update WebView", WebViewHealthPolicy.action(r))
+        }
     }
 }

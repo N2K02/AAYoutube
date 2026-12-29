@@ -1285,7 +1285,7 @@ fun UpdatePage() {
 
 // ---------------------------------------------------------------------------- info
 
-/** WebView status with an "Update WebView" button (stable Google WebView in the Play Store). */
+/** WebView status with a button: the stable Google WebView in the store, or the phone's own choice of WebViews. */
 @Composable
 private fun WebViewHealthCard(report: WebViewHealthPolicy.Report) {
     val context = LocalContext.current
@@ -1309,8 +1309,8 @@ private fun WebViewHealthCard(report: WebViewHealthPolicy.Report) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (warn) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            androidx.compose.material3.FilledTonalButton(onClick = { WebViewHealth.openStore(context) }) {
-                Text("Update WebView")
+            androidx.compose.material3.FilledTonalButton(onClick = { WebViewHealth.act(context, report) }) {
+                Text(WebViewHealthPolicy.action(report))
             }
         }
     }
