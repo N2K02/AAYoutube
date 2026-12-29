@@ -22,6 +22,24 @@ class UnseenVideoPolicyTest {
         assertFalse(UnseenVideoPolicy.mayTry(3, 60 * 60_000))
     }
 
+    @Test fun oneAttemptAtATimeAndAnUnfinishedOneBlocksNothingForLong() {
+        assertTrue(UnseenVideoPolicy.mayStart(unseen = false, busySinceMs = 0, nowMs = 100_000))
+        assertFalse(UnseenVideoPolicy.mayStart(unseen = false, busySinceMs = 97_000, nowMs = 100_000))
+        assertTrue(UnseenVideoPolicy.mayStart(unseen = false, busySinceMs = 60_000, nowMs = 100_000))
+        assertFalse(UnseenVideoPolicy.mayStart(unseen = true, busySinceMs = 0, nowMs = 100_000))
+        assertTrue("its own polling ends first", UnseenVideoPolicy.RELOAD_POLL_MS * UnseenVideoPolicy.RELOAD_POLLS < 30_000L)
+    }
+
+    @Test fun aVideoThatWasPausedOrLoadingIsTriedAgainWhenItPlays() {
+        val host = listOf("src/main", "app/src/main").map { java.io.File(it, "java/com/aayoutube/app/WebHost.kt") }
+            .first { it.isFile }.readText()
+        val publish = host.substringAfter("private fun publish(incoming: Snap) {").substringBefore("\n    }\n")
+        assertTrue(publish.contains("if (s.playing) unseenVideo.refresh()"))
+        assertTrue(publish.contains("else if (unexpectedlySilent()) unseenVideo.onSilence(::unexpectedlySilent)"))
+        // Each report used to restart the 15 s probe, so with a report every 10 s it never ran.
+        assertTrue(host.contains("if (needed == probing) return"))
+    }
+
     @Test fun decodedPicturesTellWhetherTheDecoderStopped() {
         assertFalse(UnseenVideoPolicy.stillDecoding(539, 539))
         assertFalse(UnseenVideoPolicy.stillDecoding(539, 541)) // the last ones on their way

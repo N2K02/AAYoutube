@@ -14,8 +14,9 @@ internal object UnseenVideoPolicy {
     /** Chromium stops the decoder 10 s after the page was hidden. */
     const val DECODER_STOP_MS = 14_000L
     const val DECODER_WATCH_MS = 4_000L
-    /** Playing, but reported as not playing: a new stream needs a moment before it counts as silence. */
-    const val SILENCE_MS = 4_000L
+    /** A new stream needs a moment, and a call or another app's sound is recognised within four seconds. */
+    const val SILENCE_MS = 6_000L
+    private const val STUCK_MS = 30_000L
     private const val MAX_FAILURES = 3
     private const val RETRY_MS = 5 * 60_000L
 
@@ -25,6 +26,10 @@ internal object UnseenVideoPolicy {
     /** One failure can be a coincidence (another app's sound, a lost connection), three are not. */
     fun mayTry(failures: Int, sinceLastFailureMs: Long): Boolean =
         failures == 0 || (failures < MAX_FAILURES && sinceLastFailureMs >= RETRY_MS)
+
+    /** One attempt at a time. One that never came to an end (a page that went away) blocks nothing for long. */
+    fun mayStart(unseen: Boolean, busySinceMs: Long, nowMs: Long): Boolean =
+        !unseen && (busySinceMs == 0L || nowMs - busySinceMs > STUCK_MS)
 
     /** Decoded pictures counted twice, [DECODER_WATCH_MS] apart. A smaller count is a new stream. */
     fun stillDecoding(before: Long, after: Long): Boolean = before >= 0L && after - before > 8L
@@ -38,7 +43,7 @@ internal object UnseenVideoPolicy {
  * the page plays on at once.
  *
  * Chromium decides this when the page is hidden. A stream that starts later, on a page that is
- * hidden already (the next video, the 144p saver), is decoded for good. The page reports it, the
+ * hidden already (the next video, a stream YouTube loads again), is decoded for good. The page reports it, the
  * picture is given back while it loads, and the same steps follow when it plays.
  *
  * Every step is logged as "Unseen video: ...", and the PERF lines carry [state].
@@ -58,18 +63,19 @@ internal class UnseenVideo(
     private var failedAt = 0L
     private var failedFor: BackgroundWebView? = null
     private var step = 0
-    private var waiting = false
+    private var busySince = 0L
     private var polls = 0
-    private val start = Runnable { waiting = false; begin() }
+    private val start = Runnable { begin() }
 
-    /** Call on every change of screen, window or car, and now and then while playing. */
+    /** Call on every change of screen, window or car, and on every report that the video plays. */
     fun refresh() {
         val w = view() ?: return
         if (!allowed()) {
             cancel()
             w.unseen = false
             state = "seen"
-        } else if (!w.unseen && !waiting && mayTry(w)) {
+        } else if (UnseenVideoPolicy.mayStart(w.unseen, busySince, SystemClock.elapsedRealtime()) && mayTry(w)) {
+            cancel()
             schedule(UnseenVideoPolicy.SETTLE_MS, 0)
         }
     }
@@ -94,9 +100,6 @@ internal class UnseenVideo(
         }, UnseenVideoPolicy.SILENCE_MS)
     }
 
-    /** False: the page falls back to its 144p saver, which reloads the playing stream. */
-    fun usable(): Boolean = view()?.let { failedFor !== it || failures == 0 } ?: true
-
     private fun mayTry(w: BackgroundWebView): Boolean {
         if (failedFor !== w) failures = 0
         return UnseenVideoPolicy.mayTry(failures, SystemClock.elapsedRealtime() - failedAt)
@@ -104,13 +107,13 @@ internal class UnseenVideo(
 
     private fun cancel() {
         step++
-        waiting = false
+        busySince = 0L
         main.removeCallbacks(start)
     }
 
     private fun schedule(delayMs: Long, retries: Int) {
         polls = retries
-        waiting = true
+        busySince = SystemClock.elapsedRealtime()
         main.postDelayed(start, delayMs)
     }
 
@@ -126,15 +129,17 @@ internal class UnseenVideo(
         ask("unseenReady") { ready ->
             if (ready != "ok") {
                 state = "not hidden: $ready"
+                busySince = 0L // the next report that it plays starts over
                 if (polls > 0) schedule(UnseenVideoPolicy.RELOAD_POLL_MS, polls - 1)
                 return@ask
             }
             w.tapUnseenPage()
             later(UnseenVideoPolicy.TAP_MS) {
                 ask("unseenGo") { go ->
-                    if (go == "not playing") { state = "not hidden: $go"; return@ask }
+                    if (go == "not playing") { state = "not hidden: $go"; busySince = 0L; return@ask }
                     if (go != "ok") { fail(w, go); return@ask }
                     w.unseen = true
+                    busySince = 0L
                     later(UnseenVideoPolicy.PROOF_MS) {
                         ask("unseenWorks") { works ->
                             if (works == "ok") {

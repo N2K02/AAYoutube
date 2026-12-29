@@ -298,9 +298,7 @@
   /* The app is about to tell the browser that nobody sees the page, so that it stops decoding the
    * video (UnseenVideo.kt). The browser pauses the video then, and only a play that follows a tap
    * goes on. The app's own tap lands on the page's hidden content; nothing on the page may react. */
-  var unseenTapUntil = 0, unseenPlayUntil = 0, unseenFrom = null;
-  // While the app can stop the decoder there is no reason to reload a playing stream in the background.
-  var unseenOk = false;
+  var unseenTapUntil = 0, unseenPlayUntil = 0, unseenQuietUntil = 0, unseenSince = 0, unseenFrom = null;
   ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'mousemove', 'mousedown', 'mouseup', 'click'].forEach(function (type) {
     window.addEventListener(type, function (e) {
       if (Date.now() < unseenTapUntil) e.stopImmediatePropagation();
@@ -313,9 +311,7 @@
     console.log('[aay] sound goes on without the picture');
     var p = v.play();
     if (p && p.catch) p.catch(function () {});
-    // YouTube took the browser's pause for a real one. Left like that it pauses the video four times
-    // a second, and its next stream (another quality, the next video) waits for a play that never comes.
-    later(function () { syncPlayerState(true); }, 300);
+    later(function () { syncPlayerState(true); }, 300); // only if YouTube noticed all the same
   }
   // The browser pauses while it tells the page that it is hidden; the pause event comes later. Every
   // millisecond in between is silence, so look right then. Timers are too slow on a hidden page.
@@ -329,7 +325,22 @@
     channel.port2.postMessage(0);
     soundGoesOn();
   }, true);
-  window.addEventListener('pause', function (e) { if (e.target === getVideo()) soundGoesOn(); }, true);
+  // Neither YouTube nor the rest of this script hears of the browser's pause and our play. YouTube took
+  // the pause for a real one: it then paused the video at every tick, left its next stream silent, and
+  // came back with a loading sign over a playing video. A video that stays paused is reported as usual.
+  ['pause', 'play', 'playing', 'waiting'].forEach(function (type) {
+    window.addEventListener(type, function (e) {
+      var v = e.target;
+      if (Date.now() >= unseenQuietUntil || v !== getVideo()) return;
+      if (type === 'pause') soundGoesOn();
+      if (v.paused || v.ended) return;
+      e.stopImmediatePropagation();
+      if (type === 'playing' && unseenSince) {
+        console.log('[aay] sound went on after ' + (Date.now() - unseenSince) + ' ms');
+        unseenSince = 0;
+      }
+    }, true);
+  });
   // Our own quality change reloads the stream, and a player that thinks it is paused leaves it silent.
   window.addEventListener('canplay', function (e) {
     var v = e.target;
@@ -361,7 +372,8 @@
     var v = getVideo();
     if (!A.isBg || !v || v.paused) return 'not playing';
     if (!(navigator.userActivation && navigator.userActivation.isActive)) return 'tap not counted';
-    unseenPlayUntil = Date.now() + 2000;
+    unseenSince = Date.now();
+    unseenPlayUntil = unseenQuietUntil = unseenSince + 2000;
     unseenFrom = { src: v.currentSrc, at: v.currentTime };
     return 'ok';
   };
@@ -376,8 +388,7 @@
     try { return v.getVideoPlaybackQuality().totalVideoFrames; } catch (e) { return -1; }
   };
   A.unseenFailed = function () {
-    unseenOk = false;
-    armBgSaverTimer();
+    unseenPlayUntil = unseenQuietUntil = 0;
     var v = getVideo();
     if (v && v.paused && !v.ended && !bgWatch.explicitPause && !bgWatch.held && bgWatch.wanted) {
       var p = v.play();
@@ -460,6 +471,8 @@
     var active = !BROWSE && !A.audioOnly && !isAd() && !!v && !v.ended && /^\/(watch|live\/)/.test(location.pathname);
     root.classList.toggle('aay-center-transport', active);
     root.classList.toggle('aay-center-playing', active && !v.paused);
+    // It has data and moves on: no loading sign, whatever YouTube's player still believes.
+    root.classList.toggle('aay-center-steady', active && !v.paused && !v.seeking && v.readyState >= 3);
     // Reconcile replacement nodes as YouTube rebuilds the player during a resize.
     var next = [];
     if (active) {
@@ -601,6 +614,9 @@
         // No visible icon to repair in background/audio-only mode; an already paused element
         // cannot need a Play-state repair. Real resume is handled by the bounded watchdog.
         if (!this.paused && !A.audioOnly && (!A.isBg || A.inPip || A.isCar)) scheduleStateRepair(400);
+        // Again and again in the background: YouTube believes the video is paused. Its work for every
+        // one of these calls costs battery, and its next stream would stay silent.
+        else if (A.backgroundAudioMode && pauseStorm.count >= 8) scheduleStateRepair(400);
         // Some YouTube builds request hundreds of pauses during a PiP resize.
         // Capturing an Error stack on every intercepted call causes real UI jank.
         if (ignored <= 2 || ignored % 250 === 0) {
@@ -1236,7 +1252,8 @@
       'html.aay-center-transport .aay-center-relative {position:relative!important;}' +
       'html.aay-center-transport .aay-center-control > * {visibility:hidden!important;}' +
       'html.aay-center-transport .aay-center-control::after {content:"";display:block;position:absolute;left:50%;top:50%;width:44%;height:52%;transform:translate(-50%,-50%);pointer-events:none;box-sizing:border-box;background:white;clip-path:polygon(16% 0,100% 50%,16% 100%);}' +
-      'html.aay-center-transport.aay-center-playing .aay-center-control::after {clip-path:none;background:linear-gradient(to right,white 0%,white 34%,transparent 34%,transparent 66%,white 66%,white 100%);}';
+      'html.aay-center-transport.aay-center-playing .aay-center-control::after {clip-path:none;background:linear-gradient(to right,white 0%,white 34%,transparent 34%,transparent 66%,white 66%,white 100%);}' +
+      'html.aay-center-steady :is(#player-container-id,#player,#movie_player,.html5-video-player,ytm-custom-control) :is([class*="spinner" i],ytm-spinner){visibility:hidden!important;}';
     applyVideoFit();
     // Hide promos must control the app-install banners as well as upsell dialogs.
     if (CFG.hidePromos) css += CSS_OPEN_APP;
@@ -1633,14 +1650,42 @@
         Date.now() <= userPauseEligibleUntil || isAd()) return;
     var st;
     try { st = p.getPlayerState(); } catch (e) { return; }
-    if (st !== 2) return; // 2 = paused
+    if (st !== 2 && st !== 3) return; // 2 = paused, 3 = loading
     var now = Date.now();
     if (!transitionRepair && now - stateFixAt < 12000) return; // normal watchdog cooldown
     stateFixAt = now;
+    if (st === 3) { clearStaleLoading(v, p); return; }
     try {
       p.playVideo();
       console.log('[aay] reconciled stale player Play icon');
     } catch (e) {}
+  }
+  // YouTube still shows its loading sign, but the video has data and moves on. The element is right:
+  // tell YouTube's player that it plays, and only if that is not enough, ask it to play.
+  function clearStaleLoading(v, p) {
+    var at = v.currentTime;
+    function stale() {
+      try { return v === getVideo() && !v.paused && !v.ended && !v.seeking && v.readyState >= 3 && v.currentTime > at &&
+        p.getPlayerState() === 3; } catch (e) { return false; }
+    }
+    later(function () {
+      if (!stale()) return;
+      console.log('[aay] cleared a stale loading sign');
+      try { v.dispatchEvent(new Event('playing')); } catch (e) {}
+      later(function () { if (stale()) p.playVideo(); }, 400);
+    }, 400);
+  }
+  // Back on the screen, from wherever: YouTube's button must show what the video really does.
+  var returnChecks = 0;
+  function checkAfterReturn() {
+    var serial = ++returnChecks;
+    [300, 1300, 3000].forEach(function (ms) {
+      later(function () {
+        if (serial !== returnChecks || A.isBg) return;
+        updateCenterTransport(getVideo());
+        syncPlayerState(true);
+      }, ms);
+    });
   }
   // Never toggle video opacity as a repaint workaround. On Android that can
   // promote/demote Chromium's hardware video overlay and leave a black Surface.
@@ -3059,6 +3104,7 @@
     if (on) {
       later(function () { var w = getVideo(); if (w) console.log('[aay] pip after layout: ' + videoInfo(w).text); }, 1500);
     }
+    checkAfterReturn();
     A.setBg(A.isBg);
   };
 
@@ -3089,8 +3135,8 @@
    *    keep decoding 720p at full frame rate behind other apps (~100% CPU measured);
    *  - never in PiP, the mini player, on the car screen, during an ad or on a live stream;
    *  - the saved quality comes back the moment the app is visible again;
-   *  - only for videos that start in the background, and only on mobile data, while the app can
-   *    stop the decoder instead (unseenOk): changing a playing stream interrupts the sound;
+   *  - only for videos that start in the background, and only on mobile data: the decoder is stopped
+   *    anyway (UnseenVideo.kt), and another quality for a playing stream interrupts the sound;
    *  - circuit breaker: if audio stalls after the switch, go back to the saved
    *    quality and do not try again in this session. */
   var BG_SAVER_DELAY = 60000, BG_SAVER_SCREEN_OFF_DELAY = 20000, BG_SAVER_QUALITY = 'tiny';
@@ -3108,7 +3154,7 @@
     if ((A.audioOnly && !A.backgroundAudioMode) || !A.isBg || A.isCar || A.inPip || (A.isMini && !A.backgroundAudioMode) || CFG.backgroundPlay === false) return false;
     if (bgSaver.broken || !bgSaver.since || (!bgSaver.armed && Date.now() - bgSaver.since < bgSaverDelay())) return false;
     if (isAd()) return false;
-    if (unseenOk && !CFG.metered) return false; // nothing decodes the video: 144p would only save data
+    if (!CFG.metered) return false; // nothing decodes the video: 144p would only save data
     var v = getVideo();
     if (!v || !isFinite(v.duration)) return false; // never on live streams
     if (!bgSaver.armed) { bgSaver.armed = true; bgSaver.switchedAt = Date.now(); bgSaver.pos = -1; }
@@ -3369,10 +3415,9 @@
     var qualityId = qualityVideoId();
     var key = qualityId + ':' + low + '-' + high;
     if (qualityApply.player === p && qualityApply.key === key) return;
-    // Another quality is another stream, with a gap in the sound. In the background it waits for the next video.
-    if (unseenOk && A.isBg && !A.inPip && !A.isCar && qualityId &&
-        qualityApply.player === p && qualityApply.last.indexOf(qualityId + ':') === 0) return;
     var activeVideo = getVideo();
+    // Another quality is another stream, with a gap in the sound. In the background it waits for the next video.
+    if (A.isBg && !A.inPip && !A.isCar && activeVideo && activeVideo.currentTime > 0.5) return;
     // Any automatic tier change on a playing video swaps YouTube's source: the brief pause and
     // our own audio tail must not pass for another app's media (mini player, full, background).
     if (qualityId && qualityApply.last.indexOf(qualityId + ':') === 0 &&
@@ -3594,11 +3639,19 @@
       applyPreferredQuality();
     }, Math.max(0, bgSaverDelay() - (Date.now() - bgSaver.since)) + 500);
   }
-  A.setBg = function (on, screenOff, decoderStops) {
+  A.setBg = function (on, screenOff) {
     var wasBg = A.isBg;
-    if (typeof decoderStops === 'boolean') unseenOk = decoderStops;
     A.isBg = !!on;
-    if (!A.isBg && wasBg) startPhoneReturn();
+    if (!A.isBg && wasBg) {
+      startPhoneReturn();
+      checkAfterReturn();
+      // The time in the background is not time spent looking at the mini player.
+      if (A.isMini && miniSized.since && !miniSized.active) {
+        miniSized.since = Date.now();
+        clearTimeout(miniSized.timer);
+        miniSized.timer = setTimeout(miniSizeTimerFired, MINI_SIZE_SETTLE_MS);
+      }
+    }
     if (A.isBg) phoneReturn = null;
     if (A.isBg && !wasBg) {
       bgSaver.since = Date.now();

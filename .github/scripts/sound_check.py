@@ -9,6 +9,7 @@ import array
 import json
 import math
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -100,6 +101,9 @@ class Recording:
         self.missing = int((seconds - len(samples) / RATE) * 1000)
         self.loudest = max(samples, default=0)
         return silent_stretches(samples)
+
+
+PROBLEMS = []
 
 
 def explain_silence():
@@ -241,9 +245,22 @@ def floating_back():
     time.sleep(8)
 
 
-FIRST = [nothing, screen_off, screen_on_locked, unlock, go_home, return_from_home, other_app, off_behind_other_app,
-         quick_switches, quick_screen, network_change, mini_player, next_video_unseen, return_from_home]
-FLOATING = [nothing, floating, floating_screen_off, floating_back]
+def leave_while_starting():
+    """The next video has not played yet when the app is left."""
+    key("MEDIA_NEXT")
+    time.sleep(0.2)
+    home()
+    time.sleep(30)
+
+
+GROUPS = {
+    "screen": [nothing, screen_off, screen_on_locked, unlock, quick_screen, other_app, off_behind_other_app],
+    "home": [nothing, go_home, return_from_home, quick_switches, network_change, mini_player],
+    "next": [nothing, next_video_unseen, return_from_home, leave_while_starting, return_from_home],
+    "floating": [nothing, floating, floating_screen_off, floating_back],
+}
+# The unseen video is decoded no more by the end of these.
+STOPS = [screen_off, go_home, next_video_unseen, leave_while_starting]
 
 
 def begin(**settings):
@@ -285,10 +302,10 @@ def use(label, apk):
     shell(f"pm grant {PACKAGE} android.permission.POST_NOTIFICATIONS; settings put global hide_error_dialogs 1; "
           "svc power stayon false; settings put system screen_off_timeout 1800000; cmd media_session volume --stream 3 --set 15", check=False)
     result = {}
-    for name, steps, settings in (("full", FIRST, {"autoPip": False}), ("floating", FLOATING, {"autoPip": True})):
-        if os.environ.get("SOUND") in ("full", "floating") and os.environ["SOUND"] != name:
+    for name, steps in GROUPS.items():
+        if os.environ.get("SOUND") in GROUPS and os.environ["SOUND"] != name:
             continue
-        begin(**settings)
+        begin(autoPip=name == "floating")
         for step in steps:
             shell(f"log -t CHECK 'step {step.__name__}'")
             recording = Recording()
@@ -298,6 +315,11 @@ def use(label, apk):
             if title in result:
                 title += " (2)"
             result[title] = gaps
+            if step in STOPS:
+                states = re.findall(r"Unseen video: (.*)", shell("logcat -d -s AAYouTube-POWER", check=False))
+                print(f"  {label:8} {title:32} at the end: {states[-1] if states else 'never hidden'}", flush=True)
+                if label == "after" and (not states or states[-1].strip() != "hidden, decoding stopped"):
+                    PROBLEMS.append(f"{title}: the unseen video is still decoded")
             shown = "no sound at all" if gaps is None else f"longest {max([g[1] for g in gaps], default=0)} ms  {gaps}"
             shown += f"  arrived late {recording.stalls}, loudest {recording.loudest}, {recording.missing} ms less than the clock"
             print(f"  {label:8} {title:32} {shown}", flush=True)
@@ -306,7 +328,7 @@ def use(label, apk):
                 if step is nothing:
                     explain_silence()
                     raise CheckFailed("nothing can be measured without a tone")
-        if name == "full":
+        if name == "next":
             result["call"] = call(label)
     print(shell("logcat -d | grep -E 'CHECK|AAYouTube-(POWER|PLAYBACK|PLAY|FOCUS|JS|VIEW)' | tail -400", check=False, timeout=60))
     return result
@@ -316,7 +338,8 @@ if __name__ == "__main__":
     become_root()
     print(shell("dumpsys package com.google.android.webview | grep -m1 versionName; logcat -G 16M", check=False))
     # A small picture: decoding a big one keeps this machine too busy to play sound without gaps.
-    standin.SIZE, standin.FPS, standin.RATE = "426x240", 10, "100k"
+    standin.SIZE, standin.RATE = "426x240", "100k"
+    standin.FPS = 60 if os.environ.get("SOUND") == "next" else 10
     standin.start()
     LISTENER = Listener()
     results, failure = {}, None
@@ -333,5 +356,7 @@ if __name__ == "__main__":
     longest = lambda gaps: "silent" if gaps is None else max([g[1] for g in gaps], default=0)
     for step in max(results.values(), key=len, default={}):
         print(f"{step:34}" + "".join(f"{label}: {longest(r[step]) if step in r else '-':>7} ms   " for label, r in results.items()))
-    if failure:
-        raise failure
+    for problem in PROBLEMS:
+        print(f"PROBLEM {problem}")
+    if failure or PROBLEMS:
+        raise failure or CheckFailed("; ".join(PROBLEMS))

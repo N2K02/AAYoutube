@@ -188,7 +188,10 @@ function playerPage(options = {}) {
     advance(ms) { clock.t += ms; },
     setRealHidden(on) { pageState.hidden = !!on; },
     emitWindow(type, event) {
-      for (const fn of windowCallbacks.get(type) || []) fn(event);
+      let stopped = false;
+      if (event) event.stopImmediatePropagation = () => { stopped = true; };
+      for (const fn of windowCallbacks.get(type) || []) { fn(event); if (stopped) return false; }
+      return true;
     },
     get miniRequests() { return miniRequests; },
     get newStreams() { return newStreams; },
@@ -678,7 +681,14 @@ test('explicit quality-menu selection is saved; adaptive changes are not', () =>
   assert.deepEqual(p.qualityCalls.at(-1), ['tiny', 'highres']);
 });
 
+// The saver is for a video that starts in the background on mobile data; a playing one keeps its stream.
+function startsOnMobileData(p) {
+  p.window.__aay.config({ metered: true });
+  p.video.currentTime = 0;
+}
+
 function hideForSaver(p) {
+  startsOnMobileData(p);
   p.setRealHidden(true);
   p.window.__aay.setBg(true);
   p.advance(60600);
@@ -705,6 +715,7 @@ test('background saver trusts the app off-screen state even if Chromium still sa
   // Measured on device: the attached background-play WebView kept reporting
   // visible and decoded 720p at full frame rate behind other apps.
   const p = playerPage({ quality: true });
+  startsOnMobileData(p);
   p.window.__aay.setBg(true); // native says off screen, Chromium does not
   p.advance(60600); p.flush();
   assert.deepEqual(p.qualityCalls.at(-1), ['tiny', 'tiny']);
@@ -2556,6 +2567,7 @@ test('decoder overload does not inherit bad windows after a video or counter res
 test('repeated background reports keep the saver timer and heat reduces the hidden-only delay', () => {
   const p = playerPage({ quality: true, cfg: {} });
   p.flush();
+  startsOnMobileData(p);
   p.window.__aay.setBg(true);
   p.advance(10000);
   p.window.__aay.setBg(true);
@@ -2637,7 +2649,7 @@ test('foreground web-only return does not take audio back from another player', 
 
 test('background lightweight audio preserves quality saver and restores video on return', () => {
   const p = playerPage({quality: true, cfg: {backgroundPlay: true, preferredQuality: 'hd720'}});
-  p.flush(); p.window.__aay.setBg(true); p.window.__aay.audioMode(false, true);
+  p.flush(); startsOnMobileData(p); p.window.__aay.setBg(true); p.window.__aay.audioMode(false, true);
   assert.equal(p.window.__aay.audioOnly, true); assert.equal(p.window.__aay.backgroundAudioMode, true);
   assert.equal(p.video.paused, false);
   p.advance(65000); p.runIntervals(); p.flush();
@@ -2654,7 +2666,7 @@ test('background lightweight audio preserves quality saver and restores video on
 test('background quality source reload defers other-media judgement, but a real user pause wins', () => {
   const other = { active: true };
   const p = playerPage({quality: true, cfg:{backgroundPlay:true, preferredQuality:'hd720'}, otherMedia:other});
-  p.flush();
+  p.flush(); startsOnMobileData(p);
   p.window.__aay.setBg(true); p.window.__aay.audioMode(false,true);
   p.advance(65000); p.runIntervals(); p.flush();
   assert.deepEqual(p.qualityCalls.at(-1), ['tiny','tiny']);
@@ -2875,6 +2887,7 @@ test('a touch always brings the page back', () => {
 test('screen off lowers the unseen video after 20 s, another app in front after 60 s', () => {
   const after = (screenOff, ms) => {
     const p = playerPage({ quality: true });
+    startsOnMobileData(p);
     p.window.__aay.setBg(true, screenOff);
     p.window.__aay.setBg(true, !screenOff); // later refreshes keep the first wait
     p.advance(ms);
@@ -2907,9 +2920,7 @@ test('the picture is dropped only for a playing, unseen video after a real tap',
   p.video.readyState = 4;
   assert.equal(a.unseenReady(), 'ok');
   // The app's own tap reaches no listener of the page and does not bring the page back.
-  let stopped = 0;
-  p.emitWindow('pointerdown', { isPrimary: true, stopImmediatePropagation() { stopped++; } });
-  assert.equal(stopped, 1);
+  assert.equal(p.emitWindow('pointerdown', { isPrimary: true }), false);
   assert.equal(p.classNames.has('aay-unseen'), true);
   assert.equal(a.unseenGo(), 'tap not counted');
   p.navigator.userActivation.isActive = true;
@@ -2945,29 +2956,129 @@ test('the browser\'s own pause while hiding the picture is answered once, a user
   assert.equal(a.unseenWorks(), 'new stream', 'a reload is no failure');
 });
 
-test('YouTube does not stay on Paused after the browser paused the hidden video', () => {
-  const p = playerPage({ quality: true });
+function hiding(p) {
   const a = p.window.__aay;
   p.flush();
   a.audioMode(false, true); // sound in the background, as after the screen went off
   a.setBg(true);
-  let state = 1, asked = 0;
-  p.player.getPlayerState = () => state;
-  p.player.playVideo = () => { asked++; state = 1; };
   p.navigator.userActivation = { isActive: true };
   p.video.paused = false;
   p.video.readyState = 4;
-  p.video.play = () => { p.video.paused = false; return Promise.resolve(); };
   p.flush();
   a.unseenReady();
   assert.equal(a.unseenGo(), 'ok');
-  state = 2; // YouTube heard the pause
+}
+
+test('YouTube hears nothing of the pause and the play that hide the picture', () => {
+  const p = playerPage({ quality: true });
+  p.video.play = () => { p.video.paused = false; return Promise.resolve(); };
+  hiding(p);
+  p.video.paused = true; // the browser
+  assert.equal(p.emitWindow('pause', { target: p.video }), false, 'kept from the page');
+  assert.equal(p.video.paused, false, 'and answered at once');
+  for (const type of ['play', 'waiting', 'playing']) assert.equal(p.emitWindow(type, { target: p.video }), false, type);
+  assert.equal(p.emitWindow('pause', { target: {} }), true, 'another video is not touched');
+  p.advance(2100);
+  assert.equal(p.emitWindow('playing', { target: p.video }), true, 'only around that moment');
+});
+
+test('a video that really stays paused is no secret', () => {
+  const p = playerPage({ quality: true });
+  p.video.play = () => Promise.reject(new Error('NotAllowedError'));
+  hiding(p);
   p.video.paused = true;
-  p.emitWindow('pause', { target: p.video });
+  assert.equal(p.emitWindow('pause', { target: p.video }), true);
+  const user = playerPage({ quality: true });
+  hiding(user);
+  user.window.__aay.cmd('pause');
+  assert.equal(user.video.paused, true);
+  assert.equal(user.emitWindow('pause', { target: user.video }), true, 'nor is a pause of your own');
+  assert.equal(user.video.paused, true);
+});
+
+test('YouTube believing in a pause in the background is put right, without a loop', () => {
+  const p = playerPage({ quality: true });
+  const a = p.window.__aay;
   p.flush();
-  assert.equal(p.video.paused, false);
-  assert.equal(asked, 1, 'its next stream would otherwise stay paused');
+  a.audioMode(false, true);
+  a.setBg(true);
+  p.video.paused = false;
+  p.video.readyState = 4;
+  p.flush();
+  let state = 2, asked = 0;
+  p.player.getPlayerState = () => state;
+  p.player.playVideo = () => { asked++; p.video.pause(); }; // some builds pause first
+  const storm = () => { for (let i = 0; i < 10; i++) p.video.pause(); p.advance(500); p.flush(); };
+  storm(); storm(); storm();
+  assert.equal(p.video.paused, false, 'the sound goes on');
+  assert.equal(asked, 1, 'once, not for every ignored pause');
+  p.advance(13000);
+  storm();
+  assert.equal(asked, 2, 'and again when it did not help');
+  state = 1;
+  p.advance(13000);
+  storm();
+  assert.equal(asked, 2);
+});
+
+// The middle button after coming back while the video plays.
+for (const [from, leave, back] of [
+  ['another app or the screen off', a => a.setBg(true), a => a.setBg(false)],
+  ['picture in picture', a => a.pip(true), a => a.pip(false)],
+  ['the mini player', a => a.mini(true), a => a.mini(false)],
+  ['the mini player behind another app', a => { a.mini(true); a.setBg(true); }, a => { a.setBg(false); a.mini(false); }],
+]) test('no loading sign stays over a playing video after ' + from, () => {
+  const p = playerPage({ quality: true });
+  const a = p.window.__aay;
+  p.video.paused = false;
+  p.video.readyState = 4;
+  p.flush();
+  leave(a);
+  p.advance(20000);
+  let state = 3, told = 0, asked = 0; // 3: YouTube's player still says it is loading
+  p.player.getPlayerState = () => state;
+  p.player.playVideo = () => { asked++; };
+  p.video.dispatchEvent = e => { assert.equal(e.type, 'playing'); told++; state = 1; };
+  let at = 40;
+  Object.defineProperty(p.video, 'currentTime', { get: () => at += 0.01, set: x => { at = x; }, configurable: true });
+  back(a);
+  for (let i = 0; i < 5; i++) { p.advance(500); p.flush(); }
   assert.equal(state, 1);
+  assert.equal(told, 1);
+  assert.equal(asked, 0, 'telling it was enough');
+  assert.equal(p.classNames.has('aay-center-steady'), true, 'and YouTube\'s own sign is hidden');
+});
+
+test('a video that really loads keeps its loading sign', () => {
+  const p = playerPage({ quality: true });
+  const a = p.window.__aay;
+  p.video.paused = false;
+  p.video.readyState = 4;
+  p.flush();
+  a.setBg(true);
+  let told = 0;
+  p.player.getPlayerState = () => 3;
+  p.video.dispatchEvent = () => { told++; };
+  a.setBg(false);
+  for (let i = 0; i < 5; i++) { p.advance(500); p.flush(); } // the position does not move
+  assert.equal(told, 0);
+  p.video.readyState = 2;
+  p.video.trigger('waiting');
+  assert.equal(p.classNames.has('aay-center-steady'), false);
+});
+
+test('time in the background is not time spent looking at the mini player', () => {
+  const p = playerPage({ quality: true });
+  const a = p.window.__aay;
+  p.flush();
+  a.mini(true);
+  p.advance(5000);
+  a.setBg(true);
+  p.advance(120000);
+  const before = p.qualityCalls.length;
+  a.setBg(false);
+  p.advance(5000);
+  assert.equal(p.qualityCalls.length, before, 'no other stream right on the return');
 });
 
 test('a stream that starts on the hidden page is reported, one on a seen page is not', () => {
@@ -2988,13 +3099,13 @@ test('a stream that starts on the hidden page is reported, one on a seen page is
   assert.equal(p.newStreams, 1);
 });
 
-test('a playing stream keeps its quality in the background while the decoder can stop', () => {
+test('a playing stream keeps its quality in the background', () => {
   const p = playerPage({ quality: true });
   const a = p.window.__aay;
   a.config({ metered: false });
   p.flush();
   const before = p.qualityCalls.length;
-  a.setBg(true, true, true);
+  a.setBg(true, true);
   p.advance(61000);
   p.flush();
   a.applyQuality();
@@ -3003,7 +3114,7 @@ test('a playing stream keeps its quality in the background while the decoder can
   p.flush();
   a.applyQuality();
   assert.equal(p.qualityCalls.length, before, 'another quality is a gap in the sound');
-  a.setBg(false, false, true);
+  a.setBg(false, false);
   assert.deepEqual(p.qualityCalls.at(-1), ['medium', 'medium'], 'seen again: the chosen quality');
 });
 
@@ -3013,22 +3124,9 @@ test('coming back to an unchanged quality does not touch the stream', () => {
   p.flush();
   a.applyQuality();
   const before = p.qualityCalls.length;
-  for (let i = 0; i < 5; i++) { a.setBg(true, false, true); p.advance(2000); a.setBg(false, false, true); p.advance(2000); }
+  for (let i = 0; i < 5; i++) { a.setBg(true, false); p.advance(2000); a.setBg(false, false); p.advance(2000); }
   p.flush();
   assert.equal(p.qualityCalls.length, before);
-});
-
-test('without a stopped decoder the 144p saver still steps in', () => {
-  const p = playerPage({ quality: true });
-  const a = p.window.__aay;
-  p.flush();
-  a.setBg(true, true, true);
-  p.advance(30000);
-  p.flush();
-  assert.notDeepEqual(p.qualityCalls.at(-1), ['tiny', 'tiny']);
-  a.unseenFailed();
-  p.flush();
-  assert.deepEqual(p.qualityCalls.at(-1), ['tiny', 'tiny']);
 });
 
 test('the page meter names what works on a hidden page and stays out of the way otherwise', () => {

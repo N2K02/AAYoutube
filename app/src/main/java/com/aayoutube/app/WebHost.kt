@@ -1232,7 +1232,7 @@ object WebHost {
     }
 
     fun refreshBackgroundQuality() {
-        js("window.__aay&&window.__aay.setBg(${!shown && !inPip.value},${!PerformanceMonitor.screenOn()},${unseenVideo.usable()})")
+        js("window.__aay&&window.__aay.setBg(${!shown && !inPip.value},${!PerformanceMonitor.screenOn()})")
         syncWebAudioMode()
         unseenVideo.refresh()
     }
@@ -1736,6 +1736,7 @@ object WebHost {
         main.removeCallbacks(networkResume)
         main.removeCallbacks(freezeSoon)
         main.removeCallbacks(backgroundPlaybackProbe)
+        probing = false
         playbackWanted = false
         // Quit, idle shutdown and renderer replacement: no hold, listener, timed wake
         // lock or delayed resume may outlive (or act on the successor of) this renderer.
@@ -2050,24 +2051,27 @@ object WebHost {
 
     // JavaScript timers can be delayed after screen-off. Native probes keep
     // recovery checks scheduled while playback is wanted; JS respects Pause.
+    private var probing = false
     private val backgroundPlaybackProbe = object : Runnable {
         override fun run() {
+            probing = false
             if (!playbackWanted || (!shown && !carShown && !inPip.value &&
                     !Features.current.backgroundPlay && !carAudioRetained.value) || web == null) return
             js("window.__aay&&window.__aay.checkBackgroundPlayback&&window.__aay.checkBackgroundPlayback()")
-            val now = snapshot.value
-            if (now.playing) unseenVideo.refresh()
-            else if (unexpectedlySilent()) unseenVideo.onSilence(::unexpectedlySilent)
+            if (BuildConfig.DEBUG) AppLog.history().forEach { AppLog.add("HISTORY", it) }
+            probing = true
             main.postDelayed(this, 15_000L)
         }
     }
 
     private fun updateBackgroundPlaybackProbe() {
-        main.removeCallbacks(backgroundPlaybackProbe)
-        if (playbackWanted && web != null &&
-            (shown || carShown || carAudioRetained.value || inPip.value || Features.current.backgroundPlay)) {
-            main.postDelayed(backgroundPlaybackProbe, 15_000L)
-        }
+        val needed = playbackWanted && web != null &&
+            (shown || carShown || carAudioRetained.value || inPip.value || Features.current.backgroundPlay)
+        // The page reports more often than every 15 s: starting over each time, it never ran.
+        if (needed == probing) return
+        probing = needed
+        if (needed) main.postDelayed(backgroundPlaybackProbe, 15_000L)
+        else main.removeCallbacks(backgroundPlaybackProbe)
     }
 
     private var lastLogged = ""
@@ -2442,6 +2446,9 @@ object WebHost {
         if (s.id.isNotBlank() && s.posMs > 0L && !s.ad) { lastGoodId = s.id; lastGoodPosMs = s.posMs }
         snapshot.value = s
         updateBackgroundPlaybackProbe()
+        // The video may have been paused or loading when it could have been hidden: try again as it plays.
+        if (s.playing) unseenVideo.refresh()
+        else if (unexpectedlySilent()) unseenVideo.onSilence(::unexpectedlySilent)
         PhoneMirror.onEngineState(previous, s)
         if (s.playing) unexpectedPauseRecoveryUntil = 0L
         send(Msg.STATE, s.toBundle())
@@ -2562,7 +2569,7 @@ object WebHost {
             if (sessionClearing) return
             if (mode.value == PlayerMode.MINI) view.evaluateJavascript("window.__aay&&window.__aay.mini(true)", null)
             if (inPip.value) view.evaluateJavascript("window.__aay&&window.__aay.pip(true)", null)
-            view.evaluateJavascript("window.__aay&&window.__aay.setBg(${!shown && !inPip.value},${!PerformanceMonitor.screenOn()},${unseenVideo.usable()})", null)
+            view.evaluateJavascript("window.__aay&&window.__aay.setBg(${!shown && !inPip.value},${!PerformanceMonitor.screenOn()})", null)
             syncWebAudioMode()
             view.evaluateJavascript("window.__aay&&window.__aay.car(${carDisplay || carShown})", null)
             if (landscapeFill.value) view.evaluateJavascript("window.__aay&&window.__aay.land&&window.__aay.land(true)", null)
