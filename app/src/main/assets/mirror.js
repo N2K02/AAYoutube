@@ -39,6 +39,13 @@
       if (S.stopped) return Promise.resolve();
       return origPlay.apply(this, arguments);
     };
+    // YouTube's page here believes that nobody pressed Play and pauses the video again a moment after
+    // each start. The picture then stood still until the next sync, three seconds later, and jumped.
+    var origPause = HTMLMediaElement.prototype.pause;
+    HTMLMediaElement.prototype.pause = function () {
+      if (isTop && S.mayPause && !S.mayPause(this)) return;
+      return origPause.apply(this, arguments);
+    };
   } catch (e) {}
   ['loadstart', 'loadedmetadata', 'canplay', 'play', 'playing', 'volumechange', 'seeking'].forEach(function (t) {
     document.addEventListener(t, function (e) {
@@ -114,6 +121,12 @@
     if (expectUntil[type] && Date.now() < expectUntil[type]) { expectUntil[type] = 0; return true; }
     return false;
   }
+  // While the engine plays, only the app and the user's own tap pause the picture.
+  M.following = false;
+  M.mayPause = function (v) {
+    return M.stopped || !M.following || v !== vid() || v.ended || adShowing() || Date.now() < expectUntil.pause ||
+      !!(auth && auth.video === v && Date.now() - auth.at < 1500);
+  };
   function broadcast() {
     try {
       for (var i = 0; i < window.frames.length; i++) window.frames[i].postMessage({ aayMirrorStopped: !!M.stopped }, '*');
@@ -333,6 +346,7 @@
    */
   M.sync = function (posMs, playing, rate, id, busy, cap) {
     var v = vid();
+    M.following = !!playing && !busy;
     if (!v) return 'novideo';
     // Only ever correct towards the same content: a stale or foreign page is left alone.
     if (id && currentVideoId() !== id) return 'mismatch';
@@ -434,6 +448,7 @@
   /** Hidden: stop decoding and keep YouTube from restarting playback. */
   M.stop = function () {
     M.stopped = true;
+    M.following = false;
     M.phase = 'align'; M.seek = null;
     setAligning(true);
     var v = vid();

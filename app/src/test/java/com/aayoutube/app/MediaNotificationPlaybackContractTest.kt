@@ -13,8 +13,10 @@ class MediaNotificationPlaybackContractTest {
     @Test fun mediaSessionPublishesRealStateAndNotificationTracksPlayPauseTransitions() {
         val service = source("app/src/main/java/com/aayoutube/app/PlaybackService.kt")
         val notification = source("app/src/main/java/com/aayoutube/app/CarMediaNotificationManager.kt")
-        assertTrue(service.contains("s.playing -> PlaybackStateCompat.STATE_PLAYING"))
-        assertTrue(service.contains("s.id.isNotEmpty() -> PlaybackStateCompat.STATE_PAUSED"))
+        val shown = source("app/src/main/java/com/aayoutube/app/MediaStatePolicy.kt")
+        assertTrue(service.contains("val state = MediaStatePolicy.stateOf(s)"))
+        assertTrue(shown.contains("s.playing -> PlaybackStateCompat.STATE_PLAYING"))
+        assertTrue(shown.contains("s.id.isNotEmpty() -> PlaybackStateCompat.STATE_PAUSED"))
         assertTrue(service.contains("val playing: Boolean"))
         assertTrue(service.contains("lastNotification != key"))
         assertTrue(service.contains("android.app.NotificationManager::class.java).notify("))

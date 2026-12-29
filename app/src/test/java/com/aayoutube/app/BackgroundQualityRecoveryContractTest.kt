@@ -124,12 +124,12 @@ class BackgroundQualityRecoveryContractTest {
         assertTrue(web.contains("incoming.copy(recovering = !incoming.playing"))
         assertTrue(web.contains("&& incoming.id.isNotBlank() && keepRecovering()"))
         assertTrue(media.contains("recoveringPlayback = recovery.active || fresh.recovering"))
-        assertTrue(media.contains("s.buffering || s.recovering -> PlaybackStateCompat.STATE_BUFFERING"))
+        assertTrue(media.contains("MediaStatePolicy.stateOf(s)"))
     }
 
     @Test fun transportPauseStopAndQuitDropStaleRecoveryImmediately() {
         val media = source("app/src/main/java/com/aayoutube/app/PlaybackService.kt")
-        assertTrue(media.contains("snapshot.copy(playing = false, userPaused = true, buffering = false, recovering = false)"))
+        assertTrue(media.contains("snapshot.copy(playing = false, userPaused = true, buffering = false, recovering = false,"))
         assertTrue(media.contains("snapshot.copy(playing = false, buffering = false, recovering = false, userPaused = true)"))
     }
 

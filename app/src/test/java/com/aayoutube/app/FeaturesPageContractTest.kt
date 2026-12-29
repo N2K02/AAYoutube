@@ -14,13 +14,12 @@ class FeaturesPageContractTest {
         val web = source("app/src/main/java/com/aayoutube/app/WebHost.kt")
         val js = source("app/src/main/assets/aay.js")
         // Persisted feature names and script-facing keys intentionally differ
-        // for lowQualityInBackground and sponsorExtra; test the actual mapping.
+        // for sponsorExtra; test the actual mapping.
         for ((stored, script) in listOf(
             "blockAds" to "blockAds",
             "hideShorts" to "hideShorts",
             "hidePromos" to "hidePromos",
             "backgroundPlay" to "backgroundPlay",
-            "lowQuality" to "lowQuality",
             "autoContinue" to "autoContinue",
             "sponsorBlock" to "sponsorBlock",
             "sponsorExtra" to "sbExtra",
@@ -43,7 +42,9 @@ class FeaturesPageContractTest {
         assertTrue(js.contains("if (CFG.hidePromos) css += CSS_PROMO"))
         assertTrue(js.contains("if (CFG.hideShorts) css += CSS_SHORTS"))
         assertTrue(js.contains("if (CFG.blockAds) css += CSS_ADS"))
-        assertTrue(js.contains("if (CFG.autoContinue === false) continue"))
+        // "Keep watching" off: the question is neither answered nor prevented.
+        for (function in listOf("function keepWatching() {", "function stillHere(v) {"))
+            assertTrue(js.substringAfter(function).trimStart().startsWith("if (BROWSE || CFG.autoContinue === false || PAUSED"))
     }
 
     @Test fun signOutOnlyAppearsWhenYouTubeConfirmedLogin() {
@@ -51,7 +52,6 @@ class FeaturesPageContractTest {
         val features = ui.substringAfter("fun FeaturesPage()").substringBefore("// ---------------------------------------------------------------------------- update")
         assertTrue(features.contains("if (account == YouTubeAccountState.SIGNED_IN)"))
         assertTrue(features.contains("WebHost.clearSession()"))
-        assertTrue(features.contains("enabled = f.backgroundPlay"))
         assertTrue(features.contains("enabled = f.sponsorBlock"))
         val host = source("app/src/main/java/com/aayoutube/app/WebHost.kt")
         assertTrue(host.contains("youtubeAccount.value = YouTubeAccountState.CHECKING"))
@@ -64,11 +64,9 @@ class FeaturesPageContractTest {
         assertTrue(script.contains("oldSponsor !== CFG.sponsorBlock || oldExtra !== CFG.sbExtra"))
         assertTrue(script.contains("request !== sb.request"))
         assertTrue(script.contains("document.querySelectorAll('.aay-ryd')"))
-        // A one-time 144p background cap is replaced with the persisted 720p
-        // policy. An explicitly enabled saver is still honored off-screen.
+        // A video that starts unseen on mobile data comes in 360p. An explicitly enabled saver is still honored off-screen.
         assertTrue(script.contains("if (bgSaverActive()) return BG_SAVER_QUALITY;"))
-        assertTrue(script.contains("var BG_SAVER_DELAY = 60000, BG_SAVER_SCREEN_OFF_DELAY = 20000, BG_SAVER_QUALITY = 'tiny';"))
-        assertTrue(script.contains("bgSaver.broken = true;"))
+        assertTrue(script.contains("var BG_SAVER_DELAY = 60000, BG_SAVER_SCREEN_OFF_DELAY = 20000, BG_SAVER_QUALITY = 'medium';"))
         assertTrue(script.contains("A.setBg = function (on, screenOff)"))
         assertTrue(script.contains("applyPreferredQuality();"))
         assertTrue(script.contains("writeYouTubeQuality(CFG.preferredQuality || 'hd720')"))

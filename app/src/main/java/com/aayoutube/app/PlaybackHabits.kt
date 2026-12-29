@@ -67,6 +67,7 @@ internal object PlaybackHabits {
     fun adapt(config: JSONObject, f: FeatureFlags): JSONObject = config
         .put("speed", PlaybackHabitsPolicy.speed(f, _speeds.value, channel).toDouble())
         .put("preferredQuality", PlaybackHabitsPolicy.quality(f, metered))
+        .put("metered", metered)
 
     /** @return the settings to send when the new channel plays at another speed than the last one. */
     fun onChannel(name: String, f: FeatureFlags): JSONObject? {
@@ -77,13 +78,11 @@ internal object PlaybackHabits {
         return if (now == before) null else JSONObject().put("speed", now.toDouble())
     }
 
-    /** @return the settings to send when this connection has its own quality. */
+    /** @return the settings to send when mobile data starts or ends. */
     fun onMetered(now: Boolean, f: FeatureFlags): JSONObject? {
         if (now == metered) return null
-        val before = PlaybackHabitsPolicy.quality(f, metered)
         metered = now
-        val quality = PlaybackHabitsPolicy.quality(f, metered)
-        return if (quality == before) null else JSONObject().put("preferredQuality", quality)
+        return JSONObject().put("preferredQuality", PlaybackHabitsPolicy.quality(f, metered)).put("metered", metered)
     }
 
     /** A quality picked on mobile data is meant for mobile data only. */

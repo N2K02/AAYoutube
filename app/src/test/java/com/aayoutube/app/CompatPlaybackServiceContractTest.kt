@@ -102,7 +102,7 @@ class CompatPlaybackServiceContractTest {
         assertTrue(source.contains("registrationEpoch++"))
         assertTrue(source.contains("message.data.getInt(\"epoch\", -1) == registrationEpoch"))
         assertTrue(source.contains("recoveringPlayback = true"))
-        assertTrue(source.contains("} else if (recoveringPlayback) {"))
+        assertTrue(source.contains("} else if (recoveringPlayback || s.betweenVideos) {"))
         assertTrue(source.contains("handler.removeCallbacks(idleStop)"))
         assertTrue(source.contains("!snapshot.playing && !recoveringPlayback && !quitRequested"))
         assertTrue(source.contains("idleSince = 0L"))

@@ -220,7 +220,99 @@
       }, true);
     } catch (e) {}
   }
+  /* Moving to another screen: the old player is heard until this page plays. Android gives the sound to one
+   * page at a time, so this one starts silent: a video that never had sound does not ask for it. YouTube
+   * reads and writes what it wants meanwhile, and gets that with loud(). */
+  var loudNow = null;
+  var quietMs = Math.min(10000, (Number(window.__AAY_QUIET_UNTIL) || 0) - Date.now());
+  if (!BROWSE && quietMs > 0) try {
+    var mutedProp = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'muted');
+    var quietPlay = HTMLMediaElement.prototype.play, wished = new WeakMap(), quieted = new Set();
+    var hush = function (v) {
+      if (!wished.has(v)) wished.set(v, mutedProp.get.call(v));
+      quieted.add(v);
+      mutedProp.set.call(v, true);
+    };
+    Object.defineProperty(HTMLMediaElement.prototype, 'muted', {
+      configurable: true, enumerable: mutedProp.enumerable,
+      get: function () { return loudNow && wished.has(this) ? wished.get(this) : mutedProp.get.call(this); },
+      set: function (on) {
+        if (!loudNow) return mutedProp.set.call(this, on);
+        wished.set(this, !!on);
+        hush(this);
+      }
+    });
+    HTMLMediaElement.prototype.play = function () {
+      if (loudNow) hush(this);
+      return quietPlay.apply(this, arguments);
+    };
+    document.addEventListener('loadstart', function (e) {
+      if (loudNow && e.target instanceof HTMLMediaElement) hush(e.target);
+    }, true);
+    loudNow = function () {
+      loudNow = null;
+      Object.defineProperty(HTMLMediaElement.prototype, 'muted', mutedProp);
+      quieted.forEach(function (v) { try { v.muted = wished.get(v); } catch (e) {} });
+      console.log('[aay] this page has the sound now');
+    };
+    setTimeout(function () { if (loudNow) loudNow(); }, quietMs);
+  } catch (e) { loudNow = null; }
   var A = window.__aay = { H: {}, isBg: false, isCar: !!window.__AAY_CAR, audioOnly: !!window.__AAY_AUDIO_ONLY && !BROWSE, isLand: false };
+  A.loud = function () { standStill(null); if (loudNow) loudNow(); };
+  /* The change-over between two players: the old one says where it is, the new one meets it there. Both are on
+   * this phone, so they read the same clock. Standing still is a speed of 0: unlike a pause it makes YouTube
+   * stop nothing, and it need not know. */
+  A.where = function () {
+    var v = getVideo();
+    return v ? [v.currentTime, Date.now(), v.playbackRate || 1, v.paused || v.ended ? 0 : 1] : null;
+  };
+  var still = null, jumps = 0, jumpAt = 0;
+  function standStill(v, ms) {
+    if (still && (still.v !== v || !v)) {
+      clearTimeout(still.timer);
+      try { still.v.playbackRate = still.rate; } catch (e) {}
+      still = null;
+    }
+    if (!v) return;
+    if (!still) still = { v: v, rate: v.playbackRate || 1 };
+    if (v.playbackRate) v.playbackRate = 0;
+    clearTimeout(still.timer);
+    still.timer = setTimeout(function () { standStill(null); }, ms + 700); // nobody came back for it
+  }
+  function standsStill(v) { return !!still && still.v === v; }
+  window.addEventListener('ratechange', function (e) {
+    if (standsStill(e.target)) e.stopImmediatePropagation();
+  }, true);
+  /** Answers after how many ms to ask again; 0: change over now. */
+  A.meet = function (old) {
+    var v = getVideo();
+    if (!v || !old || v.ended || PAUSED || bgWatch.explicitPause) { standStill(null); return 0; }
+    if (v.seeking || v.readyState < 3 || v.paused) return 120;
+    if (!old[3]) {
+      // The old one is silent already, stopped by the change of its window: go on from there.
+      standStill(null);
+      if (jumps >= 2 || Math.abs(v.currentTime - old[0]) < 0.3) return 0;
+      jumps++;
+      jumpAt = Date.now();
+      v.currentTime = old[0];
+      return 150;
+    }
+    var rate = old[2], there = old[0] + (Date.now() - old[1]) / 1000 * rate;
+    var ahead = (v.currentTime - there) / rate * 1000;
+    // Asked again soon: whoever sets the speed meanwhile (YouTube, a setting) must not end the waiting.
+    if (ahead > 60) { standStill(v, ahead); return Math.min(250, Math.max(10, Math.round(ahead - 30))); }
+    if (ahead < -200 && jumps < 2) {
+      standStill(null);
+      // Loading there takes time too: 0.6 s at first, then as long as it took the last time.
+      var lead = jumps++ ? Math.min(5, (Date.now() - jumpAt) / 1000 + 0.3) : 0.6;
+      jumpAt = Date.now();
+      v.currentTime = there + lead * rate;
+      return 150;
+    }
+    console.log('[aay] the new player meets the old one: ' + Math.round(ahead) + ' ms apart after ' + jumps + ' jumps');
+    standStill(null);
+    return 0;
+  };
   // Bounded, aggregated counters only: no page content, URLs or video identifiers.
   var perf = { ticks: 0, tickMs: 0, mutations: 0, sourceLoads: 0, smallCovers: 0,
     layoutChanges: 0, refits: 0, paintRecoveries: 0, longTasks: 0, lastAt: Date.now(),
@@ -298,39 +390,187 @@
   /* The app is about to tell the browser that nobody sees the page, so that it stops decoding the
    * video (UnseenVideo.kt). The browser pauses the video then, and only a play that follows a tap
    * goes on. The app's own tap lands on the page's hidden content; nothing on the page may react. */
-  var unseenTapUntil = 0, unseenPlayUntil = 0, unseenFrom = -1;
+  var unseenTapUntil = 0, unseenPlayUntil = 0, unseenQuietUntil = 0, unseenSince = 0, unseenFrom = null;
   ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'mousemove', 'mousedown', 'mouseup', 'click'].forEach(function (type) {
     window.addEventListener(type, function (e) {
       if (Date.now() < unseenTapUntil) e.stopImmediatePropagation();
     }, true);
   });
-  window.addEventListener('pause', function (e) {
+  function soundGoesOn() {
     var v = getVideo();
-    if (Date.now() >= unseenPlayUntil || !v || e.target !== v || v.ended || bgWatch.explicitPause) return;
+    if (Date.now() >= unseenPlayUntil || !v || !v.paused || v.ended || bgWatch.explicitPause) return;
     unseenPlayUntil = 0;
     console.log('[aay] sound goes on without the picture');
     var p = v.play();
     if (p && p.catch) p.catch(function () {});
+    later(function () { syncPlayerState(true); }, 300); // only if YouTube noticed all the same
+  }
+  // The browser pauses while it tells the page that it is hidden; the pause event comes later. Every
+  // millisecond in between is silence, so look right then. Timers are too slow on a hidden page.
+  window.addEventListener('visibilitychange', function () {
+    if (Date.now() >= unseenPlayUntil || !realHidden() || typeof MessageChannel !== 'function') return;
+    var channel = new MessageChannel(), until = Date.now() + 100;
+    channel.port1.onmessage = function () {
+      soundGoesOn();
+      if (unseenPlayUntil && Date.now() < until) channel.port2.postMessage(0); else channel.port1.close();
+    };
+    channel.port2.postMessage(0);
+    soundGoesOn();
   }, true);
+  // Neither YouTube nor the rest of this script hears of the browser's pause and our play. YouTube took
+  // the pause for a real one: it then paused the video at every tick, left its next stream silent, and
+  // came back with a loading sign over a playing video. A video that stays paused is reported as usual.
+  ['pause', 'play', 'playing', 'waiting'].forEach(function (type) {
+    window.addEventListener(type, function (e) {
+      var v = e.target;
+      if (Date.now() >= unseenQuietUntil || v !== getVideo()) return;
+      if (type === 'pause') soundGoesOn();
+      if (v.paused || v.ended) return;
+      e.stopImmediatePropagation();
+      if (type === 'playing' && unseenSince) {
+        console.log('[aay] sound went on after ' + (Date.now() - unseenSince) + ' ms');
+        unseenSince = 0;
+      }
+    }, true);
+  });
+  // YouTube loads the stream of a playing video again (another quality, a lost connection, a return to
+  // the app), and a player that thinks it is paused leaves the new one silent. What played, plays on.
+  var played = { id: '', at: 0 }, carry = { id: '', until: 0 };
+  function silentReload(v) {
+    if (v !== getVideo() || !v.paused || v.ended || PAUSED || bgWatch.explicitPause || bgWatch.held || !bgWatch.wanted) return false;
+    return qualityReloadRemaining(v) > 0 || !!carry.id && Date.now() < carry.until && carry.id === qualityVideoId();
+  }
+  window.addEventListener('timeupdate', function (e) {
+    if (e.target === getVideo() && !e.target.paused && !e.target.ended) { played.id = qualityState.id; played.at = Date.now(); }
+  }, true);
+  window.addEventListener('loadstart', function (e) {
+    if (BROWSE || e.target !== getVideo()) return;
+    var on = played.id && played.id === qualityVideoId() && Date.now() - played.at < 3000 && !PAUSED && !bgWatch.explicitPause;
+    carry = { id: on ? played.id : '', until: Date.now() + 12000 };
+  }, true);
+  window.addEventListener('canplay', function (e) {
+    var v = e.target;
+    if (!silentReload(v)) return;
+    later(function () {
+      if (!silentReload(v)) return;
+      carry.id = '';
+      console.log('[aay] new stream plays on');
+      var back = qualityState.reset;
+      if (back && back.id === qualityVideoId() && v.currentTime < back.seconds - 4) { try { v.currentTime = back.seconds; } catch (err) {} }
+      var p = ytPlayer(), started;
+      if (p && typeof p.playVideo === 'function') p.playVideo();
+      if (v.paused) { started = v.play(); if (started && started.catch) started.catch(function () {}); }
+    }, 150);
+  }, true);
+  // The browser stops the decoder of a stream it hid itself. One that starts on the hidden page is
+  // decoded for good, so the app shows the page to the browser again and hides it once this one plays.
+  window.addEventListener('loadstart', function (e) {
+    if (!A.isBg || e.target !== getVideo() || !realHidden() || !N || typeof N.newStream !== 'function') return;
+    try { N.newStream(BRIDGE_TOKEN); } catch (err) {}
+  }, true);
+  // On a hidden page the browser stops every play() at once. Ask the app to show it the page first.
+  function playUnseen(play) {
+    if (!A.isBg || !realHidden() || !N || typeof N.newStream !== 'function') return play();
+    try { N.newStream(BRIDGE_TOKEN); } catch (e) {}
+    later(play, 200);
+  }
+  // The browser stops the decoder only for a stream whose key pictures it knows to come often enough.
+  // It learns that from the first two, which YouTube sends about five seconds apart.
+  var STREAM_KNOWN_MS = 8000, stream = { video: null, playingAt: 0 };
+  ['emptied', 'loadstart'].forEach(function (type) {
+    window.addEventListener(type, function (e) {
+      if (e.target === getVideo()) stream = { video: e.target, playingAt: 0 };
+    }, true);
+  });
+  window.addEventListener('playing', function (e) {
+    if (e.target === stream.video && !stream.playingAt) stream.playingAt = Date.now();
+  }, true);
+  function streamJustStarted(v) {
+    if (stream.video !== v) return false;
+    if (!stream.playingAt) stream.playingAt = Date.now();
+    return Date.now() - stream.playingAt < STREAM_KNOWN_MS;
+  }
+  /* The video tells its position about four times a second, and every time YouTube moves its progress
+   * bar, times and chapters, also for a page nobody sees. While a hidden video plays steadily, YouTube
+   * hears it once a second, like in a browser tab in the background. Everything that could need a quick
+   * answer ends that at once: a pause, a jump, a new video, its end, little left to play, or the app. */
+  var REST_AFTER_MS = 15000, REST_STEP_MS = 950;
+  var rest = { on: false, since: 0, heardAt: 0, stops: 0 };
+  function restEnds(why) {
+    if (rest.on) console.log('[aay] position again at every step: ' + why);
+    rest.on = false;
+    rest.since = 0;
+  }
+  function loadedAhead(v) {
+    try {
+      for (var i = 0; i < v.buffered.length; i++)
+        if (v.buffered.start(i) <= v.currentTime + 0.5 && v.buffered.end(i) > v.currentTime) return v.buffered.end(i) - v.currentTime;
+    } catch (e) {}
+    return 0;
+  }
+  function mayRest(v) {
+    return pageHidden() && A.isBg && realHidden() && !v.paused && !v.ended && v.readyState >= 3 && rest.stops < 2 &&
+      !(window.__aayMeter && window.__aayMeter.plain) && !(v.duration - v.currentTime < 20) &&
+      loadedAhead(v) >= (rest.on ? 5 : 10) && !isAd();
+  }
+  ['pause', 'play', 'seeking', 'waiting', 'emptied', 'loadstart', 'ratechange', 'ended', 'error'].forEach(function (type) {
+    window.addEventListener(type, function (e) {
+      if (!e || e.target !== getVideo()) return;
+      // The sound must never pay for this: after two stops, this page is left alone.
+      if (type === 'waiting' && rest.on) rest.stops++;
+      restEnds(type);
+    }, true);
+  });
+  window.addEventListener('timeupdate', function (e) {
+    var v = e.target, now = Date.now();
+    if (!A.isBg && !rest.on || v !== getVideo()) return;
+    if (!mayRest(v)) return restEnds('no steady play');
+    if (!rest.since) rest.since = now;
+    if (!rest.on && now - rest.since < REST_AFTER_MS) return;
+    if (!rest.on) console.log('[aay] position once a second while nobody looks');
+    rest.on = true;
+    if (now - rest.heardAt >= REST_STEP_MS || now < rest.heardAt) { rest.heardAt = now; return; }
+    sbTick(v); // skipping a sponsor stays exact
+    e.stopImmediatePropagation();
+  }, true);
+  A.resting = function () { return rest.on; };
+
+  // Hidden, and still decoded: some videos have too few whole pictures for the browser to leave any out.
+  // Hiding those again would cost a gap in the sound for nothing.
+  var useless = '';
+  A.unseenUseless = function () { useless = qualityVideoId(); };
+
+  // These answer 'ok' or, in a few words for the log, why not.
   A.unseenReady = function () {
     var v = getVideo();
-    if (!A.isBg || !unseen || !v || v.paused || v.ended || v.readyState < 3 || isAd() || nativeAudio.owned) return false;
+    var no = !A.isBg || !unseen ? 'seen' : !v ? 'no video' : v.ended ? 'ended' :
+      v.paused ? 'paused' : v.readyState < 3 ? 'loading' : isAd() ? 'ad' : streamJustStarted(v) ? 'just started' :
+      useless && useless === qualityVideoId() ? 'decoded anyway' : '';
+    if (no) return no;
     unseenTapUntil = Date.now() + 1000;
-    return true;
+    return 'ok';
   };
   A.unseenGo = function () {
-    var v = getVideo(), tapped = !!(navigator.userActivation && navigator.userActivation.isActive);
-    if (!tapped || !A.isBg || !v || v.paused) return false;
-    unseenPlayUntil = Date.now() + 2000;
-    unseenFrom = v.currentTime;
-    return true;
+    var v = getVideo();
+    if (!A.isBg || !v || v.paused) return 'not playing';
+    if (!(navigator.userActivation && navigator.userActivation.isActive)) return 'tap not counted';
+    unseenSince = Date.now();
+    unseenPlayUntil = unseenQuietUntil = unseenSince + 2000;
+    unseenFrom = { src: v.currentSrc, at: v.currentTime };
+    return 'ok';
   };
   A.unseenWorks = function () {
     var v = getVideo();
-    // Paused on purpose, or another video by now: nothing went wrong.
-    return !v || bgWatch.explicitPause || (!v.paused && v.currentTime !== unseenFrom);
+    if (!v || !unseenFrom || v.currentSrc !== unseenFrom.src || v.readyState < 3) return 'new stream';
+    if (bgWatch.explicitPause) return 'ok'; // paused on purpose: nothing went wrong
+    return v.paused ? 'paused' : v.currentTime === unseenFrom.at ? 'stuck' : 'ok';
+  };
+  A.unseenFrames = function () {
+    var v = getVideo();
+    try { return v.getVideoPlaybackQuality().totalVideoFrames; } catch (e) { return -1; }
   };
   A.unseenFailed = function () {
+    unseenPlayUntil = unseenQuietUntil = 0;
     var v = getVideo();
     if (v && v.paused && !v.ended && !bgWatch.explicitPause && !bgWatch.held && bgWatch.wanted) {
       var p = v.play();
@@ -341,6 +581,7 @@
   /* ---------- 1b. Keep playing when the screen is hidden or in picture in picture ---------- */
   // YouTube's own code (or the browser) may call pause() when the screen changes. While the app is
   // in the background or in a small window, such a pause is ignored; real ones (A.cmd 'pause') go through.
+  var scriptPlayAt = 0; // the last play() of any script; the browser's own resume makes none
   var allowPause = false, ignored = 0, userPauseEligibleUntil = 0;
   var pauseStorm = { since: 0, count: 0, logged: false };
   var userResumeEligibleUntil = 0;
@@ -349,7 +590,7 @@
   // A short transit window drops those involuntary pauses; a real tap on Pause
   // still wins through userPauseEligibleUntil.
   var transitUntil = 0, modeTransitUntil = 0, modeRecoveryTimer = 0;
-  var phoneReturn = null, nativeReturnCap = null;
+  var phoneReturn = null;
   function phoneReturnActive() {
     return !!(phoneReturn && Date.now() < phoneReturn.until &&
       phoneReturn.id === qualityVideoId() && phoneReturn.video === getVideo() && !A.isBg);
@@ -357,7 +598,7 @@
   function fastLayoutRecovery() { return Date.now() < modeTransitUntil || phoneReturnActive(); }
   function startPhoneReturn() {
     var v = getVideo(), id = qualityVideoId();
-    if (BROWSE || A.inPip || A.isCar || !A.backgroundAudioMode || nativeAudio.owned ||
+    if (BROWSE || A.inPip || A.isCar || !A.backgroundAudioMode ||
         !v || !id || v.ended || isAd() || PAUSED || bgWatch.explicitPause || bgWatch.held ||
         (!bgWatch.wanted && v.paused)) return;
     var entry = { video: v, id: id, until: Date.now() + 1600 };
@@ -381,7 +622,7 @@
     console.log('[aay] lightweight audio mode=' + next + ' background=' + bg);
     // Leaving audio-only: catch up with the DOM once (car/phone layout, ads, dialogs).
     if (!next) lastNonCriticalDomAt = 0;
-    if (!retained) { qualityApply.key = ''; applyPreferredQuality(); }
+    if (!retained) applyPreferredQuality();
     refreshPageObserver();
     if (tickTimer) { clearTimeout(tickTimer); tickTimer = 0; }
     schedTick();
@@ -410,9 +651,11 @@
   function updateCenterTransport(v) {
     var root = document.documentElement;
     if (!root) return;
-    var active = !BROWSE && !A.audioOnly && !nativeAudio.owned && !isAd() && !!v && !v.ended && /^\/(watch|live\/)/.test(location.pathname);
+    var active = !BROWSE && !A.audioOnly && !isAd() && !!v && !v.ended && /^\/(watch|live\/)/.test(location.pathname);
     root.classList.toggle('aay-center-transport', active);
     root.classList.toggle('aay-center-playing', active && !v.paused);
+    // It has data and moves on: no loading sign, whatever YouTube's player still believes.
+    root.classList.toggle('aay-center-steady', active && !v.paused && !v.seeking && v.readyState >= 3);
     // Reconcile replacement nodes as YouTube rebuilds the player during a resize.
     var next = [];
     if (active) {
@@ -496,7 +739,7 @@
     var center = mobileCenterButton(e.target);
     if (!center && !actualPlayPauseButton(e.target)) return;
     var v = getVideo(), p = ytPlayer();
-    if (!v || v.ended || A.audioOnly || nativeAudio.owned || isAd()) return;
+    if (!v || v.ended || A.audioOnly || isAd()) return;
     if (center) {
       e.preventDefault(); e.stopImmediatePropagation();
       if (!v.paused) { noteManualPause(); A.cmd('pause'); }
@@ -542,6 +785,11 @@
     console.log('[aay] intentional YouTube player pause');
   }
   try {
+    var origPlay = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function () {
+      scriptPlayAt = Date.now();
+      return origPlay.apply(this, arguments);
+    };
     var origPause = HTMLMediaElement.prototype.pause;
     HTMLMediaElement.prototype.pause = function () {
       var manual = !allowPause && Date.now() <= userPauseEligibleUntil;
@@ -554,6 +802,9 @@
         // No visible icon to repair in background/audio-only mode; an already paused element
         // cannot need a Play-state repair. Real resume is handled by the bounded watchdog.
         if (!this.paused && !A.audioOnly && (!A.isBg || A.inPip || A.isCar)) scheduleStateRepair(400);
+        // Again and again in the background: YouTube believes the video is paused. Its work for every
+        // one of these calls costs battery, and its next stream would stay silent.
+        else if (A.backgroundAudioMode && pauseStorm.count >= 8) scheduleStateRepair(400);
         // Some YouTube builds request hundreds of pauses during a PiP resize.
         // Capturing an Error stack on every intercepted call causes real UI jank.
         if (ignored <= 2 || ignored % 250 === 0) {
@@ -1189,7 +1440,8 @@
       'html.aay-center-transport .aay-center-relative {position:relative!important;}' +
       'html.aay-center-transport .aay-center-control > * {visibility:hidden!important;}' +
       'html.aay-center-transport .aay-center-control::after {content:"";display:block;position:absolute;left:50%;top:50%;width:44%;height:52%;transform:translate(-50%,-50%);pointer-events:none;box-sizing:border-box;background:white;clip-path:polygon(16% 0,100% 50%,16% 100%);}' +
-      'html.aay-center-transport.aay-center-playing .aay-center-control::after {clip-path:none;background:linear-gradient(to right,white 0%,white 34%,transparent 34%,transparent 66%,white 66%,white 100%);}';
+      'html.aay-center-transport.aay-center-playing .aay-center-control::after {clip-path:none;background:linear-gradient(to right,white 0%,white 34%,transparent 34%,transparent 66%,white 66%,white 100%);}' +
+      'html.aay-center-steady :is(#player-container-id,#player,#movie_player,.html5-video-player,ytm-custom-control) :is([class*="spinner" i],ytm-spinner){visibility:hidden!important;}';
     applyVideoFit();
     // Hide promos must control the app-install banners as well as upsell dialogs.
     if (CFG.hidePromos) css += CSS_OPEN_APP;
@@ -1336,20 +1588,11 @@
   }
   var lastSent = null;
   var lastStateJson = '', lastStateAt = 0, STATE_REPEAT_MS = 15000;
-  /* Experimental native audio: while the app's Media3 engine owns playback of `id`, the web
-   * video stays paused (explicit pause: no background recovery resumes it) at the lowest
-   * quality so it neither sounds nor downloads/decodes video. Metadata and queue still report. */
-  var nativeAudio = { owned: false, id: '' };
   // Nothing on screen shows the position while hidden (Android extrapolates the
   // media-session position): send progress less often; state changes stay instant.
   var BG_PROGRESS_MS = 10000;
   function report() {
     if (!N) return;
-    // The page moved to another video: native ownership was only for the previous one.
-    if (nativeAudio.owned && nativeAudio.id && qualityVideoId() && qualityVideoId() !== nativeAudio.id) {
-      nativeAudio.owned = false; nativeAudio.id = '';
-      console.log('[aay] native audio released: page changed video');
-    }
     // Away from a watch page, only small feed previews play: they are not "the video". Tell the app
     // nothing is playing (no picture in picture, no media controls for a preview).
     if (!/^\/(watch|live\/)/.test(location.pathname)) {
@@ -1384,15 +1627,16 @@
       // Persist explicit user Pause across IPC disconnect/reconnect.
       userPaused: !!(bgWatch && bgWatch.explicitPause && v.paused),
       ended: !!v.ended,
+      follow: endOf(v),
       buffering: !v.paused && !v.ended && v.readyState < 3,
       live: d === Infinity,
       ad: isAd(),
       pos: v.currentTime || 0,
       dur: isFinite(d) ? d : 0,
-      rate: v.playbackRate || 1,
+      rate: standsStill(v) ? still.rate : v.playbackRate || 1,
       next: !!H.nexttrack,
       prev: !!H.previoustrack,
-      native: !!nativeAudio.owned, qualityReloadMs: qualityReloadRemaining(v)
+      qualityReloadMs: qualityReloadRemaining(v)
     };
     var json = JSON.stringify(state), sentAt = Date.now();
     lastSent = state;
@@ -1518,16 +1762,40 @@
         }
         continue;
       }
-      if (CFG.autoContinue === false) continue;
-      var text = (d.textContent || '').toLowerCase();
-      if (/still watching|continue watching|are you there|toujours l|continuer à regarder|reprendre/.test(text)) {
-        var bs = d.querySelectorAll('button');
-        for (var k = 0; k < bs.length; k++) {
-          if (/^\s*(yes|continue|oui|continuer|ok|resume)/i.test(bs[k].textContent || '')) { bs[k].click(); break; }
+    }
+    keepWatching();
+  }
+  // YouTube asks after a long time without a touch, stops its player and waits for an answer. It is
+  // recognised by its words and its button, since the element around them changes from page to page.
+  var STILL_THERE = /still watching|continue watching|are you there|toujours l|continuer à regarder|reprendre/;
+  function keepWatching() {
+    if (BROWSE || CFG.autoContinue === false || PAUSED || bgWatch.explicitPause) return false;
+    var buttons = document.querySelectorAll('button,[role="button"]');
+    for (var i = 0; i < buttons.length; i++) {
+      var label = (buttons[i].textContent || '').trim();
+      if (label.length > 24 || !/^(yes|continue|oui|continuer|ok|resume)/i.test(label)) continue;
+      for (var box = buttons[i].parentElement, up = 0; box && up < 10; box = box.parentElement, up++) {
+        var text = box.textContent || '';
+        if (text.length > 400) break; // the page itself, not a question
+        if (!STILL_THERE.test(text.toLowerCase())) continue;
+        console.log('[aay] answered "Continue watching?"');
+        var button = buttons[i], v = getVideo();
+        function answer() {
+          button.click();
+          if (v && v.paused && !v.ended && !bgWatch.held) { try { var p = v.play(); if (p && p.catch) p.catch(function () {}); } catch (e) {} }
         }
-        var v1 = getVideo(); if (v1 && v1.paused) { try { v1.play(); } catch (e) {} }
+        if (v && v.paused) playUnseen(answer); else answer();
+        return true;
       }
     }
+    return false;
+  }
+  // It asks only when nobody has touched the page for long. While something plays, somebody listens.
+  var presentAt = 0;
+  function stillHere(v) {
+    if (BROWSE || CFG.autoContinue === false || PAUSED || !v || v.paused || Date.now() - presentAt < 60000) return;
+    presentAt = Date.now();
+    if (typeof window._lact === 'number') window._lact = presentAt; // YouTube's own time of the last touch
   }
 
   /* ---------- 9. Wiring: bind the video element, react to page changes ---------- */
@@ -1588,21 +1856,66 @@
     later(function () { stateRepairPending = false; syncPlayerState(); }, delay);
   }
   function syncPlayerState(transitionRepair) {
-    if (BROWSE || A.audioOnly || nativeAudio.owned) return;
+    if (BROWSE || (A.audioOnly && !A.backgroundAudioMode)) return;
     var v = getVideo(), p = ytPlayer();
     if (!v || !p || typeof p.getPlayerState !== 'function' || typeof p.playVideo !== 'function') return;
     if (v.paused || v.ended || v.readyState < 3 || PAUSED || bgWatch.explicitPause || bgWatch.held ||
         Date.now() <= userPauseEligibleUntil || isAd()) return;
     var st;
     try { st = p.getPlayerState(); } catch (e) { return; }
-    if (st !== 2) return; // 2 = paused
+    if (st !== 2 && st !== 3) return; // 2 = paused, 3 = loading
     var now = Date.now();
     if (!transitionRepair && now - stateFixAt < 12000) return; // normal watchdog cooldown
     stateFixAt = now;
+    if (st === 3) { clearStaleLoading(v, p); return; }
     try {
       p.playVideo();
       console.log('[aay] reconciled stale player Play icon');
+      later(function () { tellItPlays(v, p); }, 400);
     } catch (e) {}
+  }
+  // A play() on a video that plays already makes no event, so YouTube goes on thinking it is paused,
+  // shows Play and asks for a pause again and again. Give it the events it waits for.
+  function tellItPlays(v, p) {
+    if (keepWatching()) return; // it has a reason to think so
+    function wrong() {
+      try { return v === getVideo() && !v.paused && !v.ended && !v.seeking && v.readyState >= 3 && !PAUSED &&
+        !bgWatch.explicitPause && !bgWatch.held && Date.now() > userPauseEligibleUntil && p.getPlayerState() === 2; } catch (e) { return false; }
+    }
+    if (!wrong()) return;
+    try { v.dispatchEvent(new Event('play')); v.dispatchEvent(new Event('playing')); } catch (e) {}
+    later(function () { console.log('[aay] told YouTube that the video plays: ' + (wrong() ? 'still paused to it' : 'it agrees')); }, 400);
+  }
+  // YouTube believes that the video still loads, but it has data and moves on. The page's style hides the
+  // loading sign already; this only gives YouTube the event it missed. Nothing is asked of its player,
+  // and after a few times in vain it is left alone.
+  var loading = { src: '', tries: 0 };
+  function clearStaleLoading(v, p) {
+    var at = v.currentTime;
+    function stale() {
+      try { return v === getVideo() && !v.paused && !v.ended && !v.seeking && v.readyState >= 3 && v.currentTime > at &&
+        p.getPlayerState() === 3; } catch (e) { return false; }
+    }
+    if (loading.src !== v.currentSrc) loading = { src: v.currentSrc, tries: 0 };
+    if (loading.tries >= 4) return;
+    later(function () {
+      if (!stale()) return;
+      loading.tries++;
+      try { v.dispatchEvent(new Event('playing')); } catch (e) {}
+      later(function () { console.log('[aay] stale loading sign: ' + (stale() ? 'still there' : 'cleared')); }, 400);
+    }, 400);
+  }
+  // Back on the screen, from wherever: YouTube's button must show what the video really does.
+  var returnChecks = 0;
+  function checkAfterReturn() {
+    var serial = ++returnChecks;
+    [300, 1300, 3000].forEach(function (ms) {
+      later(function () {
+        if (serial !== returnChecks || A.isBg) return;
+        updateCenterTransport(getVideo());
+        if (!keepWatching()) syncPlayerState(true);
+      }, ms);
+    });
   }
   // Never toggle video opacity as a repaint workaround. On Android that can
   // promote/demote Chromium's hardware video overlay and leave a black Surface.
@@ -1616,73 +1929,14 @@
   function ytPlayer() {
     return document.getElementById('movie_player') || document.querySelector('.html5-video-player');
   }
-  // Feasibility probe only. Never log signed URLs, tokens or response bodies.
-  // A stale SPA response must not be attributed to the currently playing video.
-  // Explicit opt-in only. Use only fields already supplied to this active player.
-  // No cookies, client impersonation, challenge computation or signature deciphering.
-  A.localAudioDescriptor = function (id) {
-    if (!CFG.nativeAudio || !CFG.localSabr || BROWSE || !A.backgroundAudioMode ||
-        A.inPip || A.isCar || isAd() || !id || qualityVideoId() !== id) return null;
-    try {
-      var p = ytPlayer(), v = getVideo(), r = p && p.getPlayerResponse ? p.getPlayerResponse() : null;
-      function matches(x) { return x && x.videoDetails && x.videoDetails.videoId === id; }
-      if (!matches(r)) r = window.ytInitialPlayerResponse;
-      if (!matches(r) || !v || v.ended || v.paused || !isFinite(v.duration) || v.duration <= 0 ||
-          r.videoDetails.isLiveContent || !r.playabilityStatus || r.playabilityStatus.status !== 'OK') return null;
-      var data = r.streamingData || {}, config = r.playerConfig || {};
-      var media = config.mediaCommonConfig || {}, us = media.mediaUstreamerRequestConfig || {};
-      var uc = us.videoPlaybackUstreamerConfig || data.videoPlaybackUstreamerConfig || '';
-      var formats = (Array.isArray(data.adaptiveFormats) ? data.adaptiveFormats : []).slice(0, 64);
-      var audio = [];
-      formats.forEach(function (f) {
-        if (!f || typeof f.mimeType !== 'string' || !/^audio\//i.test(f.mimeType) ||
-            f.isDrc || (f.audioTrack && f.audioTrack.audioIsDefault !== true)) return;
-        audio.push({itag: Number(f.itag), mimeType: f.mimeType.slice(0, 128),
-          bitrate: Number(f.bitrate), audioSampleRate: Number(f.audioSampleRate), audioChannels: Number(f.audioChannels),
-          contentLength: String(f.contentLength || '').slice(0, 24), lastModified: String(f.lastModified || '').slice(0, 24),
-          approxDurationMs: String(f.approxDurationMs || '').slice(0, 24), xtags: String(f.xtags || '').slice(0, 256),
-          initRange: f.initRange ? {start: String(f.initRange.start), end: String(f.initRange.end)} : null,
-          indexRange: f.indexRange ? {start: String(f.indexRange.start), end: String(f.indexRange.end)} : null,
-          url: typeof f.url === 'string' ? f.url.slice(0, 8192) : ''});
-      });
-      return {videoId: id, durationMs: Math.round(v.duration * 1000), audio: audio.slice(0, 16),
-        serverAbrStreamingUrl: typeof data.serverAbrStreamingUrl === 'string' ? data.serverAbrStreamingUrl.slice(0, 8192) : '',
-        ustreamerConfig: typeof uc === 'string' ? uc.slice(0, 16384) : ''};
-    } catch (e) { return null; }
-  };
-  function audioStreamProbe(p) {
-    var out = { audioFormats: -1, audioDirect: -1, audioWrapped: -1, audioAac: -1, audioOpus: -1, audioSabr: -1, audioHls: -1, audioDash: -1 };
-    if (!CFG.nativeAudio || BROWSE || isAd()) return out;
-    try {
-      var id = qualityVideoId(), response = p && p.getPlayerResponse ? p.getPlayerResponse() : null;
-      function matches(r) { return r && r.videoDetails && r.videoDetails.videoId === id && id; }
-      if (!matches(response)) response = window.ytInitialPlayerResponse;
-      if (!matches(response)) return out;
-      var data = response.streamingData || {};
-      var formats = data.adaptiveFormats;
-      out.audioSabr = typeof data.serverAbrStreamingUrl === 'string' && data.serverAbrStreamingUrl.length > 0 ? 1 : 0;
-      out.audioHls = typeof data.hlsManifestUrl === 'string' && data.hlsManifestUrl.length > 0 ? 1 : 0;
-      out.audioDash = typeof data.dashManifestUrl === 'string' && data.dashManifestUrl.length > 0 ? 1 : 0;
-      if (!Array.isArray(formats)) return out;
-      out.audioFormats = 0; out.audioDirect = 0; out.audioWrapped = 0; out.audioAac = 0; out.audioOpus = 0;
-      formats.slice(0, 256).forEach(function (f) {
-        if (!f || typeof f.mimeType !== 'string' || !/^audio\//i.test(f.mimeType)) return;
-        out.audioFormats++;
-        if (typeof f.url === 'string' && /^https:\/\//i.test(f.url)) out.audioDirect++;
-        else if (f.signatureCipher || f.cipher) out.audioWrapped++;
-        if (/mp4a|audio\/aac/i.test(f.mimeType)) out.audioAac++;
-        if (/opus/i.test(f.mimeType)) out.audioOpus++;
-      });
-    } catch (e) {}
-    return out;
-  }
   function applyPlayerPrefs() {
     if (BROWSE) return;
     var v = getVideo(), p = ytPlayer();
     if (!v) return;
     try { if (v.loop !== !!CFG.loop) v.loop = !!CFG.loop; } catch (e) {}
     var speed = Number(CFG.speed) || 1;
-    if (!isAd() && v.duration !== Infinity && Math.abs(v.playbackRate - speed) > 0.01) {
+    if (standsStill(v)) still.rate = speed; // for a moment, see A.meet; it gets its speed after that
+    else if (!isAd() && v.duration !== Infinity && Math.abs(v.playbackRate - speed) > 0.01) {
       try {
         if (p && typeof p.setPlaybackRate === 'function') p.setPlaybackRate(speed);
         if (Math.abs(v.playbackRate - speed) > 0.01) v.playbackRate = speed;
@@ -1751,7 +2005,7 @@
   var qualityReload = { id: '', until: 0, observed: false };
   function qualityReloadRemaining(v) {
     if (!v || !v.paused || v.ended || PAUSED || bgWatch.explicitPause || bgWatch.held ||
-        nativeAudio.owned || !bgWatch.wanted || !qualityReload.observed || qualityReload.id !== qualityVideoId()) return 0;
+        !bgWatch.wanted || !qualityReload.observed || qualityReload.id !== qualityVideoId()) return 0;
     return Math.max(0, qualityReload.until - Date.now());
   }
   function qualityVideoId() {
@@ -1865,13 +2119,18 @@
       bgWatch.attempts = 0;
       bgWatch.lastAttemptAt = 0;
       if (giveUp) bgWatch.wanted = false;
+      else {
+        // YouTube still believes in the pause and would stop the video again at its next tick.
+        A.transit(2500);
+        stateFixAt = 0;
+        later(function () { syncPlayerState(true); }, 500);
+      }
     }
     schedReport(0);
   };
 
   function backgroundWatchdog() {
     if (!A.audioOnly || A.backgroundAudioMode) {
-      bgSaverCheck();
       try { overloadCheck(getVideo()); } catch (e) {}
       try { logPlayingFormat(getVideo()); } catch (e) {}
     }
@@ -1895,7 +2154,7 @@
     // In the phone, PiP, mini-player and car, an unexpected pause is recoverable.
     if ((A.isBg || A.hold) && !A.isCar && !A.audioOnly && CFG.backgroundPlay === false) return;
     if (bgWatch.id !== id) {
-      bgWatch.id = id; bgWatch.wanted = AUTO || (!v.paused && !PAUSED);
+      bgWatch.id = id; bgWatch.wanted = AUTO || following(id) || (!v.paused && !PAUSED);
       bgWatch.explicitPause = false; bgWatch.attempts = 0; bgWatch.lastAttemptAt = 0;
     }
     if (PAUSED) {
@@ -1906,6 +2165,7 @@
     }
     if (!v.paused) {
       bgWatch.wanted = true;
+      stillHere(v);
       if (!bgWatch.playingSince) bgWatch.playingSince = Date.now();
       if (Date.now() - bgWatch.playingSince >= 3000) {
         bgWatch.attempts = 0; bgWatch.lastAttemptAt = 0;
@@ -1940,12 +2200,16 @@
     if (bgWatch.lastAttemptAt && now - bgWatch.lastAttemptAt < retryMs) return;
     bgWatch.lastAttemptAt = now;
     bgWatch.attempts++;
+    if (keepWatching()) return;
     console.log('[aay] unexpected pause: resume attempt ' + bgWatch.attempts +
       ' (bg=' + A.isBg + ' pip=' + A.inPip + ' mini=' + A.isMini + ' car=' + A.isCar + ')');
-    try { var p = v.play(); if (p && p.catch) p.catch(function (e) {
-      console.log('[aay] playback recovery rejected: ' + (e && e.name || 'unknown'));
-    }); } catch (e) { console.log('[aay] playback recovery failed: ' + e); }
-    schedReport(150);
+    playUnseen(function () {
+      if (v !== getVideo() || !v.paused || PAUSED || bgWatch.held) return;
+      try { var p = v.play(); if (p && p.catch) p.catch(function (e) {
+        console.log('[aay] playback recovery rejected: ' + (e && e.name || 'unknown'));
+      }); } catch (e) { console.log('[aay] playback recovery failed: ' + e); }
+      schedReport(150);
+    });
   }
   A.checkBackgroundPlayback = backgroundWatchdog;
 
@@ -1973,6 +2237,9 @@
     var p = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
     var id = urlId();
     var known = id && id === net.lastId ? net.lastPos : 0;
+    // The app knows only the last report, which is ten seconds old on a hidden page; the page noted the rest.
+    var noted = qualityState.id && qualityState.id === qualityVideoId() ? qualityState.position : 0;
+    if (posSec > 0 && noted > posSec && noted - posSec < 15) posSec = noted;
     var start = Math.max(0, Math.floor(posSec > 0 ? posSec : (known || (v && v.currentTime) || 0)));
     net.recoveredAt = Date.now();
     bgWatch.attempts = 0; bgWatch.lastAttemptAt = 0; bgWatch.wanted = true; bgWatch.held = false;
@@ -2020,7 +2287,7 @@
     trackNewVideoElement(v);
     if (bgWatch.id !== qualityVideoId()) {
       bgWatch.id = qualityVideoId();
-      bgWatch.wanted = !v.paused;
+      bgWatch.wanted = !v.paused || following(bgWatch.id);
       bgWatch.explicitPause = false;
       bgWatch.attempts = 0; bgWatch.lastAttemptAt = 0;
     }
@@ -2031,12 +2298,18 @@
       v.addEventListener(ev, function () {
         if (v !== getVideo()) return; // an old element must not change current playback intent
         if (ev === 'emptied' || ev === 'loadstart') rememberSourceChange(v, ev);
-        if (ev === 'ended') { qualityState.reset = null; bgWatch.wanted = false; }
+        if (ev === 'ended') { qualityState.reset = null; endOf(v); bgWatch.wanted = false; }
+        if (ev === 'playing' && !BROWSE) autoplaySwitch();
         if (ev === 'play') {
           if (bgWatch.held && Date.now() <= userResumeEligibleUntil) {
             // A play the user just asked for: the hold ends, the app learns it from the report.
             bgWatch.held = false;
             PAUSED = false; bgWatch.wanted = true; bgWatch.explicitPause = false;
+          } else if (bgWatch.held && Date.now() - scriptPlayAt > 1000) {
+            // No script asked for it: Android gave the sound back (a call ended) and the browser plays on.
+            console.log('[aay] the sound is ours again: media hold ends');
+            PAUSED = false; bgWatch.wanted = true; bgWatch.explicitPause = false;
+            A.mediaHold(false);
           } else if (bgWatch.held) {
             // YouTube can issue a delayed play() after another app takes audio.
             allowPause = true;
@@ -2160,7 +2433,6 @@
       perf.ticks++;
       perf.tickMs += Math.max(0, Date.now() - started);
       refreshPageObserver();
-      checkMiniSize();
     }
   }
   // YouTube mutates the page continuously, even when the player is unchanged.
@@ -2268,7 +2540,7 @@
       // may intentionally skip frames, so it must never drive visible-video quality pressure.
       var visible = !A.audioOnly && (!A.isBg || A.inPip || A.isCar);
       var prior = perf.frameWindow, policyDrop = -1;
-      if (playing && visible && same && prior.visible && !v.seeking && !nativeAudio.owned) {
+      if (playing && visible && same && prior.visible && !v.seeking) {
         if (typeof v.requestVideoFrameCallback !== 'function') {
           policyDrop = droppedPct; // legacy browsers without compositor samples
         } else if (prior.pct >= 0 && displayed >= 0 &&
@@ -2283,7 +2555,6 @@
       perf.frameWindow = { id: frameId, start: perf.lastAt, end: now, frames: df, dropped: dd,
         pct: droppedPct, visible: visible && playing && !v.seeking };
       if (playing && N && typeof N.perf === 'function') try {
-        var audioProbe = audioStreamProbe(p);
         N.perf(JSON.stringify({ sec: Math.round(span / 1000), ticks: perf.ticks,
           tickMs: Math.round(perf.tickMs), mutations: perf.mutations,
           sourceLoads: perf.sourceLoads, layout: perf.layoutChanges,
@@ -2296,10 +2567,7 @@
           clockStallMs: clockStallMs,
           dupReports: perf.dupReports, observed: pageObserved, level: perfState.level,
           width: v.videoWidth || 0, height: v.videoHeight || 0,
-          codec: codec, tier: tier, audioOnly: !!A.audioOnly, nativeAudioOwns: !!nativeAudio.owned,
-          audioFormats: audioProbe.audioFormats, audioDirect: audioProbe.audioDirect,
-          audioWrapped: audioProbe.audioWrapped, audioAac: audioProbe.audioAac, audioOpus: audioProbe.audioOpus,
-          audioSabr: audioProbe.audioSabr, audioHls: audioProbe.audioHls, audioDash: audioProbe.audioDash,
+          codec: codec, tier: tier, audioOnly: !!A.audioOnly,
           centerCount: centerCount, centerPlaying: !v.paused }), BRIDGE_TOKEN);
       } catch (e) {}
       perf.lastAt = now; perf.lastFrames = frames; perf.lastDropped = dropped;
@@ -2446,6 +2714,67 @@
     }, 2500);
   }
   function next() { skip('next'); }
+
+  /* ---------- What follows the end of a video ----------
+   * YouTube's page starts the next one. The app keeps the phone awake meanwhile, and asks here (goOn)
+   * when nothing came. 'next': another one has to come. 'wait': only YouTube knows. '': this was the end. */
+  var AUTOPLAY_SWITCH = 'button.ytm-autonav-toggle-button-container, button.ytwAutonavToggleButtonHost, ' +
+    '.ytm-autonav-toggle-button-container [aria-pressed], .ytp-autonav-toggle-button';
+  var FOLLOW_MS = 40000;
+  var follow = { how: '', id: '', at: 0 };
+  // YouTube's own Autoplay switch. Its page draws it only now and then, so the last look is kept.
+  function autoplaySwitch() {
+    var seen = '';
+    try {
+      Array.prototype.some.call(document.querySelectorAll(AUTOPLAY_SWITCH), function (b) {
+        var on = b.getAttribute('aria-pressed') || b.getAttribute('aria-checked');
+        seen = on === 'true' ? 'on' : on === 'false' ? 'off' : '';
+        return !!seen;
+      });
+      if (seen) { if (localStorage.getItem('aay-autoplay') !== seen) localStorage.setItem('aay-autoplay', seen); return seen; }
+      return localStorage.getItem('aay-autoplay') || '';
+    } catch (e) { return seen; }
+  }
+  document.addEventListener('click', function (e) {
+    if (!BROWSE && e.target && e.target.closest && e.target.closest(AUTOPLAY_SWITCH)) later(autoplaySwitch, 400);
+  }, true);
+  // Someone at the page decides alone: a tap on Cancel must not bring the next video.
+  document.addEventListener('pointerdown', function () { if (follow.how === 'next') follow.touched = true; }, true);
+  function listPlace() {
+    var list = (location.search.match(/[?&]list=([^&]+)/) || [])[1] || '';
+    if (!list) return '';
+    if (/^RD/.test(list)) return 'more'; // a Mix has no end
+    try {
+      var p = ytPlayer(), ids = p && p.getPlaylist && p.getPlaylist(), at = p && p.getPlaylistIndex ? p.getPlaylistIndex() : -1;
+      if (ids && ids.length && at >= 0) return at < ids.length - 1 ? 'more' : 'last';
+    } catch (e) {}
+    return 'unknown';
+  }
+  function whatFollows(v) {
+    var how = '', list = listPlace(), auto = autoplaySwitch();
+    if (!BROWSE && !PAUSED && !bgWatch.explicitPause && !bgWatch.held && !v.loop && !isAd() &&
+        /^\/(watch|live\/)/.test(location.pathname))
+      how = list ? (list === 'more' ? 'next' : 'wait') : auto === 'on' ? 'next' : auto === 'off' ? '' : 'wait';
+    console.log('[aay] video ended: ' + (how || 'nothing') + ' follows (autoplay ' + (auto || 'not seen') + ', playlist ' + (list || 'none') + ')');
+    return { how: how, id: played.id || qualityVideoId(), at: Date.now() }; // YouTube may be at the next one already
+  }
+  // The last timeupdate and pause already see the end, before its event: the first report has to say what follows.
+  function endOf(v) {
+    if (!v.ended) { follow.open = false; return ''; }
+    if (!follow.open) { follow = whatFollows(v); follow.open = true; }
+    return follow.how;
+  }
+  function following(id) {
+    return !!(follow.how && id && id !== follow.id && Date.now() - follow.at < FOLLOW_MS && !PAUSED && !bgWatch.explicitPause);
+  }
+  A.goOn = function () {
+    var v = getVideo(), id = qualityVideoId();
+    if (follow.how !== 'next' || follow.touched || PAUSED || bgWatch.explicitPause || bgWatch.held || Date.now() - follow.at >= FOLLOW_MS) return;
+    if (following(id) || following(urlId())) { backgroundWatchdog(); return; } // it is there already and only has to play
+    if (!v || !v.ended) return;
+    console.log('[aay] next video: YouTube did not go on, the app does');
+    next();
+  };
   function prev() {
     var v = getVideo();
     if (v && v.currentTime > 5) {
@@ -2476,6 +2805,7 @@
     }
   }
   A.cmd = function (c, arg) {
+    restEnds('command');
     var v = getVideo();
     try {
       switch (c) {
@@ -2490,94 +2820,10 @@
     schedReport(200);
   };
 
-  /* on: the native engine owns playback of the current video (pause, lowest quality, no recovery).
-   * off: continue at posSec (-1 keeps position), playing only when resume. */
-  var returnPreparation = null;
-  function matchesReturnVideo(id) {
-    var url = urlId();
-    return /^\/(watch|live\/)/.test(location.pathname) && qualityVideoId() === id && (!url || url === id);
-  }
-  function holdNativeReturnQuality(id) {
-    if (!id || A.isCar || A.inPip || A.isBg) return;
-    var cap = { id: id, until: Date.now() + 1200 };
-    nativeReturnCap = cap;
-    later(function () {
-      if (nativeReturnCap !== cap) return;
-      nativeReturnCap = null;
-      applyPreferredQuality();
-    }, 1200);
-  }
-  function keepNativeReturnQuality() {
-    return nativeReturnCap && nativeReturnCap.id === qualityVideoId() && Date.now() < nativeReturnCap.until;
-  }
-  A.prepareNativeWebReturn = function (id, posSec, first) {
-    var v = getVideo();
-    if (first) returnPreparation = null;
-    if (BROWSE || !v || !id || isAd() || v.ended || !nativeAudio.owned ||
-        nativeAudio.id !== id || !matchesReturnVideo(id)) return false;
-    if (!returnPreparation || returnPreparation.video !== v || returnPreparation.id !== id) {
-      if (isFinite(posSec) && posSec >= 0 && Math.abs(v.currentTime - posSec) > 0.25) {
-        try { v.currentTime = posSec; } catch (e) { return false; }
-      }
-      returnPreparation = { video: v, id: id };
-    }
-    return v.paused && !v.seeking && v.readyState >= 3;
-  };
-
-  A.nativeAudio = function (on, posSec, resume, expectedId) {
-    var v = getVideo();
-    if (on) {
-      returnPreparation = null;
-      nativeAudio.owned = true;
-      nativeAudio.id = qualityVideoId();
-      AUTO = false; PAUSED = true; bgWatch.explicitPause = true; bgWatch.wanted = false; ++skipSerial;
-      if (v) enforceExplicitPause(v);
-      console.log('[aay] native audio owns playback; web paused');
-    } else {
-      var primed = returnPreparation;
-      returnPreparation = null;
-      // Match the document's video at execution time, not just the last
-      // asynchronously reported player state. Never seek or play a new item.
-      if (expectedId && (!matchesReturnVideo(expectedId) || isAd() ||
-          (nativeAudio.owned && nativeAudio.id !== expectedId))) {
-        if (nativeAudio.id === expectedId) { nativeAudio.owned = false; nativeAudio.id = ''; }
-        schedReport(0);
-        return;
-      }
-      var was = nativeAudio.owned;
-      nativeAudio.owned = false; nativeAudio.id = '';
-      // Only a successful, already-buffered warmup may trade a small amount
-      // of drift for avoiding a second seek before the first audible frame.
-      var close = resume && primed && primed.video === v && primed.id === expectedId &&
-        v.paused && !v.seeking && v.readyState >= 3 && Math.abs(v.currentTime - posSec) <= 0.65;
-      if (v && posSec >= 0 && isFinite(posSec) && !close) {
-        try { v.currentTime = posSec; } catch (e) {}
-      }
-      if (resume) {
-        if (was && expectedId) holdNativeReturnQuality(expectedId);
-        A.cmd('play');
-      } else if (v && posSec >= 0) {
-        AUTO = false; PAUSED = true; bgWatch.explicitPause = true; bgWatch.wanted = false; ++skipSerial;
-        enforceExplicitPause(v);
-      }
-      if (was) console.log('[aay] web engine owns playback again');
-    }
-    if (!keepNativeReturnQuality()) qualityApply.key = '';
-    applyPreferredQuality();
-    schedReport(0);
-  };
-  A.confirmNativeSilence = function (id) {
-    var v = getVideo();
-    if (BROWSE || !v || v.ended || isAd() || !id || qualityVideoId() !== id) return false;
-    A.nativeAudio(true, -1, false);
-    updateCenterTransport(v);
-    return nativeAudio.owned && v.paused && qualityVideoId() === id;
-  };
-  A.nativeOwned = function () { return nativeAudio.owned; };
-
   A.__cfg = function () { return CFG; };
   A.config = function (c) {
     var oldSponsor = CFG.sponsorBlock, oldExtra = CFG.sbExtra, oldDislike = CFG.returnDislike;
+    var oldQuality = CFG.preferredQuality, oldMetered = !!CFG.metered;
     for (var k in c) { if (Object.prototype.hasOwnProperty.call(c, k)) CFG[k] = c[k]; }
     applyCss();
     applyPlayerPrefs();
@@ -2596,6 +2842,8 @@
       }
     }
     writeYouTubeQuality(savedQuality());
+    // Picked in the app's settings: now. Another network's own quality can wait.
+    if (CFG.preferredQuality !== oldQuality && !!CFG.metered === oldMetered && !A.isBg) applyPreferredQuality(true);
     A.setBg(A.isBg);
     skipAd();
     schedTick();
@@ -3125,20 +3373,12 @@
     // Reconcile at the existing bounded post-resize checkpoints below, independently
     // of a previous watchdog repair (which has a 12 s cooldown).
     var expandId = leavingMini ? qualityVideoId() : '', expandRoute = leavingMini ? urlId() : '';
-    miniSized.since = on ? Date.now() : 0;
-    var wasSized = miniSized.active;
-    miniSized.active = false;
-    miniSized.retries = 0;
-    if (miniSized.timer) { clearTimeout(miniSized.timer); miniSized.timer = 0; }
-    // The size check does not depend on DOM mutations (a still page has none): its own timer.
-    if (on) miniSized.timer = setTimeout(miniSizeTimerFired, MINI_SIZE_SETTLE_MS);
-    if (wasSized) { qualityApply.key = ''; } // full player gets its quality back with the next apply
     smallLayout();
     carLayout();
     A.setBg(A.isBg);
     if (leavingMini && v) {
       [500, 1400, 2900].forEach(function (ms) { later(function () {
-        if (serial !== miniExpandSerial || A.isMini || A.inPip || A.audioOnly || nativeAudio.owned || PAUSED ||
+        if (serial !== miniExpandSerial || A.isMini || A.inPip || A.audioOnly || PAUSED ||
             bgWatch.explicitPause || bgWatch.held || Date.now() <= userPauseEligibleUntil || isAd()) return;
         var current = getVideo();
         if (!current || current !== v || current.ended || qualityVideoId() !== expandId || urlId() !== expandRoute) return;
@@ -3170,6 +3410,7 @@
     if (on) {
       later(function () { var w = getVideo(); if (w) console.log('[aay] pip after layout: ' + videoInfo(w).text); }, 1500);
     }
+    checkAfterReturn();
     A.setBg(A.isBg);
   };
 
@@ -3189,42 +3430,29 @@
     var q = CFG.preferredQuality || 'hd720';
     return q === 'auto' || Object.values(qualityLabels).indexOf(q) >= 0 ? q : 'hd720';
   }
-  /* Battery saver with the screen off / app hidden: nothing can show the video,
-   * so drop it to 144p (lowest tier: least decoding while audio plays), enough for
-   * the few seconds YouTube may play from that buffer after you return. Safeguards:
-   *  - only after 60 s hidden (checking a message never touches quality), or 20 s when
-   *    the screen was switched off, which is rarely undone within seconds;
-   *  - only when the app reports it is not on screen (A.isBg: no visible activity,
-   *    not PiP). Chromium's own hidden flag is NOT required: the WebView stays
-   *    attached for background play, so Chromium can still report it visible and
-   *    keep decoding 720p at full frame rate behind other apps (~100% CPU measured);
-   *  - never in PiP, the mini player, on the car screen, during an ad or on a live stream;
-   *  - the saved quality comes back the moment the app is visible again;
-   *  - circuit breaker: if audio stalls after the switch, go back to the saved
-   *    quality and do not try again in this session. */
-  var BG_SAVER_DELAY = 60000, BG_SAVER_SCREEN_OFF_DELAY = 20000, BG_SAVER_QUALITY = 'tiny';
-  // Only an already enabled background battery saver may react earlier under pressure.
-  // Never change the visible player's quality or flip a saver already armed during a cool-down.
+  /* On mobile data, a video that starts while nobody can see it (app hidden, not in a small window or
+   * the car) comes in 360p: a third of the data, and still a picture when the user comes back, because it
+   * stays until that video is paused or ends. Never on live streams or during an ad, and only after a
+   * minute, or 20 s with the screen off. */
+  var BG_SAVER_DELAY = 60000, BG_SAVER_SCREEN_OFF_DELAY = 20000, BG_SAVER_QUALITY = 'medium';
   function bgSaverDelay() {
     return perfState.level >= 2 || bgSaver.screenOff ? BG_SAVER_SCREEN_OFF_DELAY : perfState.level === 1 ? 30000 : BG_SAVER_DELAY;
   }
-  var bgSaver = { screenOff: false, since: 0, timer: 0, switchedAt: 0, at: 0, pos: -1, broken: false, armed: false };
+  var bgSaver = { screenOff: false, since: 0 };
   function realHidden() {
     try { return Object.getOwnPropertyDescriptor(Document.prototype, 'hidden').get.call(document); }
     catch (e) { return false; }
   }
   function bgSaverActive() {
-    if ((A.audioOnly && !A.backgroundAudioMode) || !A.isBg || A.isCar || A.inPip || (A.isMini && !A.backgroundAudioMode) || !CFG.lowQuality || CFG.backgroundPlay === false) return false;
-    if (bgSaver.broken || !bgSaver.since || (!bgSaver.armed && Date.now() - bgSaver.since < bgSaverDelay())) return false;
+    if ((A.audioOnly && !A.backgroundAudioMode) || !A.isBg || A.isCar || A.inPip || (A.isMini && !A.backgroundAudioMode) || CFG.backgroundPlay === false) return false;
+    if (!CFG.metered || !bgSaver.since || Date.now() - bgSaver.since < bgSaverDelay()) return false;
     if (isAd()) return false;
     var v = getVideo();
     if (!v || !isFinite(v.duration)) return false; // never on live streams
-    if (!bgSaver.armed) { bgSaver.armed = true; bgSaver.switchedAt = Date.now(); bgSaver.pos = -1; }
     return true;
   }
   /* PiP and the mini player are small windows: above 1080p both turned black
-   * (720p rendered fine). Like the YouTube app, cap them at 720p; the saved
-   * quality returns as soon as the full player is back. */
+   * (720p rendered fine). Like the YouTube app, cap them at 720p. */
   var PIP_MAX_QUALITY = 'hd720';
   /* Runtime overload fallback: the capability probe is only a prediction. If a tier
    * above 1080p stalls with data buffered, or drops most frames, lower the device
@@ -3242,55 +3470,8 @@
     if (hot === thermalHot) return;
     thermalHot = hot;
     console.log('[aay] device ' + (hot ? 'hot: capping quality at 1080p' : 'cooled: quality limit lifted'));
-    qualityApply.key = '';
-    applyPreferredQuality();
+    applyPreferredQuality(hot);
   };
-  /* Sustained size-based ceiling for the phone's own mini player. A brief mini/full toggle never
-   * switches quality: the size tier applies only after the mini player stayed open for
-   * MINI_SIZE_SETTLE_MS, and is checked on the normal tick (no extra timer). Each switch reloads
-   * the stream (and expanding reloads it again), so only a long stay pays off. */
-  var MINI_SIZE_SETTLE_MS = 60000;
-  var MINI_SIZE_RETRY_MS = 5000, MINI_SIZE_RETRIES = 6;
-  var miniSized = { since: 0, active: false, quality: '', timer: 0, retries: 0 };
-  /* Tier for the shown size; '' = large enough for the 720p ceiling; null = size not known yet
-   * (no video, no layout box). */
-  function smallPlayerQuality() {
-    var v = getVideo();
-    if (!v || typeof v.getBoundingClientRect !== 'function') return null;
-    var r = null;
-    try { r = v.getBoundingClientRect(); } catch (e) {}
-    var dpr = window.devicePixelRatio || 1;
-    var shown = r && r.width > 0 && r.height > 0 ? Math.min(r.height, r.width * 9 / 16) * dpr : 0;
-    if (!shown) return null;
-    if (shown <= 260) return 'small';
-    if (shown <= 400) return 'medium';
-    // 480p vs the 720p ceiling saves too little to justify two stream reloads.
-    return '';
-  }
-  function miniSizeTimerFired() { miniSized.timer = 0; checkMiniSize(true); }
-  function checkMiniSize(fromTimer) {
-    if (miniSized.active || !miniSized.since || !A.isMini || A.inPip || A.isCar) return;
-    // Timers may fire a few ms early; never re-arm here (the tick and the retry timer cover it).
-    if (Date.now() - miniSized.since < MINI_SIZE_SETTLE_MS - 250) return;
-    var q = smallPlayerQuality();
-    if (q === null) {
-      // Dimensions not available yet: measure again a little later, a bounded number of times.
-      if (fromTimer && !miniSized.timer && miniSized.retries < MINI_SIZE_RETRIES) {
-        miniSized.retries++;
-        miniSized.timer = setTimeout(miniSizeTimerFired, MINI_SIZE_RETRY_MS);
-      }
-      return;
-    }
-    if (miniSized.timer) { clearTimeout(miniSized.timer); miniSized.timer = 0; }
-    miniSized.quality = q;
-    miniSized.active = true;
-    if (!miniSized.quality) return; // large: keep the 720p small-window ceiling
-    console.log('[aay] mini player sustained: quality ceiling ' + miniSized.quality);
-    qualityApply.key = '';
-    applyPreferredQuality();
-  }
-  A.miniSized = function () { return miniSized.active ? miniSized.quality : ''; };
-
   function effectiveCap() {
     var cap = deviceCapH;
     if (thermalHot) cap = cap ? Math.min(cap, THERMAL_CAP) : THERMAL_CAP;
@@ -3311,8 +3492,7 @@
     var capChanged = (PERF_CAP_H[next] || 0) !== (PERF_CAP_H[perfState.level] || 0);
     console.log('[aay] performance level ' + perfState.level + ' -> ' + next);
     perfState.level = next;
-    if (capChanged) { qualityApply.key = ''; applyPreferredQuality(); }
-    if (A.isBg && bgSaver.since && !bgSaver.armed) armBgSaverTimer();
+    if (capChanged) applyPreferredQuality();
   };
   function capForDevice(q) {
     var cap = effectiveCap();
@@ -3340,7 +3520,7 @@
   }
   function overloadCheck(v) {
     var p = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
-    if (!p || !v || v.paused || v.ended || v.seeking || isAd() || nativeAudio.owned) { resetOverloadWindow(); return; }
+    if (!p || !v || v.paused || v.ended || v.seeking || isAd()) { resetOverloadWindow(); return; }
     var id = qualityVideoId();
     if (overload.video !== v || overload.id !== id) {
       resetOverloadWindow(); overload.video = v; overload.id = id;
@@ -3373,7 +3553,6 @@
         deviceCapH = up && up < 4320 ? up : 0;
         overload.goodSince = now; overload.coolUntil = now + OVERLOAD_COOLDOWN_MS;
         console.log('[aay] playback stable: quality limit ' + (deviceCapH ? 'raised to ' + deviceCapH + 'p' : 'removed'));
-        qualityApply.key = '';
         applyPreferredQuality();
       }
       return;
@@ -3389,8 +3568,7 @@
     if (!nativeCaps) try { localStorage.setItem('aay-max-smooth-h', String(lower)); } catch (e) {}
     console.log('[aay] ' + cur + ' overloads this device (' + (stalled ? 'stalled with ' + Math.round(ahead) +
       's buffered' : Math.round(dd * 100 / df) + '% frames dropped') + '): limit now ' + lower + 'p');
-    qualityApply.key = '';
-    applyPreferredQuality();
+    applyPreferredQuality(true);
   }
   A.overloadCheck = overloadCheck;
   // Diagnostics: what actually plays (codec, tier, size, fps), once per change.
@@ -3416,33 +3594,11 @@
   }
   A.logPlayingFormat = logPlayingFormat;
   function desiredQuality() {
-    if (nativeAudio.owned || keepNativeReturnQuality()) return 'tiny';
     if (bgSaverActive()) return BG_SAVER_QUALITY;
     var q = capForDevice(savedQuality());
-    // Phone mini player shown for a sustained period: decode for its real size (240p-480p).
-    if (miniSized.active && A.isMini && !A.inPip && !A.isCar && miniSized.quality &&
-        (q === 'auto' || qualityOrder.indexOf(miniSized.quality) < qualityOrder.indexOf(q)))
-      return miniSized.quality;
     if ((A.inPip || A.isMini) && (q === 'auto' || qualityOrder.indexOf(q) > qualityOrder.indexOf(PIP_MAX_QUALITY)))
       return PIP_MAX_QUALITY;
     return q;
-  }
-  // Circuit breaker: audio must keep moving after a switch to 144p.
-  function bgSaverCheck() {
-    if (!bgSaver.switchedAt) return;
-    var v = getVideo();
-    if (!v || v.paused || v.ended) { bgSaver.pos = -1; return; }
-    var now = Date.now();
-    if (bgSaver.pos >= 0 && v.currentTime <= bgSaver.pos + 0.2 && now - bgSaver.at >= 8000) {
-      console.log('[aay] background saver: audio stalled after lowering quality, restoring it');
-      bgSaver.broken = true;
-      bgSaver.switchedAt = 0;
-      qualityApply.key = '';
-      applyPreferredQuality();
-      return;
-    }
-    if (bgSaver.pos < 0 || v.currentTime > bgSaver.pos + 0.2) { bgSaver.pos = v.currentTime; bgSaver.at = now; }
-    if (now - bgSaver.switchedAt > 60000) bgSaver.switchedAt = 0; // proven stable
   }
   /* A video may not offer the saved tier (e.g. 4K saved, video only has 1080p).
    * Use the best tier at or below it, else the lowest above it. The saved
@@ -3462,7 +3618,24 @@
     // an exact match. The lowest available stream is a YouTube fallback only.
     return below || 'tiny';
   }
-  function applyPreferredQuality() {
+  /* Another quality is another stream: YouTube loads it from scratch, and the sound stops for up to two
+   * seconds. So while a video is heard, the app changes nothing by itself: not for a small window, the
+   * background, the way back or a cooler phone. The next video, or this one once it is paused, gets it.
+   * [now] is for the user's own choice and for a picture that this phone can't play or show. */
+  var qualityWaits = '';
+  function heard(v, id) {
+    if (!v || v.ended) return false;
+    // A pause nobody asked for (a resize, another app's sound) ends by itself: it must not end in a reload.
+    if (v.paused && (PAUSED || bgWatch.explicitPause || !bgWatch.wanted)) return false;
+    var asked = qualityApply.last.indexOf(id + ':') === 0;
+    if (stream.video !== v) return asked;
+    // It made no sound yet, or has just begun and YouTube's player was not ready to be asked before.
+    return !!stream.playingAt && (asked || Date.now() - stream.playingAt > 1500);
+  }
+  function blackInSmallWindow(p) {
+    try { return (A.inPip || A.isMini) && !A.isCar && qualityHeight[p.getPlaybackQuality()] > 1080; } catch (e) { return false; }
+  }
+  function applyPreferredQuality(now) {
     // Preserve the already buffered stream while the renderer is detached.
     if (A.audioOnly && !A.backgroundAudioMode) return;
     if (BROWSE) return;
@@ -3472,20 +3645,28 @@
     // Each video uses its highest available tier at or below the saved
     // maximum. Only Auto is adaptive, including under temporary device/PiP
     // ceilings. A lower-res video must never change the persisted maximum.
-    var adaptive = savedQuality() === 'auto' && !bgSaverActive() && !nativeAudio.owned && !keepNativeReturnQuality();
+    var adaptive = savedQuality() === 'auto' && !bgSaverActive();
     var low = adaptive ? 'tiny' : chosen;
     var high = adaptive ? (chosen === 'auto' ? 'highres' : chosen) : chosen;
     var qualityId = qualityVideoId();
     var key = qualityId + ':' + low + '-' + high;
     if (qualityApply.player === p && qualityApply.key === key) return;
     var activeVideo = getVideo();
+    if (now !== true && heard(activeVideo, qualityId) && !blackInSmallWindow(p)) {
+      if (qualityWaits !== key) console.log('[aay] quality ' + chosen + ' waits for a pause or the next video');
+      qualityWaits = key;
+      return;
+    }
+    qualityWaits = '';
     // Any automatic tier change on a playing video swaps YouTube's source: the brief pause and
     // our own audio tail must not pass for another app's media (mini player, full, background).
     if (qualityId && qualityApply.last.indexOf(qualityId + ':') === 0 &&
-        qualityApply.last !== key && activeVideo && !activeVideo.paused && !activeVideo.ended && !nativeAudio.owned) {
+        qualityApply.last !== key && activeVideo && !activeVideo.paused && !activeVideo.ended) {
       qualityReload = { id: qualityId, until: Date.now() + 12000, observed: false };
     }
     try {
+      if (activeVideo && !activeVideo.paused && typeof p.getPlaybackQuality === 'function')
+        console.log('[aay] quality asked while playing: ' + chosen + ' was ' + p.getPlaybackQuality());
       if (typeof p.setPlaybackQualityRange === 'function') {
         p.setPlaybackQualityRange(low, high);
       } else if (typeof p.setPlaybackQuality === 'function') {
@@ -3512,7 +3693,25 @@
       // Player API is private/unstable; never interrupt playback when unavailable.
     }
   }
-  A.applyQuality = applyPreferredQuality;
+  A.applyQuality = function () { applyPreferredQuality(); };
+  // YouTube often starts a video at 480p although 720p was asked for. Asking again loads the stream
+  // anew, which nobody hears while the video is paused on purpose. Once per video.
+  var sharpened = '';
+  function sharpen() {
+    var v = getVideo(), p = ytPlayer(), id = qualityVideoId();
+    if (BROWSE || A.isBg || A.inPip || A.isMini || A.isCar || !v || !v.paused || v.ended || !PAUSED || !id || sharpened === id ||
+        !p || typeof p.getPlaybackQuality !== 'function' || isAd()) return;
+    var chosen = availableQuality(p, desiredQuality()), actual = '';
+    try { actual = p.getPlaybackQuality(); } catch (e) {}
+    if (chosen === 'auto' || qualityOrder.indexOf(actual) < 0 || actual === chosen) return;
+    sharpened = id;
+    qualityApply.key = '';
+    console.log('[aay] paused: quality ' + actual + ' becomes ' + chosen);
+    applyPreferredQuality();
+  }
+  window.addEventListener('pause', function (e) {
+    if (e.target === getVideo()) later(sharpen, 600);
+  }, true);
   function menuQuality(text) {
     var label = String(text || '').replace(/\s+/g, ' ').trim();
     // A parent settings row such as "Quality 720p" is not a resolution pick.
@@ -3550,7 +3749,7 @@
         return;
       }
       qualityApply.key = '';
-      applyPreferredQuality();
+      applyPreferredQuality(true);
     }, 1500);
   }
   A.adoptUserQuality = adoptUserQuality;
@@ -3689,30 +3888,20 @@
     }, true);
   });
 
-  function armBgSaverTimer() {
-    clearTimeout(bgSaver.timer);
-    bgSaver.timer = 0;
-    if (!A.isBg || !bgSaver.since || bgSaver.armed || bgSaver.broken) return;
-    bgSaver.timer = setTimeout(function () {
-      bgSaver.timer = 0;
-      if (!bgSaverActive()) return;
-      qualityApply.key = '';
-      applyPreferredQuality();
-    }, Math.max(0, bgSaverDelay() - (Date.now() - bgSaver.since)) + 500);
-  }
   A.setBg = function (on, screenOff) {
+    if (!on) restEnds('back');
     var wasBg = A.isBg;
     A.isBg = !!on;
-    if (!A.isBg && wasBg) startPhoneReturn();
-    if (A.isBg) { phoneReturn = null; nativeReturnCap = null; }
+    if (!A.isBg && wasBg) {
+      startPhoneReturn();
+      checkAfterReturn();
+    }
+    if (A.isBg) phoneReturn = null;
     if (A.isBg && !wasBg) {
       bgSaver.since = Date.now();
       bgSaver.screenOff = !!screenOff;
-      armBgSaverTimer();
     } else if (!A.isBg) {
-      clearTimeout(bgSaver.timer); bgSaver.timer = 0;
-      bgSaver.since = 0; bgSaver.switchedAt = 0; bgSaver.pos = -1; bgSaver.armed = false;
-      if (wasBg) qualityApply.key = ''; // visible again: saved quality right away
+      bgSaver.since = 0;
     }
     applyPreferredQuality();
     refreshPageObserver();

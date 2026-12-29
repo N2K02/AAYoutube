@@ -11,8 +11,13 @@ object AppLog {
         File(context.filesDir, "crash-journal.log").delete()
         File(context.filesDir, "crash-journal-web.log").delete()
     }
+    private val past = PlaybackHistory()
+    /** The last playback changes again, for a reader who comes minutes later. */
+    fun history(): List<String> = past.lines(System.nanoTime() / 1_000_000L)
+
     fun add(tag: String, message: String) {
         val safe = redact(message).replace('\n', ' ').replace('\r', ' ').take(1000)
+        past.add(System.nanoTime() / 1_000_000L, tag, safe)
         // runCatching: JVM unit tests have no android.util.Log implementation.
         runCatching {
             if (tag == "CAR") Log.i("AAYouTube-CAR", safe)

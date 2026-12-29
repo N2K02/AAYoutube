@@ -228,7 +228,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
     // A transient WebView pause must not immediately drop foreground-media priority.
     // Android may throttle/kill the :web process before JS gets a chance to resume.
     private val demoteForeground = Runnable {
-        if (foreground && !snapshot.playing && !recoveringPlayback && !carAttached) {
+        if (foreground && !snapshot.playing && !snapshot.betweenVideos && !recoveringPlayback && !carAttached) {
             AppLog.add("MEDIA", "Foreground grace period expired; playback still paused " +
                 "phase=${ForegroundDemotePolicy.phase(snapshot, recoveringPlayback)}")
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -273,6 +273,9 @@ class PlaybackService : MediaBrowserServiceCompat() {
     private var registrationEpoch = 0
     private var awaitingRegistration = false
     private var recoveringPlayback = false
+    private val positions = PositionClock()
+    /** A hidden page reports its position every ten seconds or so: skips count from where the video really is. */
+    private fun positionNow() = positions.positionMs(snapshot, android.os.SystemClock.elapsedRealtime())
     private val recovery = PlaybackRecovery()
     private val terminalIntent = TerminalTransportIntent()
     /** A binder connection alone is not evidence that the WebView can accept commands. */
@@ -311,6 +314,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
             }
         } else if (message.what == Msg.STATE && !quitRequested && validWebMessage(message)) {
             val fresh = Snap.from(message.data)
+            positions.note(fresh, android.os.SystemClock.elapsedRealtime())
             // A page-originated user Pause is still authoritative, but a
             // transport Pause/Stop clears only after its explicit IPC ACK.
             // Otherwise an old paused snapshot could falsely acknowledge Stop.
@@ -422,6 +426,8 @@ class PlaybackService : MediaBrowserServiceCompat() {
         connection = null
         bound = false
         if (wasBound && previous != null) runCatching { unbindService(previous) }
+        // The last report can be ten seconds old, and the video is opened again from here.
+        snapshot = snapshot.copy(posMs = positionNow())
         if (!shuttingDown && !quitRequested && recovery.onLinkLost(snapshot)) {
             recoveringPlayback = true
             idleSince = 0L
@@ -495,13 +501,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
         }
     }
     private fun publish(s: Snap) {
-        val state = when {
-            s.playing -> PlaybackStateCompat.STATE_PLAYING
-            s.buffering || s.recovering -> PlaybackStateCompat.STATE_BUFFERING
-            s.ended -> PlaybackStateCompat.STATE_STOPPED
-            s.id.isNotEmpty() -> PlaybackStateCompat.STATE_PAUSED
-            else -> PlaybackStateCompat.STATE_NONE
-        }
+        val state = MediaStatePolicy.stateOf(s)
         val position = s.posMs.coerceAtLeast(0L)
         val speed = when {
             !s.playing -> 0f
@@ -509,7 +509,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
             else -> s.rate.coerceIn(0.1f, 4f)
         }
         val queueChanged = queueGate.update(s.queue, retainDuringTransition =
-            !s.userPaused && !s.ended && (s.buffering || s.recovering ||
+            !s.userPaused && (s.betweenVideos || !s.ended) && (s.buffering || s.betweenVideos || s.recovering ||
                 transportSkips.hasPending(android.os.SystemClock.elapsedRealtime())))
         if (queueChanged) {
             // Android Auto's Now Playing queue is a native MediaSession queue, not
@@ -590,7 +590,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
             idleSince = 0L
             handler.removeCallbacks(freeze)
             handler.removeCallbacks(idleStop)
-        } else if (recoveringPlayback) {
+        } else if (recoveringPlayback || s.betweenVideos) {
             // A disconnected WebView is not an idle playback session.
             idleSince = 0L
             handler.removeCallbacks(freeze)
@@ -608,7 +608,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
     private val noisyReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (!NoisyAudioPolicy.shouldPause(intent?.action, snapshot.playing, quitRequested,
-                    recovering = recoveringPlayback || snapshot.recovering || snapshot.held)) return
+                    recovering = recoveringPlayback || snapshot.recovering || snapshot.held || snapshot.betweenVideos)) return
             AppLog.add("MEDIA", "Audio output disconnected (headphones/Bluetooth): pausing")
             runCatching { session.controller.transportControls.pause() }
         }
@@ -663,12 +663,12 @@ class PlaybackService : MediaBrowserServiceCompat() {
                     recovery.cancel()
                     recoveringPlayback = false
                     send(Msg.PAUSE)
-                    snapshot = snapshot.copy(playing = false, userPaused = true, buffering = false, recovering = false)
+                    snapshot = snapshot.copy(playing = false, userPaused = true, buffering = false, recovering = false, posMs = positionNow())
                     publish(snapshot)
                 }
                 override fun onSkipToNext() {
                     if (Features.current.skipSeeks) {
-                        onSeekTo(VideoFitPolicy.seekTarget(snapshot.posMs, snapshot.durMs, forward = true)); return
+                        onSeekTo(VideoFitPolicy.seekTarget(positionNow(), snapshot.durMs, forward = true)); return
                     }
                     // Native queue is authoritative when it contains the active
                     // video; otherwise the WebView handles the fallback.
@@ -685,10 +685,10 @@ class PlaybackService : MediaBrowserServiceCompat() {
                 }
                 override fun onSkipToPrevious() {
                     if (Features.current.skipSeeks) {
-                        onSeekTo(VideoFitPolicy.seekTarget(snapshot.posMs, snapshot.durMs, forward = false)); return
+                        onSeekTo(VideoFitPolicy.seekTarget(positionNow(), snapshot.durMs, forward = false)); return
                     }
                     val now = android.os.SystemClock.elapsedRealtime()
-                    if (transportSkips.shouldRestartPrevious(snapshot.id, snapshot.posMs, now)) {
+                    if (transportSkips.shouldRestartPrevious(snapshot.id, positionNow(), now)) {
                         AppLog.add("MEDIA", "Previous: restarting current video after 5s")
                         send(Msg.SEEK, Bundle().apply { putLong("ms", 0L) })
                         return
@@ -715,7 +715,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
                     recovery.cancel()
                     recoveringPlayback = false
                     send(Msg.STOP)
-                    snapshot = snapshot.copy(playing = false, userPaused = true, buffering = false, recovering = false)
+                    snapshot = snapshot.copy(playing = false, userPaused = true, buffering = false, recovering = false, posMs = positionNow())
                     publish(snapshot)
                 }
                 override fun onCustomAction(action: String?, extras: Bundle?) {
@@ -729,8 +729,8 @@ class PlaybackService : MediaBrowserServiceCompat() {
                     }
                 }
                 override fun onSeekTo(pos: Long) = send(Msg.SEEK, Bundle().apply { putLong("ms", pos.coerceAtLeast(0L)) })
-                override fun onFastForward() = onSeekTo((snapshot.posMs.coerceAtLeast(0L) + 30_000L).coerceAtMost(snapshot.durMs.takeIf { it > 0 } ?: Long.MAX_VALUE))
-                override fun onRewind() = onSeekTo((snapshot.posMs - 10_000L).coerceAtLeast(0L))
+                override fun onFastForward() = onSeekTo((positionNow().coerceAtLeast(0L) + 30_000L).coerceAtMost(snapshot.durMs.takeIf { it > 0 } ?: Long.MAX_VALUE))
+                override fun onRewind() = onSeekTo((positionNow() - 10_000L).coerceAtLeast(0L))
                 override fun onPlayFromMediaId(mediaId: String?, extras: Bundle?) {
                     transportSkips.clear()
                     when {

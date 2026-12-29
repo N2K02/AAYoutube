@@ -79,12 +79,30 @@ class CarWindowOwnershipContractTest {
             .contains("carWindowId = null"))
         // Position and play intent survive the renderer swap.
         val recreate = host.substringAfter("private fun recreateRenderer(").substringBefore("fun logCarRenderProbe()")
-        assertTrue(recreate.contains("appendQueryParameter(\"t\", \"\${state.posMs / 1000}s\")"))
+        assertTrue(recreate.contains("appendQueryParameter(\"t\", \"\${HandoverPolicy.startMs(state, overlap) / 1000}s\")"))
         assertTrue(recreate.contains("appendQueryParameter(\"aay\", if (play) \"1\" else \"paused\")"))
         assertTrue(recreate.contains("CarWindowPlaybackIntent.shouldAutoplay(state, playbackWanted,"))
         assertTrue(recreate.contains("playingWhenCarLeft && now - carLeftAt < 8_000"))
         assertTrue(recreate.contains("now - userPausedAt > 8_000"))
         assertTrue(recreate.contains("previous.destroy()"))
+        // Another screen: the old player is heard until the new one plays, and never outlives a command.
+        assertTrue(recreate.contains("if (overlap && !goesOn) handover.begin(previous, state)"))
+        // Two changes in a row: the player that is heard goes on, and the page nobody heard is dropped.
+        assertTrue(recreate.contains("val goesOn = play && isWatch && handover.goOnFor(state.id)"))
+        assertTrue(recreate.contains("if (!goesOn) handover.end("))
+        val seek = host.substringAfter("fun seekTo(positionMs: Long) {").substringBefore("\n    }")
+        assertTrue("a skip is not taken back by the change-over", seek.indexOf("handover.end(\"seek\")") in 0 until seek.indexOf("cmd(\"seek\""))
+        // Pause during a change-over: where it was heard, and also if the new page is not there yet.
+        val pause = host.substringAfter("    fun cmd(name: String) {").substringBefore("\n    }")
+        assertTrue(pause.indexOf("val heardMs = handover.heardMs()") in 0 until pause.indexOf("handover.end(name)"))
+        assertTrue(pause.contains("pauseLate(webGeneration, now)"))
+        assertTrue("the notification and the car skip from what is heard", host.contains(
+            "handover.heardMs()?.takeIf { report.id == handover.leftId }?.let { report.copy(posMs = it) } ?: report"))
+        assertTrue(host.contains("if (lateGeneration == generation && s.id.isNotBlank() && !playbackWanted &&"))
+        assertTrue(host.contains("if (handover.active) web?.let { handover.meet(it) }"))
+        assertTrue(host.contains("if (name != \"play\") handover.end(name)"))
+        assertTrue(host.substringAfter("fun release(preserveCarOwners").contains("handover.end(\"released\")"))
+        assertTrue("its own sound is no other app's", host.contains("fun otherMediaActive(): Boolean = !handover.active &&"))
     }
 
     @Test fun quitClearsCarHostOwnership() {

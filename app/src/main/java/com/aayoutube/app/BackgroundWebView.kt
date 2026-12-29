@@ -29,6 +29,16 @@ class BackgroundWebView(context: Context) : WebView(context) {
         if (visibility == View.VISIBLE) invalidate()
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        AppLog.add("SURFACE", "Player page in a window")
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        AppLog.add("SURFACE", "Player page in no window")
+    }
+
     /**
      * Playing where nobody can see it: Chromium may know, and then decodes only the sound.
      * Only UnseenVideo sets this; it takes it back when playback does not simply go on.

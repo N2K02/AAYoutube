@@ -39,7 +39,7 @@ class AABrowserParityContractTest {
         assertTrue(destroy.contains("PlaybackService.carAttached(this, false)"))
         val service = src("PlaybackService.kt")
         assertTrue("paused playback keeps the foreground in the car",
-            service.contains("if (foreground && !snapshot.playing && !recoveringPlayback && !carAttached)"))
+            service.contains("if (foreground && !snapshot.playing && !snapshot.betweenVideos && !recoveringPlayback && !carAttached)"))
         assertTrue("and the service is not stopped for idleness",
             service.contains("!quitRequested && !carAttached) stopSelf()"))
         assertTrue(service.contains("ACTION_CAR_DETACHED -> {"))

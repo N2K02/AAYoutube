@@ -20,6 +20,7 @@ PORT = 8443
 NAMES = ["youtube.com", "*.youtube.com", "google.com", "*.google.com", "*.googlevideo.com", "*.ytimg.com",
          "*.ggpht.com", "*.googleapis.com", "*.gstatic.com", "*.doubleclick.net", "lrclib.net"]
 SECONDS = 1500
+SIZE, FPS, RATE = "1280x720", 30, "1500k"
 
 
 def run(*args):
@@ -63,21 +64,15 @@ class Handler(BaseHTTPRequestHandler):
         host, path = self.headers.get("Host", ""), self.path.split("?")[0]
         Handler.seen[host + path] = Handler.seen.get(host + path, 0) + 1
         if path in self.files:
-            data = self.files[path]
-            m = re.match(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
-            start = int(m.group(1)) if m else 0
-            end = min(int(m.group(2)) if m and m.group(2) else len(data) - 1, len(data) - 1)
-            extra = [("Accept-Ranges", "bytes")]
-            if m:
-                extra.append(("Content-Range", f"bytes {start}-{end}/{len(data)}"))
-            self.answer(data[start:end + 1], "video/mp4", 206 if m else 200, extra)
+            self.answer(self.files[path], "video/mp4")
         elif host.startswith("lrclib.net"):
             hit = {"id": 1, "trackName": "Stand-in song", "artistName": "Test artist", "albumName": "Test",
                    "duration": SECONDS, "instrumental": False, "plainLyrics": "Line 1", "syncedLyrics": lyrics()}
             self.answer(json.dumps([hit] if "search" in path else hit).encode(), "application/json")
         elif "youtube.com" in host and path in ("/", "/watch"):
-            with open(os.path.join(HERE, "standin_page.html"), "rb") as f:
-                self.answer(f.read(), "text/html; charset=utf-8")
+            with open(os.path.join(HERE, "standin_page.html"), encoding="utf-8") as f:
+                page = f.read().replace("DURATION", str(SECONDS)).replace("CODEC", "avc1.42c01f")
+            self.answer(page.encode(), "text/html; charset=utf-8")
         else:
             self.answer(b"", "text/plain", 404)
 
@@ -92,12 +87,25 @@ def start():
     """Serves the page and makes the emulator trust it. Returns the server's request counts."""
     work = tempfile.mkdtemp()
     at = lambda name: os.path.join(work, name)
-    for name, size, rate in (("hd720", "1280x720", "1500k"), ("tiny", "256x144", "90k")):
-        run("ffmpeg", "-y", "-f", "lavfi", "-i", f"testsrc2=size={size}:rate=30", "-f", "lavfi", "-i", "sine=frequency=330",
-            "-t", str(SECONDS), "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-g", "60", "-b:v", rate,
-            "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart", at(name + ".mp4"))
-        with open(at(name + ".mp4"), "rb") as f:
-            Handler.files[f"/{name}.mp4"] = f.read()
+    make = []
+    for name, source, codec in (
+            ("hd720", f"testsrc2=size={SIZE}:rate={FPS}", ["-b:v", RATE]),
+            ("tiny", f"testsrc2=size=256x144:rate={FPS}", ["-b:v", "90k"]),
+            ("audio", "sine=frequency=330", ["-c:a", "aac", "-b:a", "64k"])):
+        os.mkdir(at(name))
+        if name != "audio":
+            codec = ["-c:v", "libx264", "-preset", "ultrafast", "-profile:v", "baseline", "-level", "3.1",
+                     "-pix_fmt", "yuv420p", "-g", str(5 * FPS), "-keyint_min", str(5 * FPS), "-sc_threshold", "0", *codec]
+        make.append((name, subprocess.Popen(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", source, "-t", str(SECONDS), *codec,
+            "-f", "dash", "-seg_duration", "5", "-init_seg_name", "init.m4s", "-media_seg_name", "$Number$.m4s",
+            os.path.join(at(name), "x.mpd")])))
+    for name, process in make:
+        if process.wait():
+            raise RuntimeError(f"ffmpeg could not make {name}")
+        for part in os.listdir(at(name)):
+            if part.endswith(".m4s"):
+                with open(os.path.join(at(name), part), "rb") as f:
+                    Handler.files[f"/{name}/{part}"] = f.read()
     run("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "30", "-subj", "/CN=Emulator check only",
         "-addext", "basicConstraints=critical,CA:TRUE", "-keyout", at("ca.key"), "-out", at("ca.pem"))
     run("openssl", "req", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=standin", "-keyout", at("key.pem"), "-out", at("csr.pem"))

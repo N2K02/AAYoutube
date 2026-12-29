@@ -63,7 +63,9 @@ def pages():
     """every settings page opens, and Back returns to Settings"""
     settings()
     screenshot("3-settings")
-    for number, (row, inside) in enumerate((("Sleep timer", None), ("Native audio engine", "Stream source"),
+    if any("native audio" in t.lower() for t in texts()):
+        raise CheckFailed("the native audio page was removed, but Settings still lists it")
+    for number, (row, inside) in enumerate((("Sleep timer", None),
                                             ("Android Auto installation", None), ("Lyrics", "Enable lyrics"),
                                             ("About", "Under the hood"), ("About & updates", None))):
         tap(row)

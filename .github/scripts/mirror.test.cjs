@@ -859,3 +859,33 @@ test('advertisement invalidates content seek verification', () => {
   p.setTime(0);
   assert.equal(parts(p.M.sync(62000, true, 1, 'AAAAAAAAAAA')).action, 'seek');
 });
+
+test('YouTube cannot stop the picture between two syncs; the app and the user can', () => {
+  const p = page({ videoData: { video_id: 'AAAAAAAAAAA' } });
+  p.setTime(20);
+  const step = (playing, busy = false) => p.M.sync(Math.round(p.video.currentTime * 1000), playing, 1, 'AAAAAAAAAAA', busy, '');
+  step(true); step(true);
+  assert.equal(p.video.paused, false);
+  // As on a Pixel with Android Auto: its page asked for a pause four times a second.
+  for (let i = 0; i < 12; i++) { p.advance(250); p.video.pause(); }
+  assert.equal(p.video.paused, false, 'the picture goes on for the three seconds until the next sync');
+  step(true, true);
+  assert.equal(p.video.paused, true, 'the car buffers: so does the phone');
+  p.fire('pause', p.video);
+  p.advance(2500);
+  step(true);
+  assert.equal(p.video.paused, false);
+  step(false);
+  assert.equal(p.video.paused, true, 'paused in the car');
+  p.fire('pause', p.video);
+  p.advance(2500);
+  step(true);
+  p.advance(1000);
+  p.fire('touchend', p.video, { changedTouches: [{ clientX: 1, clientY: 1 }] });
+  p.video.pause();
+  assert.equal(p.video.paused, true, 'the user tapped the video');
+  step(true);
+  p.advance(2500);
+  p.M.stop();
+  assert.equal(p.video.paused, true, 'hidden');
+});

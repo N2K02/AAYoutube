@@ -10,38 +10,118 @@ video{width:100%;height:100%;object-fit:contain}
 .item{display:flex;gap:8px;padding:8px}.thumb{width:160px;height:90px;background:linear-gradient(45deg,#234,#653)}
 </style></head><body>
 <div id="player-container"><div id="movie_player" class="html5-video-player">
-<video class="html5-main-video" playsinline autoplay src="/hd720.mp4"></video></div>
+<video class="html5-main-video" playsinline></video></div>
 <div class="bar"><i></i></div></div>
+<button class="ytm-autonav-toggle-button-container" aria-pressed="true">Autoplay</button>
 <h2>Stand-in video</h2><p id="time"></p><div id="list"></div>
 <script>
-// Behaves like the parts of YouTube's player the app talks to. The page's own work is kept small:
-// a progress bar and clock moved by the video's own timeupdate event.
-const v = document.querySelector('video'), p = document.getElementById('movie_player'), id = 'standin0001';
-let quality = 'hd720';
-function load(q) {
+// Behaves like the parts of YouTube's player the app talks to, as seen on a phone:
+// - the media comes through Media Source Extensions, 5 s at a time, and another quality is a reload;
+// - the player has a state of its own, which only the element's events change. A pause it did not ask for
+//   makes it "paused", and so does a window that becomes small. A play() of a video that plays already
+//   makes no event and changes nothing, and while "paused" it pauses a moving video at every timeupdate.
+const LEVELS = ['hd720', 'large', 'medium', 'small', 'tiny'];
+const v = document.querySelector('video'), p = document.getElementById('movie_player'), SEG = 5;
+// What a test asks for: ?left= seconds until the first end, &after= ms until YouTube goes on ("never"), &autoplay=, &list=
+const wanted = new URLSearchParams(location.search);
+document.querySelector('.ytm-autonav-toggle-button-container').setAttribute('aria-pressed', wanted.get('autoplay') !== 'off');
+const LIST = ['standin0000', 'standin0001'];
+let number = 1, id = 'standin0001', quality = '', state = -1, asked = '', loads = 0, asks = 0;
+async function load(q, at, play) {
+  const mine = ++loads, source = new MediaSource();
+  quality = q;
+  v.src = URL.createObjectURL(source);
+  await new Promise(r => source.addEventListener('sourceopen', r, { once: true }));
+  source.duration = DURATION;
+  const tracks = [[q, 'video/mp4; codecs="CODEC"'], ['audio', 'audio/mp4; codecs="mp4a.40.2"']].map(([name, type]) =>
+    ({ name: name === 'audio' || name === 'hd720' ? name : 'tiny', buffer: source.addSourceBuffer(type), next: Math.max(1, Math.floor(at / SEG) - 1), init: false }));  // sound segments are a little longer than 5 s
+  v.currentTime = at;
+  if (play) start();
+  const last = Math.floor(DURATION / SEG);
+  const fill = async (t) => {
+    while (mine === loads && t.next <= last && t.next * SEG < v.currentTime + 60) {
+      const name = t.init ? t.next++ : 'init';
+      t.init = true;
+      const data = await (await fetch(`/${t.name}/${name}.m4s`)).arrayBuffer();
+      if (mine !== loads) return;
+      t.buffer.appendBuffer(data);
+      await new Promise(r => t.buffer.addEventListener('updateend', r, { once: true }));
+    }
+    if (mine !== loads) return;
+    if (t.next <= last) return void setTimeout(() => fill(t), 2000);
+    t.done = true;
+    if (tracks.every((other) => other.done)) source.endOfStream(); // or the video would wait at its end
+  };
+  tracks.forEach(fill);
+}
+function start() { asked = 'play'; v.play().catch(() => {}); }
+v.addEventListener('play', () => { state = 3; });
+v.addEventListener('playing', () => { state = 1; });
+v.addEventListener('waiting', () => { state = 3; });
+let width = innerWidth;
+addEventListener('resize', () => {
+  if (innerWidth < width * 0.8 && !v.paused) { state = 2; v.pause(); }
+  width = innerWidth;
+});
+v.addEventListener('pause', () => { if (asked !== 'load' && !v.ended) state = 2; asked = ''; });
+v.addEventListener('timeupdate', () => { if (state === 2 && !v.paused) v.pause(); });
+function change(q) {
   if (q === quality) return;
   const at = v.currentTime, play = !v.paused;
-  quality = q;
-  v.src = '/' + q + '.mp4';
-  v.addEventListener('loadedmetadata', () => { v.currentTime = at; if (play) v.play(); }, { once: true });
+  asked = 'load';
+  load(q, at, play);
 }
+function next() {
+  id = 'standin' + String(++number).padStart(4, '0');
+  asks = 0;
+  history.pushState({}, '', '/watch?v=' + id);
+  asked = 'load';
+  load(quality, 0, true);
+}
+v.addEventListener('ended', () => {
+  console.log('[standin] ended ' + id);
+  const after = wanted.get('after') || '0', from = id;
+  if (after !== 'never') setTimeout(() => { if (id === from) next(); }, +after);
+});
+if (wanted.get('list')) Object.assign(p, { getPlaylist: () => LIST, getPlaylistIndex: () => LIST.indexOf(id) });
 Object.assign(p, {
+  nextVideo: next, previousVideo: next,
   getVideoData: () => ({ video_id: id, title: 'Stand-in song', author: 'Test artist', isLive: false }),
   getPlayerResponse: () => ({ videoDetails: { videoId: id, title: 'Stand-in song', author: 'Test artist',
-    lengthSeconds: String(Math.floor(v.duration || 1200)), isLiveContent: false }, playabilityStatus: { status: 'OK' } }),
-  getPlayerState: () => v.ended ? 0 : v.paused ? 2 : 1,
-  playVideo: () => v.play(), pauseVideo: () => v.pause(), seekTo: (t) => { v.currentTime = t; },
+    lengthSeconds: String(DURATION), isLiveContent: false }, playabilityStatus: { status: 'OK' } }),
+  getPlayerState: () => v.ended ? 0 : state,
+  playVideo: start, pauseVideo: () => { state = 2; v.pause(); }, seekTo: (t) => { v.currentTime = t; },
   getCurrentTime: () => v.currentTime, getDuration: () => v.duration,
-  getPlaybackQuality: () => quality, getAvailableQualityLevels: () => ['hd720', 'tiny', 'auto'],
-  setPlaybackQualityRange: (from) => load(from === 'tiny' ? 'tiny' : 'hd720'),
-  setPlaybackQuality: (q) => load(q === 'tiny' ? 'tiny' : 'hd720'),
+  getPlaybackQuality: () => quality, getAvailableQualityLevels: () => [...LEVELS, 'auto'],
+  setPlaybackQualityRange: (from) => {
+    const q = LEVELS.includes(from) ? from : 'hd720';
+    // Asked for the same quality a second time, YouTube loaded the stream anew once and left it paused.
+    if (q === quality && ++asks === 2 && v.currentTime > 1) { asked = 'load'; state = 2; load(q, v.currentTime, false); }
+    else change(q);
+  },
+  setPlaybackQuality: (q) => change(LEVELS.includes(q) ? q : 'hd720'),
 });
+load('hd720', wanted.get('left') ? DURATION - wanted.get('left') : parseFloat(wanted.get('t')) || 0, true); // t=61s, like YouTube
 navigator.mediaSession.metadata = new MediaMetadata({ title: 'Stand-in song', artist: 'Test artist' });
 const bar = document.querySelector('.bar i'), time = document.getElementById('time');
 v.addEventListener('timeupdate', () => {
   bar.style.width = (100 * v.currentTime / (v.duration || 1)) + '%';
   time.textContent = Math.floor(v.currentTime) + ' s';
 });
+// YouTube's own page answers every position with more than a bar: times, chapters, sizes it reads back.
+let heard = 0;
+v.addEventListener('timeupdate', () => {
+  heard++;
+  for (const end = performance.now() + 12; performance.now() < end;) bar.getBoundingClientRect();
+});
+// Where the video is on the phone's clock, for the check that a move neither skips nor repeats.
+setInterval(() => { if (!v.paused && v.readyState > 2) console.log(`[standin] at ${v.currentTime.toFixed(3)} on ${(Date.now() / 1000 % 10000).toFixed(3)}`); }, 1000);
+let shown = 0;
+setInterval(() => {
+  const all = v.getVideoPlaybackQuality().totalVideoFrames;
+  if (heard) console.log('[standin] positions heard in 20 s: ' + heard + ', pictures decoded: ' + Math.max(0, all - shown));
+  heard = 0; shown = all;
+}, 20000);
 document.getElementById('list').innerHTML =
   Array.from({ length: 30 }, (_, i) => `<div class="item"><div class="thumb"></div><div>Next video ${i + 1}</div></div>`).join('');
 </script></body></html>
