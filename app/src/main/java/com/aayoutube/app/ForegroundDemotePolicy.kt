@@ -13,23 +13,25 @@ internal object ForegroundDemotePolicy {
     const val INTERRUPTED_GRACE_MS = 180_000L
 
     fun isInterrupted(s: Snap, recovering: Boolean): Boolean =
-        !s.playing && !recovering && !s.userPaused && !s.ended && s.id.isNotBlank()
+        !s.playing && !recovering && !s.advancing && !s.userPaused && !s.ended && s.id.isNotBlank()
 
     /** Delay before demotion, or null to keep foreground. [interruptedSince] is elapsed-realtime ms, 0 if unknown. */
     fun delayMs(s: Snap, recovering: Boolean, interruptedSince: Long, now: Long): Long? = when {
-        s.playing || recovering -> null
+        s.playing || recovering || s.advancing -> null
         !isInterrupted(s, recovering) -> USER_STOP_GRACE_MS
         interruptedSince <= 0L -> INTERRUPTED_GRACE_MS
         else -> (INTERRUPTED_GRACE_MS - (now - interruptedSince).coerceAtLeast(0L)).coerceAtLeast(0L)
     }
 
-    /** CPU wake lock only while playing or actively recovering, never while held for another app. */
-    fun wantsWakeLock(s: Snap, recovering: Boolean): Boolean = s.playing || (recovering && !s.held)
+    /** CPU wake lock only while playing, on the way to the next video or actively recovering, never while held for another app. */
+    fun wantsWakeLock(s: Snap, recovering: Boolean): Boolean =
+        s.playing || ((recovering || s.advancing) && !s.held)
 
     fun phase(s: Snap, recovering: Boolean): String = when {
         s.userPaused -> "user-paused"
         s.held -> "held-other-media"
         s.playing -> "playing"
+        s.advancing -> "next-video"
         s.recovering || recovering -> "recovering"
         s.buffering -> "buffering"
         s.id.isNotBlank() -> "interrupted"

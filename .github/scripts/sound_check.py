@@ -386,6 +386,7 @@ GROUPS = {
     "next": [nothing, next_video_unseen, unseen_screen_off, next_with_screen_off, return_unlocked, leave_while_starting, return_from_home],
     "call": [nothing, go_home, unseen_screen_off],
     "others": [nothing, go_home, unseen_screen_off],
+    "ends": [],
     "floating": [nothing, floating, floating_screen_off, floating_back],
 }
 # The unseen video is decoded no more by the end of these.
@@ -395,7 +396,7 @@ SMOOTH = [fast_windows, long_small, fast_floating, use_other_apps, go_home, retu
 SMOOTH_MS = 120
 
 
-def begin(**settings):
+def begin(watch="", **settings):
     shell(f"am force-stop {PACKAGE}")
     features(topMenuTimeoutSeconds=0, **settings)
     wake()
@@ -403,7 +404,7 @@ def begin(**settings):
     time.sleep(5)
     if "Not now" in on_screen():
         tap("Not now")
-    shell(f"am start -W -a android.intent.action.VIEW -d '{URL}' -n {PACKAGE}/.MainActivity")
+    shell(f"am start -W -a android.intent.action.VIEW -d '{URL}{watch}' -n {PACKAGE}/.MainActivity")
     time.sleep(12)
     if not (playing() or start_video()):
         standin.explain(PACKAGE)
@@ -479,6 +480,50 @@ def call(label):
     return gaps
 
 
+def behind_another_app():
+    shell("am start -W -a android.settings.SETTINGS")
+
+
+def ends(label):
+    """A video plays to its end with the screen off: the next one comes, or nothing does."""
+    result = {}
+    for title, leave, watch, comes in (
+            ("end at home, slow YouTube", home, "&after=5000", 11),
+            ("end behind another app, YouTube does nothing", behind_another_app, "&after=never", 16),
+            ("end, Autoplay off", home, "&after=never&autoplay=off", None),
+            ("end of a playlist", home, "&after=never&list=PLstandin", None)):
+        shell(f"logcat -c; log -t CHECK 'step {title}'", check=False)
+        begin("&left=75" + watch)
+        leave()
+        time.sleep(2)
+        key("SLEEP")
+        recording = Recording()
+        deadline = time.time() + 100
+        while "[standin] ended" not in shell("logcat -d -s AAYouTube-JS", check=False) and time.time() < deadline:
+            time.sleep(1)
+        time.sleep(3)
+        held = "AAYouTube:BackgroundAudio" in shell("dumpsys power | grep -E 'WAKE_LOCK'", check=False)
+        time.sleep(42)
+        awake = "AAYouTube:BackgroundAudio" in shell("dumpsys power | grep -E 'WAKE_LOCK'", check=False)
+        gaps = recording.gaps()
+        log = shell("logcat -d | grep AAYouTube-", check=False)
+        ids = list(dict.fromkeys(re.findall(r"id=(standin\d+) .*?playing=true buffering=false", log)))
+        ended = "[standin] ended" in log
+        longest = None if gaps is None else max([g[1] for g in gaps], default=0)
+        result[title] = gaps
+        print(f"  {label:8} {title:46} ended {ended}, videos heard {ids}, longest silence {longest} ms, awake after 3 s {held}, after 45 s {awake}", flush=True)
+        print("\n".join(line[:200] for line in log.splitlines() if re.search(r"Next video|next video|video ended|wake lock|\[standin\] ended|did not advance|fallback", line)))
+        if label != "after":
+            continue
+        if not ended:
+            PROBLEMS.append(f"{title}: the video did not end")
+        elif comes and (len(ids) != 2 or longest is None or longest > comes * 1000 or not held or not awake):
+            PROBLEMS.append(f"{title}: the next video did not follow well")
+        elif not comes and (len(ids) != 1 or awake):
+            PROBLEMS.append(f"{title}: it did not stop there")
+    return result
+
+
 def use(label, apk):
     print(f"===== {label}", flush=True)
     install(apk, PACKAGE)
@@ -491,6 +536,9 @@ def use(label, apk):
             continue
         if name == "display":
             SCREEN[:] = [second_display()]
+        if name == "ends":
+            result.update(ends(label))
+            continue
         begin(autoPip=name in ("floating", "fast"))
         for step in steps:
             shell(f"log -t CHECK 'step {step.__name__}'")

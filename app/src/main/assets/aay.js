@@ -1573,6 +1573,7 @@
       // Persist explicit user Pause across IPC disconnect/reconnect.
       userPaused: !!(bgWatch && bgWatch.explicitPause && v.paused),
       ended: !!v.ended,
+      follow: v.ended ? follow.how : '',
       buffering: !v.paused && !v.ended && v.readyState < 3,
       live: d === Infinity,
       ad: isAd(),
@@ -2098,7 +2099,7 @@
     // In the phone, PiP, mini-player and car, an unexpected pause is recoverable.
     if ((A.isBg || A.hold) && !A.isCar && !A.audioOnly && CFG.backgroundPlay === false) return;
     if (bgWatch.id !== id) {
-      bgWatch.id = id; bgWatch.wanted = AUTO || (!v.paused && !PAUSED);
+      bgWatch.id = id; bgWatch.wanted = AUTO || following(id) || (!v.paused && !PAUSED);
       bgWatch.explicitPause = false; bgWatch.attempts = 0; bgWatch.lastAttemptAt = 0;
     }
     if (PAUSED) {
@@ -2228,7 +2229,7 @@
     trackNewVideoElement(v);
     if (bgWatch.id !== qualityVideoId()) {
       bgWatch.id = qualityVideoId();
-      bgWatch.wanted = !v.paused;
+      bgWatch.wanted = !v.paused || following(bgWatch.id);
       bgWatch.explicitPause = false;
       bgWatch.attempts = 0; bgWatch.lastAttemptAt = 0;
     }
@@ -2239,7 +2240,8 @@
       v.addEventListener(ev, function () {
         if (v !== getVideo()) return; // an old element must not change current playback intent
         if (ev === 'emptied' || ev === 'loadstart') rememberSourceChange(v, ev);
-        if (ev === 'ended') { qualityState.reset = null; bgWatch.wanted = false; }
+        if (ev === 'ended') { qualityState.reset = null; follow = whatFollows(v); bgWatch.wanted = false; }
+        if (ev === 'playing' && !BROWSE) autoplaySwitch();
         if (ev === 'play') {
           if (bgWatch.held && Date.now() <= userResumeEligibleUntil) {
             // A play the user just asked for: the hold ends, the app learns it from the report.
@@ -2654,6 +2656,61 @@
     }, 2500);
   }
   function next() { skip('next'); }
+
+  /* ---------- What follows the end of a video ----------
+   * YouTube's page starts the next one. The app keeps the phone awake meanwhile, and asks here (goOn)
+   * when nothing came. 'next': another one has to come. 'wait': only YouTube knows. '': this was the end. */
+  var AUTOPLAY_SWITCH = 'button.ytm-autonav-toggle-button-container, button.ytwAutonavToggleButtonHost, ' +
+    '.ytm-autonav-toggle-button-container [aria-pressed], .ytp-autonav-toggle-button';
+  var FOLLOW_MS = 40000;
+  var follow = { how: '', id: '', at: 0 };
+  // YouTube's own Autoplay switch. Its page draws it only now and then, so the last look is kept.
+  function autoplaySwitch() {
+    var seen = '';
+    try {
+      Array.prototype.some.call(document.querySelectorAll(AUTOPLAY_SWITCH), function (b) {
+        var on = b.getAttribute('aria-pressed') || b.getAttribute('aria-checked');
+        seen = on === 'true' ? 'on' : on === 'false' ? 'off' : '';
+        return !!seen;
+      });
+      if (seen) { if (localStorage.getItem('aay-autoplay') !== seen) localStorage.setItem('aay-autoplay', seen); return seen; }
+      return localStorage.getItem('aay-autoplay') || '';
+    } catch (e) { return seen; }
+  }
+  document.addEventListener('click', function (e) {
+    if (!BROWSE && e.target && e.target.closest && e.target.closest(AUTOPLAY_SWITCH)) later(autoplaySwitch, 400);
+  }, true);
+  // Someone at the page decides alone: a tap on Cancel must not bring the next video.
+  document.addEventListener('pointerdown', function () { if (follow.how === 'next') follow.touched = true; }, true);
+  function listPlace() {
+    var list = (location.search.match(/[?&]list=([^&]+)/) || [])[1] || '';
+    if (!list) return '';
+    if (/^RD/.test(list)) return 'more'; // a Mix has no end
+    try {
+      var p = ytPlayer(), ids = p && p.getPlaylist && p.getPlaylist(), at = p && p.getPlaylistIndex ? p.getPlaylistIndex() : -1;
+      if (ids && ids.length && at >= 0) return at < ids.length - 1 ? 'more' : 'last';
+    } catch (e) {}
+    return 'unknown';
+  }
+  function whatFollows(v) {
+    var how = '', list = listPlace(), auto = autoplaySwitch();
+    if (!BROWSE && !PAUSED && !bgWatch.explicitPause && !bgWatch.held && !v.loop && !isAd() &&
+        /^\/(watch|live\/)/.test(location.pathname))
+      how = list ? (list === 'more' ? 'next' : 'wait') : auto === 'on' ? 'next' : auto === 'off' ? '' : 'wait';
+    console.log('[aay] video ended: ' + (how || 'nothing') + ' follows (autoplay ' + (auto || 'not seen') + ', playlist ' + (list || 'none') + ')');
+    return { how: how, id: played.id || qualityVideoId(), at: Date.now() }; // YouTube may be at the next one already
+  }
+  function following(id) {
+    return !!(follow.how && id && id !== follow.id && Date.now() - follow.at < FOLLOW_MS && !PAUSED && !bgWatch.explicitPause);
+  }
+  A.goOn = function () {
+    var v = getVideo(), id = qualityVideoId();
+    if (follow.how !== 'next' || follow.touched || PAUSED || bgWatch.explicitPause || bgWatch.held || Date.now() - follow.at >= FOLLOW_MS) return;
+    if (following(id) || following(urlId())) { backgroundWatchdog(); return; } // it is there already and only has to play
+    if (!v || !v.ended) return;
+    console.log('[aay] next video: YouTube did not go on, the app does');
+    next();
+  };
   function prev() {
     var v = getVideo();
     if (v && v.currentTime > 5) {

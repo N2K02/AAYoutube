@@ -3335,3 +3335,64 @@ test('a page that takes over from another screen asks for no sound before loud()
     assert.equal(v.playedMuted, false);
   }
 });
+
+test('after an end the app goes on only when YouTube should have and did not', () => {
+  const start = source.indexOf("  var AUTOPLAY_SWITCH = "), end = source.indexOf('  A.cmd = function (c, arg) {', start);
+  assert.ok(start > 0 && end > start);
+  const page = ({ search = '?v=one', pressed = null, ids = null, index = -1, stored = null } = {}) => {
+    const store = new Map(stored ? [['aay-autoplay', stored]] : []), listeners = {};
+    const video = { ended: true, loop: false };
+    const box = { BROWSE: false, PAUSED: false, console: { log() {} }, video, id: 'one', url: 'one', skips: 0, watchdogs: 0, time: 1000,
+      location: { search, pathname: '/watch' }, bgWatch: { explicitPause: false, held: false }, played: { id: 'one' }, A: {},
+      localStorage: { getItem: (k) => store.get(k) || null, setItem: (k, v) => store.set(k, v) },
+      document: { addEventListener: (type, f) => { listeners[type] = f; },
+        querySelectorAll: () => box.pressed === null ? [] : [{ getAttribute: (n) => n === 'aria-pressed' ? box.pressed : null }] },
+      pressed, later: (f) => f(), isAd: () => !!box.ad };
+    Object.assign(box, { Date: { now: () => box.time }, getVideo: () => video, qualityVideoId: () => box.id, urlId: () => box.url,
+      ytPlayer: () => ids ? { getPlaylist: () => ids, getPlaylistIndex: () => index } : {},
+      next: () => { box.skips++; }, backgroundWatchdog: () => { box.watchdogs++; } });
+    vm.runInNewContext(source.slice(start, end) + ';this.finish = () => (follow = whatFollows(video)).how; this.following = following;', box);
+    box.tap = () => listeners.pointerdown();
+    return box;
+  };
+  assert.equal(page({ pressed: 'true' }).finish(), 'next');
+  assert.equal(page({ pressed: 'false' }).finish(), '', 'Autoplay is off');
+  assert.equal(page({ pressed: 'false', stored: 'on' }).finish(), '', 'what is seen now counts');
+  assert.equal(page({ stored: 'on' }).finish(), 'next', 'the switch is not drawn: the last look counts');
+  assert.equal(page({ stored: 'off' }).finish(), '');
+  assert.equal(page().finish(), 'wait', 'never seen: left to YouTube');
+  const list = '?v=one&list=PLx', ids = ['one', 'two'];
+  assert.equal(page({ search: list, ids, index: 0, pressed: 'false' }).finish(), 'next', 'a playlist goes on without Autoplay');
+  assert.equal(page({ search: list, ids, index: 1, pressed: 'true' }).finish(), 'wait', 'its end is left to YouTube');
+  assert.equal(page({ search: list, pressed: 'true' }).finish(), 'wait');
+  assert.equal(page({ search: '?v=one&list=RDone', pressed: 'false' }).finish(), 'next', 'a Mix');
+  for (const stop of [(b) => { b.PAUSED = true; }, (b) => { b.bgWatch.explicitPause = true; }, (b) => { b.bgWatch.held = true; },
+    (b) => { b.ad = true; }, (b) => { b.video.loop = true; }, (b) => { b.location.pathname = '/'; }]) {
+    const b = page({ pressed: 'true' });
+    stop(b);
+    assert.equal(b.finish(), '');
+  }
+  const after = (change = () => {}, options = { pressed: 'true' }) => {
+    const b = page(options);
+    b.finish();
+    b.time += 8000;
+    change(b);
+    b.A.goOn();
+    return [b.skips, b.watchdogs];
+  };
+  assert.deepEqual(after(), [1, 0], 'YouTube did nothing');
+  assert.deepEqual(after((b) => { b.id = 'two'; b.video.ended = false; }), [0, 1], 'it is there and only has to play');
+  assert.deepEqual(after((b) => { b.url = 'two'; }), [0, 1], 'YouTube is on its way: no second skip');
+  assert.deepEqual(after((b) => { b.PAUSED = true; }), [0, 0]);
+  assert.deepEqual(after((b) => { b.bgWatch.held = true; }), [0, 0], 'another app plays');
+  assert.deepEqual(after((b) => { b.tap(); }), [0, 0], 'Cancel on the page');
+  assert.deepEqual(after((b) => { b.video.ended = false; }), [0, 0], 'the user plays it again');
+  assert.deepEqual(after((b) => { b.time += 60000; }), [0, 0]);
+  assert.deepEqual(after(() => {}, {}), [0, 0], 'Autoplay unknown');
+  const b = page({ pressed: 'true' });
+  b.finish();
+  assert.equal(b.following('one'), false);
+  assert.equal(b.following('two'), true, 'a next video that is loaded silent is wanted');
+  b.PAUSED = true;
+  assert.equal(b.following('two'), false);
+});

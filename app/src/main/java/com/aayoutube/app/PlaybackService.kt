@@ -228,7 +228,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
     // A transient WebView pause must not immediately drop foreground-media priority.
     // Android may throttle/kill the :web process before JS gets a chance to resume.
     private val demoteForeground = Runnable {
-        if (foreground && !snapshot.playing && !recoveringPlayback && !carAttached) {
+        if (foreground && !snapshot.playing && !snapshot.advancing && !recoveringPlayback && !carAttached) {
             AppLog.add("MEDIA", "Foreground grace period expired; playback still paused " +
                 "phase=${ForegroundDemotePolicy.phase(snapshot, recoveringPlayback)}")
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -497,7 +497,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
     private fun publish(s: Snap) {
         val state = when {
             s.playing -> PlaybackStateCompat.STATE_PLAYING
-            s.buffering || s.recovering -> PlaybackStateCompat.STATE_BUFFERING
+            s.buffering || s.recovering || s.advancing -> PlaybackStateCompat.STATE_BUFFERING
             s.ended -> PlaybackStateCompat.STATE_STOPPED
             s.id.isNotEmpty() -> PlaybackStateCompat.STATE_PAUSED
             else -> PlaybackStateCompat.STATE_NONE
@@ -509,7 +509,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
             else -> s.rate.coerceIn(0.1f, 4f)
         }
         val queueChanged = queueGate.update(s.queue, retainDuringTransition =
-            !s.userPaused && !s.ended && (s.buffering || s.recovering ||
+            !s.userPaused && (s.advancing || !s.ended) && (s.buffering || s.advancing || s.recovering ||
                 transportSkips.hasPending(android.os.SystemClock.elapsedRealtime())))
         if (queueChanged) {
             // Android Auto's Now Playing queue is a native MediaSession queue, not
@@ -590,7 +590,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
             idleSince = 0L
             handler.removeCallbacks(freeze)
             handler.removeCallbacks(idleStop)
-        } else if (recoveringPlayback) {
+        } else if (recoveringPlayback || s.advancing) {
             // A disconnected WebView is not an idle playback session.
             idleSince = 0L
             handler.removeCallbacks(freeze)
@@ -608,7 +608,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
     private val noisyReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (!NoisyAudioPolicy.shouldPause(intent?.action, snapshot.playing, quitRequested,
-                    recovering = recoveringPlayback || snapshot.recovering || snapshot.held)) return
+                    recovering = recoveringPlayback || snapshot.recovering || snapshot.held || snapshot.advancing)) return
             AppLog.add("MEDIA", "Audio output disconnected (headphones/Bluetooth): pausing")
             runCatching { session.controller.transportControls.pause() }
         }

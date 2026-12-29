@@ -874,6 +874,9 @@ object WebHost {
 
     fun isActiveCarHost(token: String): Boolean = carHosts.isActive(token)
 
+    private val nextVideo = NextVideo(main, { shown || carShown || inPip.value }, ::otherMediaActive,
+        { js("window.__aay&&window.__aay.goOn&&window.__aay.goOn()") },
+        { publish(snapshot.value.copy(advancing = false)) })
     private val parking = ParkingWindow { app }
     private val handover = RendererHandover(main, parking) {
         web?.let(::installScript)
@@ -1096,6 +1099,7 @@ object WebHost {
     fun cmd(name: String) {
         if (sessionClearing && name != "pause") return
         if (name != "play") handover.end(name)
+        if (name == "pause") nextVideo.end("paused") else nextVideo.leaveItToUser()
         if (name == "pause") {
             playbackWanted = false
             userPausedAt = SystemClock.elapsedRealtime()
@@ -1708,7 +1712,9 @@ object WebHost {
     // ---------------------------------------------------------------- freeze / release
 
     // Nothing playing and no screen open: stop the page's timers and scripts after a short wait.
-    private fun keepRecovering(): Boolean = playbackWanted &&
+    private fun keepRecovering(): Boolean = playbackWanted && goesOnHere()
+
+    private fun goesOnHere(): Boolean =
         (Features.current.backgroundPlay || carShown || carAudioRetained.value || inPip.value || shown)
 
     private val freezeSoon = Runnable {
@@ -1753,6 +1759,7 @@ object WebHost {
     fun release(preserveCarOwners: Boolean = false) {
         AppLog.add("POWER", "WebView released")
         handover.end("released")
+        nextVideo.end("released")
         parking.release()
         // The phone's secondary player never outlives the engine it follows (Quit, idle shutdown).
         if (!preserveCarOwners) {
@@ -1983,6 +1990,7 @@ object WebHost {
             return
         }
         handover.end("another page")
+        nextVideo.end("another page")
         noteSelectedLyricsRoute(runCatching { Uri.parse(url) }.getOrNull())
         val w = web
         if (w == null) {
@@ -2051,6 +2059,7 @@ object WebHost {
                 userPaused = o.optBoolean("userPaused"),
                 buffering = o.optBoolean("buffering"),
                 ended = o.optBoolean("ended"),
+                follow = o.optString("follow"),
                 live = o.optBoolean("live"),
                 ad = o.optBoolean("ad"),
                 posMs = (o.optDouble("pos", 0.0) * 1000).toLong(),
@@ -2466,7 +2475,12 @@ object WebHost {
             playbackWanted = false
             userPausedAt = SystemClock.elapsedRealtime()
         } else if (incoming.playing) playbackWanted = true
-        if (incoming.ended || incoming.id.isBlank()) playbackWanted = false
+        // The new page of the next video starts without a sound of its own; only what plays has arrived.
+        if (incoming.playing) nextVideo.end("it plays")
+        else if (incoming.userPaused) nextVideo.end("paused by the user")
+        else if (NextVideoPolicy.begins(previous, incoming, goesOnHere())) nextVideo.begin(incoming.follow)
+        if (nextVideo.active) playbackWanted = true
+        else if (incoming.ended || incoming.id.isBlank()) playbackWanted = false
         if (incoming.playing || incoming.buffering || incoming.id != previous.id || !playbackWanted) {
             // A decision for an older video or playback state is obsolete.
             main.removeCallbacks(droppedResume)
@@ -2479,7 +2493,7 @@ object WebHost {
         // spontaneous pause. Never preserve this for explicit Pause or ending.
         val s = incoming.copy(recovering = !incoming.playing && !incoming.userPaused &&
             !incoming.ended && incoming.id.isNotBlank() && keepRecovering(),
-            held = otherMediaHeldSince != 0L && !incoming.playing)
+            advancing = nextVideo.active, held = otherMediaHeldSince != 0L && !incoming.playing)
         resumeIfDropped(previous, s)
         ensurePlaybackService(previous, s)
         val key = "${s.id}|${s.playing}|${s.buffering}|${s.ad}|${s.ended}|${s.live}|${s.rate}"
@@ -2586,10 +2600,11 @@ object WebHost {
             expectedWatchVideoId = incomingId?.takeIf { route == "/watch" && it.isNotBlank() }
             selectedWatchVideoId.value = expectedWatchVideoId.orEmpty()
             if (PlaybackRoutePolicy.shouldClearPrevious(route, incomingId, previous.id)) {
-                playbackWanted = false
+                playbackWanted = nextVideo.active
                 unexpectedPauseRecoveryUntil = 0L
-                snapshot.value = Snap()
-                send(Msg.STATE, Snap().toBundle())
+                val cleared = Snap(advancing = nextVideo.active)
+                snapshot.value = cleared
+                send(Msg.STATE, cleared.toBundle())
                 AppLog.add("PLAY", "Navigation cleared previous media session")
             }
             val explicitStart = runCatching { Uri.parse(url).let {

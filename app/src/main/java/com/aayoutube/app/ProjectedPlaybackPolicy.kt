@@ -319,7 +319,8 @@ internal object CarConnectionPolicy {
      * that is running or wanted; an explicit pause, an ended or empty player stays as it is.
      */
     fun shouldPauseOnDisconnect(s: Snap, playbackWanted: Boolean): Boolean =
-        s.id.isNotBlank() && !s.ended && !s.userPaused && (s.playing || s.buffering || playbackWanted)
+        s.id.isNotBlank() && !s.userPaused &&
+            (s.advancing || (!s.ended && (s.playing || s.buffering || playbackWanted)))
 }
 
 /** A reported recovery is real only if the media clock itself is playing at or past the reported position. */

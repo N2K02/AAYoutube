@@ -61,6 +61,10 @@ data class Snap(
     val held: Boolean = false,
     val buffering: Boolean = false,
     val ended: Boolean = false,
+    /** What the page expects after an end, see [NextVideoPolicy]. Only the player's own process needs it. */
+    val follow: String = "",
+    /** Ended, and the next video is on its way: neither the phone nor the player may go to sleep. */
+    val advancing: Boolean = false,
     val live: Boolean = false,
     val ad: Boolean = false,
     val posMs: Long = 0L,
@@ -85,6 +89,7 @@ data class Snap(
         putBoolean("held", held)
         putBoolean("buffering", buffering)
         putBoolean("ended", ended)
+        putBoolean("advancing", advancing)
         putBoolean("live", live)
         putBoolean("ad", ad)
         putLong("pos", posMs)
@@ -116,6 +121,7 @@ data class Snap(
                 held = b.getBoolean("held"),
                 buffering = b.getBoolean("buffering"),
                 ended = b.getBoolean("ended"),
+                advancing = b.getBoolean("advancing"),
                 live = b.getBoolean("live"),
                 ad = b.getBoolean("ad"),
                 posMs = pos,
