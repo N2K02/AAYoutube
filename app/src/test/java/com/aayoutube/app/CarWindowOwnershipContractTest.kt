@@ -86,8 +86,8 @@ class CarWindowOwnershipContractTest {
         assertTrue(recreate.contains("now - userPausedAt > 8_000"))
         assertTrue(recreate.contains("previous.destroy()"))
         // Another screen: the old player is heard until the new one plays, and never outlives a command.
-        assertTrue(recreate.contains("if (overlap) handover.begin(previous)"))
-        assertTrue(host.contains("if (handover.active && HandoverPolicy.arrived(s)) handover.end("))
+        assertTrue(recreate.contains("if (overlap) handover.begin(previous, state.id)"))
+        assertTrue(host.contains("if (handover.active) web?.let { handover.meet(it) }"))
         assertTrue(host.contains("if (name != \"play\") handover.end(name)"))
         assertTrue(host.substringAfter("fun release(preserveCarOwners").contains("handover.end(\"released\")"))
         assertTrue("its own sound is no other app's", host.contains("fun otherMediaActive(): Boolean = !handover.active &&"))
