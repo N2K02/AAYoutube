@@ -386,6 +386,7 @@ object WebHost {
                 val previous = carConnectionType
                 carConnectionType = type
                 AppLog.add("CAR", "Car connection type=$type previous=$previous")
+                if (type != CarConnectionPolicy.NOT_CONNECTED) parking.prepare()
                 if (CarConnectionPolicy.disconnected(previous, type)) {
                     pauseForCarDisconnect()
                     onCarDisconnected()
@@ -422,6 +423,7 @@ object WebHost {
         val context: Context = if (inCarDisplay) baseContext
             else MutableContextWrapper(baseContext).also { wrapper = it }
         if (inCarDisplay) wrapper = null
+        if (carConnectionType > CarConnectionPolicy.NOT_CONNECTED) parking.prepare()
         // A brand-new renderer has not drawn into any car window yet.
         carWindowId = null
         val w = BackgroundWebView(context)
@@ -665,7 +667,7 @@ object WebHost {
             return existing
         }
         // A retained (audio-only) renderer is in no window: reuse it with its buffers.
-        val detachedReuse = web != null && retainedRendererDetached && web?.parent == null
+        val detachedReuse = web != null && retainedRendererDetached && (web?.parent == null || parking.holds(web))
         val trial = forced == null && CarRendererReusePolicy.canTrial(webDisplayId, targetDisplay,
             detachedReuse, snapshot.value.playing && !snapshot.value.buffering && !snapshot.value.userPaused,
             rebind != null && activeCarHost.value != null && targetWindow != null, SystemClock.elapsedRealtime(), lastCrossDisplayFailureAt)
@@ -860,7 +862,8 @@ object WebHost {
 
     fun isActiveCarHost(token: String): Boolean = carHosts.isActive(token)
 
-    private val handover = RendererHandover(main)
+    private val parking = ParkingWindow { app }
+    private val handover = RendererHandover(main, parking)
 
     private fun recreateRenderer(context: Context, target: Int, reason: String) {
         val previous = web ?: return
@@ -899,8 +902,8 @@ object WebHost {
         runCatching { scriptHandler?.remove() }
         scriptHandler = null
         if (overlap) handover.begin(previous)
-        (previous.parent as? ViewGroup)?.removeView(previous)
         if (!overlap) {
+            (previous.parent as? ViewGroup)?.removeView(previous)
             previous.stopLoading()
             previous.destroy()
         }
@@ -1045,6 +1048,8 @@ object WebHost {
             AppLog.add("CAR", "Playback handoff before car surface detach")
         }
         if (mine) AppLog.add("SURFACE", "Engine detached from ${if (carShown) "car" else "phone"} window generation=$webGeneration")
+        // Still heard, in no window: Chromium would pause it and stop every later play.
+        web?.takeIf { mine && playbackWanted && !sessionClearing }?.let(parking::take)
         container.removeAllViews()
         // Another screen (phone or car) may already have taken the page over; leave it alone then.
         if (mine) wrapper?.setBaseContext(app)
@@ -1053,6 +1058,9 @@ object WebHost {
     fun onActivityVisible(visible: Boolean) {
         noteVisibilityChange()
         activityVisible = visible
+        if (playbackWanted && !visible) parking.prepare()
+        if (visible && carConnectionType <= CarConnectionPolicy.NOT_CONNECTED)
+            main.postDelayed({ if (activityVisible && !handover.active) parking.releaseIfEmpty() }, 5_000L)
         if (visible) {
             main.removeCallbacks(freezeSoon)
             unfreeze()
@@ -1158,6 +1166,7 @@ object WebHost {
             carAudioRetained.value = true
             retainedRendererDetached = true
             AppLog.add("CAR", "Retaining audio renderer on video exit; generation=$webGeneration")
+            web?.takeIf { !parking.holds(it) }?.let(parking::take)
         }
         // retainedRendererDetached survives until the next car bind consumes it.
         if (carShown) carAudioRetained.value = false
@@ -1731,6 +1740,7 @@ object WebHost {
     fun release(preserveCarOwners: Boolean = false) {
         AppLog.add("POWER", "WebView released")
         handover.end("released")
+        parking.release()
         // The phone's secondary player never outlives the engine it follows (Quit, idle shutdown).
         if (!preserveCarOwners) {
             if (!sessionCookiePending) {

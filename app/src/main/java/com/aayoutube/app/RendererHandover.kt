@@ -1,6 +1,7 @@
 package com.aayoutube.app
 
 import android.os.Handler
+import android.view.ViewGroup
 import android.webkit.WebView
 
 internal object HandoverPolicy {
@@ -21,10 +22,10 @@ internal object HandoverPolicy {
 
 /**
  * A WebView cannot move to another screen: Android Auto and the phone each need their own, which loads the
- * page again, with about five seconds of silence. So the old one plays on, unseen and in no window, until
+ * page again, with about five seconds of silence. So the old one plays on in the parking window until
  * the new one is heard. Its reports are ignored already: they belong to an older generation.
  */
-internal class RendererHandover(private val main: Handler) {
+internal class RendererHandover(private val main: Handler, private val parking: ParkingWindow) {
     private var outgoing: WebView? = null
     private val timeout = Runnable { end("timeout") }
     val active: Boolean get() = outgoing != null
@@ -34,6 +35,7 @@ internal class RendererHandover(private val main: Handler) {
         outgoing = old
         // YouTube pauses when its window changes; this page has to go on for a few seconds only.
         old.evaluateJavascript("window.__aay&&(window.__aay.setHold(true),window.__aay.transit(${HandoverPolicy.MAX_MS}))", null)
+        parking.take(old)
         main.postDelayed(timeout, HandoverPolicy.MAX_MS)
         AppLog.add("PLAY", "Handover: the old player goes on until the new one plays")
     }
@@ -42,6 +44,7 @@ internal class RendererHandover(private val main: Handler) {
         val old = outgoing ?: return
         outgoing = null
         main.removeCallbacks(timeout)
+        (old.parent as? ViewGroup)?.removeView(old)
         old.stopLoading()
         old.destroy()
         AppLog.add("PLAY", "Handover ended: $why")

@@ -364,9 +364,21 @@ def back_to_the_phone():
     time.sleep(15)
 
 
+def swiped_away():
+    """The app's window is gone for good, as after Video to Music in the car. Only its service goes on."""
+    home()
+    time.sleep(5)
+    task = re.search(r"taskId=(\d+): " + re.escape(PACKAGE), shell("am stack list"))
+    if not task:
+        raise CheckFailed("no task: " + shell("am stack list")[:800])
+    shell(f"am stack remove {task.group(1)}")
+    time.sleep(25)
+    print(shell("logcat -d | grep -E 'Parking|parked|detached from|Unexpected|resume' | tail -8", check=False))
+
+
 SCREEN = []
 GROUPS = {
-    "display": [nothing, to_the_other_screen, back_to_the_phone, to_the_other_screen, nothing],
+    "display": [nothing, to_the_other_screen, back_to_the_phone, swiped_away, return_from_home, nothing],
     "fast": [nothing, small_player, fast_windows, long_small, fast_floating],
     "apps": [nothing, use_other_apps, return_from_home, use_other_apps, unseen_screen_off, return_unlocked],
     "screen": [nothing, screen_off, screen_on_locked, unlock, quick_screen, other_app, off_behind_other_app],
