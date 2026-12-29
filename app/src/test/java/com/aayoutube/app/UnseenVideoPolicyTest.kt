@@ -35,9 +35,32 @@ class UnseenVideoPolicyTest {
             .first { it.isFile }.readText()
         val publish = host.substringAfter("private fun publish(incoming: Snap) {").substringBefore("\n    }\n")
         assertTrue(publish.contains("if (s.playing) unseenVideo.refresh()"))
-        assertTrue(publish.contains("else if (unexpectedlySilent()) unseenVideo.onSilence(::unexpectedlySilent)"))
+        assertTrue(publish.contains("else if (unexpectedlySilent()) unseenVideo.onSilence { unexpectedlySilent() && !otherMediaActive() }"))
         // Each report used to restart the 15 s probe, so with a report every 10 s it never ran.
         assertTrue(host.contains("if (needed == probing) return"))
+    }
+
+    @Test fun shortVideosOfAnotherAppAreNoReasonToGiveUp() {
+        val saver = listOf("src/main", "app/src/main").map { java.io.File(it, "java/com/aayoutube/app/UnseenVideo.kt") }
+            .first { it.isFile }.readText()
+        assertTrue("a report that it plays ends the silence",
+            saver.substringAfter("fun refresh() {").trimStart().startsWith("played++"))
+        val silence = saver.substringAfter("fun onSilence(").substringBefore("\n    }\n")
+        assertTrue(silence.contains("val before = played"))
+        assertTrue(silence.contains("before == played"))
+    }
+
+    @Test fun aDecoderThatStartsAgainIsNoticedAndStopped() {
+        fun read(name: String) = listOf("src/main", "app/src/main").map { java.io.File(it, "java/com/aayoutube/app/$name") }
+            .first { it.isFile }.readText()
+        assertTrue("Chromium decodes again when it plays on after another app's sound",
+            read("WebHost.kt").contains("if (s.playing && !previous.playing) unseenVideo.onPlaysAgain()"))
+        val saver = read("UnseenVideo.kt")
+        assertTrue(saver.substringAfter("fun refresh() {").substringBefore("fun onPlaysAgain").contains("LOOK_AGAIN_MS"))
+        val watch = saver.substringAfter("private fun watch() {").substringBefore("private fun fail")
+        assertTrue(watch.indexOf("w.unseen = false") in 0 until watch.indexOf("schedule("))
+        assertTrue("not for ever", watch.contains("again < UnseenVideoPolicy.MAX_AGAIN"))
+        assertTrue(UnseenVideoPolicy.MAX_AGAIN in 1..5)
     }
 
     @Test fun decodedPicturesTellWhetherTheDecoderStopped() {

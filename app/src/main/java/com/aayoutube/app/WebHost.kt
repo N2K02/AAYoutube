@@ -2124,19 +2124,27 @@ object WebHost {
             main.postDelayed(droppedResume, (4_000L - (now - modeHandoffStartedAt)).coerceAtLeast(250L))
             return
         }
+        AppLog.add("PLAY", "Unexpected pause in background=$background mini=$mini")
+        // A focus handoff pauses us before the other app's audio starts: settle first.
+        main.removeCallbacks(droppedResume)
+        main.removeCallbacks(droppedResumeJudge)
+        main.postDelayed(droppedResume, OtherMediaHoldPolicy.SETTLE_MS)
+    }
+
+    /** Only our own attempts count, not the pauses: another app's short videos cause many of those. */
+    private fun mayResumeAgain(): Boolean {
+        val now = SystemClock.elapsedRealtime()
         if (now - resumeWindowAt > 60_000L) {
             resumeWindowAt = now
             resumeTries = 0
         }
         if (resumeTries >= 2) {
             AppLog.add("PLAY", "Unexpected pause: native recovery budget exhausted")
-            return
+            return false
         }
         resumeTries++
-        AppLog.add("PLAY", "Unexpected pause in background=$background mini=$mini: native resume $resumeTries/2")
-        // A focus handoff pauses us before the other app's audio starts: settle first.
-        main.removeCallbacks(droppedResume)
-        main.postDelayed(droppedResume, OtherMediaHoldPolicy.SETTLE_MS)
+        AppLog.add("PLAY", "Native resume $resumeTries/2")
+        return true
     }
 
     private fun cancelOtherMediaWork(reason: String) {
@@ -2211,7 +2219,7 @@ object WebHost {
         // stream (the player may have reset after its error) instead of holding for "other media".
         if (NetworkMonitor.recentlyDisrupted()) {
             AppLog.add("FOCUS", "Native recovery decision: network disruption, no other-media hold online=${NetworkMonitor.online}")
-            if (NetworkMonitor.online) recoverAfterNetwork("recent disruption")
+            if (NetworkMonitor.online && mayResumeAgain()) recoverAfterNetwork("recent disruption")
             return@Runnable
         }
         val qualityDelay = qualityReloadDelay()
@@ -2222,7 +2230,7 @@ object WebHost {
         }
         val active = otherMediaActive()
         AppLog.add("FOCUS", "Native recovery decision: external audio or residual output=$active")
-        if (active) startOtherMediaHold("native resume") else autoPlay()
+        if (active) startOtherMediaHold("native resume") else if (mayResumeAgain()) autoPlay()
     }
 
     // ------------------------------------------------- other app's media (audio focus)
@@ -2447,8 +2455,9 @@ object WebHost {
         snapshot.value = s
         updateBackgroundPlaybackProbe()
         // The video may have been paused or loading when it could have been hidden: try again as it plays.
+        if (s.playing && !previous.playing) unseenVideo.onPlaysAgain()
         if (s.playing) unseenVideo.refresh()
-        else if (unexpectedlySilent()) unseenVideo.onSilence(::unexpectedlySilent)
+        else if (unexpectedlySilent()) unseenVideo.onSilence { unexpectedlySilent() && !otherMediaActive() }
         PhoneMirror.onEngineState(previous, s)
         if (s.playing) unexpectedPauseRecoveryUntil = 0L
         send(Msg.STATE, s.toBundle())

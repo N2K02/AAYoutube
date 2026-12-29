@@ -56,7 +56,7 @@ class OtherMediaHoldPolicyTest {
         val judge = web.substringAfter("private val droppedResumeJudge: Runnable = Runnable {").substringBefore("\n    }")
         assertTrue(judge.contains("val active = otherMediaActive()"))
         // Recovery resumes as an automatic Play (a real hold still wins over it).
-        assertTrue(judge.contains("if (active) startOtherMediaHold(\"native resume\") else autoPlay()"))
+        assertTrue(judge.contains("if (active) startOtherMediaHold(\"native resume\") else if (mayResumeAgain()) autoPlay()"))
         assertTrue(judge.indexOf("val active = otherMediaActive()") < judge.indexOf("if (active)"))
         assertTrue(web.contains("fun otherMediaHold(token: String?): Boolean"))
         val js = read("app/src/main/assets/aay.js")

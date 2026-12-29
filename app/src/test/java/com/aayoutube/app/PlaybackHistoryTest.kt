@@ -29,6 +29,12 @@ class PlaybackHistoryTest {
         assertTrue(PlaybackHistory.shorten("JS", "LOG [aay] video paused event: realHidden=true (script:630)")!!.startsWith("video paused event"))
     }
 
+    @Test fun whatSetOffAReloadIsRemembered() {
+        for (line in listOf("quality asked while playing: hd720 was large", "video source emptied: preserving 21s",
+            "new stream plays on", "another app is playing media: not resuming", "told YouTube that the video plays: it agrees"))
+            assertEquals(line, PlaybackHistory.shorten("JS", "LOG [aay] $line (script:320)"))
+    }
+
     @Test fun itStaysSmall() {
         val h = PlaybackHistory(size = 48)
         repeat(500) { h.add(it * 1000L, "PLAY", "playing=${it % 2 == 0} " + "x".repeat(300)) }

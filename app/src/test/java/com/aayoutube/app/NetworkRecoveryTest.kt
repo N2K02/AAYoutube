@@ -56,7 +56,8 @@ class NetworkRecoveryTest {
     @Test fun offlinePausesNeitherSpendRetriesNorStartAnOtherMediaHold() {
         val h = host()
         val resume = h.substringAfter("private fun resumeIfDropped(").substringBefore("private fun cancelOtherMediaWork")
-        assertTrue(resume.indexOf("if (!NetworkMonitor.online)") < resume.indexOf("resumeTries++"))
+        assertTrue(resume.indexOf("if (!NetworkMonitor.online)") < resume.indexOf("main.postDelayed(droppedResume, OtherMediaHoldPolicy.SETTLE_MS)"))
+        assertFalse("a pause alone spends nothing", resume.substringBefore("private fun mayResumeAgain").contains("resumeTries"))
         val judge = h.substringAfter("private val droppedResumeJudge: Runnable = Runnable {").substringBefore("// ----")
         assertTrue(judge.indexOf("NetworkMonitor.recentlyDisrupted()") < judge.indexOf("startOtherMediaHold(\"native resume\")"))
         assertTrue(h.contains("!NetworkMonitor.recentlyDisrupted() && qualityReloadDelay() == 0L && otherMediaActive()"))
@@ -78,7 +79,7 @@ class NetworkRecoveryTest {
         assertTrue(cmd.contains("if (userPlay && otherMediaHeldSince != 0L) endOtherMediaHold(\"user pressed Play\")"))
         assertTrue(cmd.contains("window.__aay.cmd('play','user')"))
         // Recovery paths resume as automatic plays (they keep respecting a real hold).
-        assertTrue(h.contains("if (active) startOtherMediaHold(\"native resume\") else autoPlay()"))
+        assertTrue(h.contains("if (active) startOtherMediaHold(\"native resume\") else if (mayResumeAgain()) autoPlay()"))
         assertTrue(h.contains("if (keepRecovering()) autoPlay()"))
         // The media session's Play (notification, car, headset) is the user's.
         assertTrue(h.contains("} else cmd(\"play\")"))

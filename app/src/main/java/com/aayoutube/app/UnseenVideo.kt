@@ -16,6 +16,10 @@ internal object UnseenVideoPolicy {
     const val DECODER_WATCH_MS = 4_000L
     /** A new stream needs a moment, and a call or another app's sound is recognised within four seconds. */
     const val SILENCE_MS = 6_000L
+    /** Something may start the decoder again without a word, so look now and then. */
+    const val LOOK_AGAIN_MS = 60_000L
+    /** Hiding it once more costs a few hundredths of a second of sound: not for ever. */
+    const val MAX_AGAIN = 3
     private const val STUCK_MS = 30_000L
     private const val MAX_FAILURES = 3
     private const val RETRY_MS = 5 * 60_000L
@@ -46,6 +50,9 @@ internal object UnseenVideoPolicy {
  * hidden already (the next video, a stream YouTube loads again), is decoded for good. The page reports it, the
  * picture is given back while it loads, and the same steps follow when it plays.
  *
+ * The same happens when Chromium itself plays on after another app's sound or a call: it decodes again,
+ * for good. So the decoded pictures are counted after every pause, and once a minute.
+ *
  * Every step is logged as "Unseen video: ...", and the PERF lines carry [state].
  */
 internal class UnseenVideo(
@@ -65,19 +72,34 @@ internal class UnseenVideo(
     private var step = 0
     private var busySince = 0L
     private var polls = 0
+    private var played = 0
+    private var again = 0
+    private var lookedAt = 0L
+    private val look = Runnable { watch() }
     private val start = Runnable { begin() }
 
     /** Call on every change of screen, window or car, and on every report that the video plays. */
     fun refresh() {
+        played++
         val w = view() ?: return
         if (!allowed()) {
             cancel()
             w.unseen = false
+            again = 0
             state = "seen"
         } else if (UnseenVideoPolicy.mayStart(w.unseen, busySince, SystemClock.elapsedRealtime()) && mayTry(w)) {
             cancel()
             schedule(UnseenVideoPolicy.SETTLE_MS, 0)
+        } else if (w.unseen && lookedAt != 0L && SystemClock.elapsedRealtime() - lookedAt >= UnseenVideoPolicy.LOOK_AGAIN_MS) {
+            watch()
         }
+    }
+
+    /** It plays after a pause. */
+    fun onPlaysAgain() {
+        if (view()?.unseen != true || lookedAt == 0L) return // hiding it ends with a look anyway
+        main.removeCallbacks(look)
+        main.postDelayed(look, UnseenVideoPolicy.DECODER_STOP_MS)
     }
 
     /** The page loads another stream while it is hidden. */
@@ -90,13 +112,17 @@ internal class UnseenVideo(
         schedule(UnseenVideoPolicy.RELOAD_POLL_MS, UnseenVideoPolicy.RELOAD_POLLS)
     }
 
-    /** Sound is wanted, but none is reported. */
+    /**
+     * Sound is wanted, but none is reported. Only one long silence counts: short videos in another app
+     * stop the sound for a second or two each, and are no reason to decode the picture again.
+     */
     fun onSilence(stillSilent: () -> Boolean) {
         val w = view() ?: return
         if (!w.unseen) return
         val mine = step
+        val before = played
         main.postDelayed({
-            if (mine == step && view() === w && w.unseen && stillSilent()) fail(w, "silence")
+            if (mine == step && before == played && view() === w && w.unseen && stillSilent()) fail(w, "silence")
         }, UnseenVideoPolicy.SILENCE_MS)
     }
 
@@ -108,7 +134,9 @@ internal class UnseenVideo(
     private fun cancel() {
         step++
         busySince = 0L
+        lookedAt = 0L
         main.removeCallbacks(start)
+        main.removeCallbacks(look)
     }
 
     private fun schedule(delayMs: Long, retries: Int) {
@@ -119,13 +147,7 @@ internal class UnseenVideo(
 
     private fun begin() {
         val w = view() ?: return
-        val mine = ++step
-        fun later(ms: Long, then: () -> Unit) =
-            main.postDelayed({ if (mine == step && view() === w && allowed()) then() }, ms)
-        fun ask(call: String, then: (String) -> Unit) =
-            w.evaluateJavascript("String(window.__aay&&window.__aay.$call?window.__aay.$call():'no page')") {
-                if (mine == step && view() === w && allowed()) then(it.orEmpty().trim('"'))
-            }
+        step++
         ask("unseenReady") { ready ->
             if (ready != "ok") {
                 state = "not hidden: $ready"
@@ -145,20 +167,49 @@ internal class UnseenVideo(
                             if (works == "ok") {
                                 state = "hidden, sound goes on"
                                 failures = 0
-                                later(UnseenVideoPolicy.DECODER_STOP_MS) {
-                                    ask("unseenFrames") { before ->
-                                        later(UnseenVideoPolicy.DECODER_WATCH_MS) {
-                                            ask("unseenFrames") { after ->
-                                                state = if (UnseenVideoPolicy.stillDecoding(
-                                                        before.toLongOrNull() ?: -1L, after.toLongOrNull() ?: -1L))
-                                                    "hidden, still decoding" else "hidden, decoding stopped"
-                                            }
-                                        }
-                                    }
-                                }
+                                later(UnseenVideoPolicy.DECODER_STOP_MS) { watch() }
                             } else if (works != "new stream") fail(w, works)
                         }
                     }
+                }
+            }
+        }
+    }
+
+    /** For the steps of one attempt: nothing runs once it was cancelled or the page is seen. */
+    private fun later(ms: Long, then: () -> Unit) {
+        val w = view()
+        val mine = step
+        main.postDelayed({ if (mine == step && view() === w && allowed()) then() }, ms)
+    }
+
+    private fun ask(call: String, then: (String) -> Unit) {
+        val w = view() ?: return
+        val mine = step
+        w.evaluateJavascript("String(window.__aay&&window.__aay.$call?window.__aay.$call():'no page')") {
+            if (mine == step && view() === w && allowed()) then(it.orEmpty().trim('"'))
+        }
+    }
+
+    /** Is the hidden picture still decoded? Then hide it once more. */
+    private fun watch() {
+        val w = view() ?: return
+        if (!w.unseen) return
+        main.removeCallbacks(look)
+        lookedAt = SystemClock.elapsedRealtime()
+        ask("unseenFrames") { before ->
+            later(UnseenVideoPolicy.DECODER_WATCH_MS) {
+                ask("unseenFrames") { after ->
+                    if (!UnseenVideoPolicy.stillDecoding(before.toLongOrNull() ?: -1L, after.toLongOrNull() ?: -1L)) {
+                        again = 0
+                        state = "hidden, decoding stopped"
+                    } else if (again < UnseenVideoPolicy.MAX_AGAIN) {
+                        again++
+                        cancel()
+                        w.unseen = false
+                        state = "decoding again ($again)"
+                        schedule(UnseenVideoPolicy.RELOAD_POLL_MS, UnseenVideoPolicy.RELOAD_POLLS)
+                    } else state = "hidden, still decoding"
                 }
             }
         }

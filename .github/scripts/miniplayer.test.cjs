@@ -3048,6 +3048,71 @@ test('a page that is seen, or first measured by a test build, hears every positi
   assert.ok(q.heard(20) < 23);
 });
 
+test('a stream YouTube loads again for a playing video plays on by itself', () => {
+  const start = () => {
+    const p = playerPage({ quality: true });
+    p.flush();
+    p.video.currentTime = 30;
+    p.video.trigger('timeupdate');
+    p.emitWindow('timeupdate', { target: p.video });
+    p.plays = 0;
+    p.video.play = () => { p.plays++; p.video.paused = false; return Promise.resolve(); };
+    p.reload = () => {
+      p.video.paused = true; p.video.readyState = 0; p.video.currentTime = 0;
+      p.emitWindow('loadstart', { target: p.video });
+      p.video.trigger('loadstart');
+      p.video.readyState = 4;
+      p.emitWindow('canplay', { target: p.video });
+      p.flush();
+    };
+    return p;
+  };
+  let p = start();
+  p.reload();
+  assert.ok(p.plays >= 1);
+  assert.ok(p.video.currentTime >= 29, 'where it was, not from the start');
+  p = start();
+  p.window.__aay.cmd('pause');
+  p.plays = 0;
+  p.reload();
+  assert.equal(p.plays, 0, 'a video the user paused stays paused');
+  p = start();
+  p.window.__aay.mediaHold(true);
+  p.reload();
+  assert.equal(p.plays, 0, 'not over another app');
+  p = start();
+  p.advance(60000);
+  p.reload();
+  assert.equal(p.plays, 0, 'not long after it last played');
+});
+
+test('coming back does not ask YouTube for the same quality again', () => {
+  const p = playerPage({ quality: true, cfg: { preferredQuality: 'hd720' } });
+  const a = p.window.__aay;
+  p.flush();
+  const asked = p.qualityCalls.length;
+  assert.ok(asked > 0);
+  for (let i = 0; i < 3; i++) {
+    a.setBg(true); a.audioMode(false, true); p.flush();
+    a.setBg(false); a.audioMode(false, false); p.flush();
+  }
+  assert.equal(p.qualityCalls.length, asked);
+});
+
+test('a player that still thinks it is paused after play() gets the events it waits for', () => {
+  const p = playerPage({ quality: true });
+  p.flush();
+  let state = 2;
+  const events = [];
+  p.player.getPlayerState = () => state;
+  p.player.playVideo = () => {};
+  p.video.dispatchEvent = (e) => { events.push(e.type); if (e.type === 'playing') state = 1; };
+  p.window.__aay.setBg(true); p.window.__aay.setBg(false);
+  p.flush();
+  assert.deepEqual(events.slice(0, 2), ['play', 'playing']);
+  assert.equal(events.length, 2, 'once is enough');
+});
+
 test('a video that really stays paused is no secret', () => {
   const p = playerPage({ quality: true });
   p.video.play = () => Promise.reject(new Error('NotAllowedError'));

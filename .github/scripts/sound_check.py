@@ -257,7 +257,7 @@ GROUPS = {
     "screen": [nothing, screen_off, screen_on_locked, unlock, quick_screen, other_app, off_behind_other_app],
     "home": [nothing, go_home, return_from_home, quick_switches, network_change, mini_player],
     "next": [nothing, next_video_unseen, return_from_home, leave_while_starting, return_from_home],
-    "call": [nothing],
+    "call": [nothing, go_home],
     "floating": [nothing, floating, floating_screen_off, floating_back],
 }
 # The unseen video is decoded no more by the end of these.
@@ -288,6 +288,12 @@ def call(label):
     adb("emu", "gsm", "cancel", "5551234")
     time.sleep(20)
     gaps = recording.gaps()
+    # Chromium plays on by itself after a call and then decodes the hidden picture again.
+    time.sleep(75)
+    pictures = re.findall(r"pictures decoded: (\d+)", shell("logcat -d -s AAYouTube-JS", check=False))
+    print(f"  {label:8} pictures decoded in the last 20 s, over a minute after the call: {pictures[-1] if pictures else '?'}", flush=True)
+    if label == "after" and (not pictures or int(pictures[-1]) > 40):
+        PROBLEMS.append("the unseen video is decoded again after a call")
     longest = None if gaps is None else max([g[1] for g in gaps], default=0)
     print(f"  {label:8} call for 6 s: longest silence {longest} ms  {gaps}", flush=True)
     if label == "after" and (longest is None or longest > 9000):

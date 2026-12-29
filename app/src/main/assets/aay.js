@@ -341,13 +341,30 @@
       }
     }, true);
   });
-  // Our own quality change reloads the stream, and a player that thinks it is paused leaves it silent.
+  // YouTube loads the stream of a playing video again (another quality, a lost connection, a return to
+  // the app), and a player that thinks it is paused leaves the new one silent. What played, plays on.
+  var played = { id: '', at: 0 }, carry = { id: '', until: 0 };
+  function silentReload(v) {
+    if (v !== getVideo() || !v.paused || v.ended || PAUSED || bgWatch.explicitPause || bgWatch.held || !bgWatch.wanted) return false;
+    return qualityReloadRemaining(v) > 0 || !!carry.id && Date.now() < carry.until && carry.id === qualityVideoId();
+  }
+  window.addEventListener('timeupdate', function (e) {
+    if (e.target === getVideo() && !e.target.paused && !e.target.ended) { played.id = qualityState.id; played.at = Date.now(); }
+  }, true);
+  window.addEventListener('loadstart', function (e) {
+    if (BROWSE || e.target !== getVideo()) return;
+    var on = played.id && played.id === qualityVideoId() && Date.now() - played.at < 3000 && !PAUSED && !bgWatch.explicitPause;
+    carry = { id: on ? played.id : '', until: Date.now() + 12000 };
+  }, true);
   window.addEventListener('canplay', function (e) {
     var v = e.target;
-    if (v !== getVideo() || qualityReloadRemaining(v) <= 0) return;
+    if (!silentReload(v)) return;
     later(function () {
-      if (v !== getVideo() || qualityReloadRemaining(v) <= 0) return;
-      console.log('[aay] new quality plays on');
+      if (!silentReload(v)) return;
+      carry.id = '';
+      console.log('[aay] new stream plays on');
+      var back = qualityState.reset;
+      if (back && back.id === qualityVideoId() && v.currentTime < back.seconds - 4) { try { v.currentTime = back.seconds; } catch (err) {} }
       var p = ytPlayer(), started;
       if (p && typeof p.playVideo === 'function') p.playVideo();
       if (v.paused) { started = v.play(); if (started && started.catch) started.catch(function () {}); }
@@ -490,6 +507,7 @@
     A.transit(4000);
     console.log('[aay] car mode handoff started');
   };
+  var wasRetained = A.audioOnly;
   A.audioMode = function (retained, background) {
     var bg = !!background && !BROWSE && CFG.backgroundPlay !== false && !A.inPip && !A.isCar;
     var next = (!!retained && !BROWSE) || bg;
@@ -499,7 +517,10 @@
     console.log('[aay] lightweight audio mode=' + next + ' background=' + bg);
     // Leaving audio-only: catch up with the DOM once (car/phone layout, ads, dialogs).
     if (!next) lastNonCriticalDomAt = 0;
-    if (!retained) { qualityApply.key = ''; applyPreferredQuality(); }
+    // Only a car screen may have changed the quality meanwhile. Asking YouTube for the same one again
+    // made it load the stream anew on the way back from the background: two seconds without sound.
+    if (!retained) { if (wasRetained) qualityApply.key = ''; applyPreferredQuality(); }
+    wasRetained = !!retained;
     refreshPageObserver();
     if (tickTimer) { clearTimeout(tickTimer); tickTimer = 0; }
     schedTick();
@@ -1723,7 +1744,19 @@
     try {
       p.playVideo();
       console.log('[aay] reconciled stale player Play icon');
+      later(function () { tellItPlays(v, p); }, 400);
     } catch (e) {}
+  }
+  // A play() on a video that plays already makes no event, so YouTube goes on thinking it is paused,
+  // shows Play and asks for a pause again and again. Give it the events it waits for.
+  function tellItPlays(v, p) {
+    function wrong() {
+      try { return v === getVideo() && !v.paused && !v.ended && !v.seeking && v.readyState >= 3 && !PAUSED &&
+        !bgWatch.explicitPause && !bgWatch.held && Date.now() > userPauseEligibleUntil && p.getPlayerState() === 2; } catch (e) { return false; }
+    }
+    if (!wrong()) return;
+    try { v.dispatchEvent(new Event('play')); v.dispatchEvent(new Event('playing')); } catch (e) {}
+    later(function () { console.log('[aay] told YouTube that the video plays: ' + (wrong() ? 'still paused to it' : 'it agrees')); }, 400);
   }
   // YouTube still shows its loading sign, but the video has data and moves on. The element is right:
   // tell YouTube's player that it plays, and only if that is not enough, ask it to play.
@@ -3476,6 +3509,7 @@
     // an exact match. The lowest available stream is a YouTube fallback only.
     return below || 'tiny';
   }
+  var returnedAt = 0;
   function applyPreferredQuality() {
     // Preserve the already buffered stream while the renderer is detached.
     if (A.audioOnly && !A.backgroundAudioMode) return;
@@ -3495,6 +3529,14 @@
     var activeVideo = getVideo();
     // Another quality is another stream, with a gap in the sound. In the background it waits for the next video.
     if (A.isBg && !A.inPip && !A.isCar && activeVideo && activeVideo.currentTime > 0.5) return;
+    // Back from the background, and YouTube plays that quality already: asking would only load the stream again.
+    if (!adaptive && activeVideo && !activeVideo.paused && Date.now() - returnedAt < 3000) try {
+      if (typeof p.getPlaybackQuality === 'function' && p.getPlaybackQuality() === chosen) {
+        qualityApply.player = p; qualityApply.key = qualityApply.last = key; qualityApply.at = Date.now();
+        console.log('[aay] quality ' + chosen + ' plays already');
+        return;
+      }
+    } catch (e) {}
     // Any automatic tier change on a playing video swaps YouTube's source: the brief pause and
     // our own audio tail must not pass for another app's media (mini player, full, background).
     if (qualityId && qualityApply.last.indexOf(qualityId + ':') === 0 &&
@@ -3502,6 +3544,8 @@
       qualityReload = { id: qualityId, until: Date.now() + 12000, observed: false };
     }
     try {
+      if (activeVideo && !activeVideo.paused && typeof p.getPlaybackQuality === 'function')
+        console.log('[aay] quality asked while playing: ' + chosen + ' was ' + p.getPlaybackQuality());
       if (typeof p.setPlaybackQualityRange === 'function') {
         p.setPlaybackQualityRange(low, high);
       } else if (typeof p.setPlaybackQuality === 'function') {
@@ -3721,6 +3765,7 @@
     var wasBg = A.isBg;
     A.isBg = !!on;
     if (!A.isBg && wasBg) {
+      returnedAt = Date.now();
       startPhoneReturn();
       checkAfterReturn();
       // The time in the background is not time spent looking at the mini player.
