@@ -79,6 +79,13 @@ v.addEventListener('timeupdate', () => {
   bar.style.width = (100 * v.currentTime / (v.duration || 1)) + '%';
   time.textContent = Math.floor(v.currentTime) + ' s';
 });
+// YouTube's own page answers every position with more than a bar: times, chapters, sizes it reads back.
+let heard = 0;
+v.addEventListener('timeupdate', () => {
+  heard++;
+  for (const end = performance.now() + 12; performance.now() < end;) bar.getBoundingClientRect();
+});
+setInterval(() => { if (heard) console.log('[standin] positions heard in 20 s: ' + heard); heard = 0; }, 20000);
 document.getElementById('list').innerHTML =
   Array.from({ length: 30 }, (_, i) => `<div class="item"><div class="thumb"></div><div>Next video ${i + 1}</div></div>`).join('');
 </script></body></html>

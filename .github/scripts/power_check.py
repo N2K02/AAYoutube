@@ -210,7 +210,7 @@ def use(label, apk):
     time.sleep(4)
     out["screen_off_start"] = measure("screen off, first minute", 45)
     print("session:", session())
-    time.sleep(35)
+    time.sleep(60)  # test builds first look at the page without the saving
     out["screen_off"] = measure("screen off, later")
     print("session:", session())
     unseen(label)
@@ -230,7 +230,7 @@ def use(label, apk):
         shell("input keyevent KEYCODE_MEDIA_PAUSE")
         time.sleep(3)
         print("after the lyrics:", session(), on_screen())
-    print(shell("logcat -d | grep -E 'AAYouTube-(PERF|HEALTH|POWER|PLAYBACK|VIEW|LYRICS)|\\[aay\\]' | tail -70", check=False))
+    print(shell("logcat -d | grep -E 'AAYouTube-(PERF|HEALTH|POWER|PLAYBACK|VIEW|LYRICS)|\\[aay\\]|\\[standin\\]' | tail -90", check=False))
     shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")
     return out
 

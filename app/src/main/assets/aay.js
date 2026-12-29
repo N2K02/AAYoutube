@@ -373,6 +373,51 @@
     if (!stream.playingAt) stream.playingAt = Date.now();
     return Date.now() - stream.playingAt < STREAM_KNOWN_MS;
   }
+  /* The video tells its position about four times a second, and every time YouTube moves its progress
+   * bar, times and chapters, also for a page nobody sees. While a hidden video plays steadily, YouTube
+   * hears it once a second, like in a browser tab in the background. Everything that could need a quick
+   * answer ends that at once: a pause, a jump, a new video, its end, little left to play, or the app. */
+  var REST_AFTER_MS = 15000, REST_STEP_MS = 950;
+  var rest = { on: false, since: 0, heardAt: 0, stops: 0 };
+  function restEnds(why) {
+    if (rest.on) console.log('[aay] position again at every step: ' + why);
+    rest.on = false;
+    rest.since = 0;
+  }
+  function loadedAhead(v) {
+    try {
+      for (var i = 0; i < v.buffered.length; i++)
+        if (v.buffered.start(i) <= v.currentTime + 0.5 && v.buffered.end(i) > v.currentTime) return v.buffered.end(i) - v.currentTime;
+    } catch (e) {}
+    return 0;
+  }
+  function mayRest(v) {
+    return pageHidden() && A.isBg && realHidden() && !v.paused && !v.ended && v.readyState >= 3 && rest.stops < 2 &&
+      !(window.__aayMeter && window.__aayMeter.plain) && !(v.duration - v.currentTime < 20) &&
+      loadedAhead(v) >= (rest.on ? 5 : 10) && !isAd();
+  }
+  ['pause', 'play', 'seeking', 'waiting', 'emptied', 'loadstart', 'ratechange', 'ended', 'error'].forEach(function (type) {
+    window.addEventListener(type, function (e) {
+      if (!e || e.target !== getVideo()) return;
+      // The sound must never pay for this: after two stops, this page is left alone.
+      if (type === 'waiting' && rest.on) rest.stops++;
+      restEnds(type);
+    }, true);
+  });
+  window.addEventListener('timeupdate', function (e) {
+    var v = e.target, now = Date.now();
+    if (!A.isBg && !rest.on || v !== getVideo()) return;
+    if (!mayRest(v)) return restEnds('no steady play');
+    if (!rest.since) rest.since = now;
+    if (!rest.on && now - rest.since < REST_AFTER_MS) return;
+    if (!rest.on) console.log('[aay] position once a second while nobody looks');
+    rest.on = true;
+    if (now - rest.heardAt >= REST_STEP_MS || now < rest.heardAt) { rest.heardAt = now; return; }
+    sbTick(v); // skipping a sponsor stays exact
+    e.stopImmediatePropagation();
+  }, true);
+  A.resting = function () { return rest.on; };
+
   // These answer 'ok' or, in a few words for the log, why not.
   A.unseenReady = function () {
     var v = getVideo();
@@ -2526,6 +2571,7 @@
     }
   }
   A.cmd = function (c, arg) {
+    restEnds('command');
     var v = getVideo();
     try {
       switch (c) {
@@ -3671,6 +3717,7 @@
     }, Math.max(0, bgSaverDelay() - (Date.now() - bgSaver.since)) + 500);
   }
   A.setBg = function (on, screenOff) {
+    if (!on) restEnds('back');
     var wasBg = A.isBg;
     A.isBg = !!on;
     if (!A.isBg && wasBg) {

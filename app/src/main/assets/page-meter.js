@@ -7,7 +7,7 @@
   'use strict';
   if (window.top !== window.self || window.__aayMeter) return;
   if (!/(^|\.)youtube\.com$/.test(location.hostname)) return;
-  var LISTEN_MS = 10000, BUSY_MS = 1500, FIRST_MS = 60000, AGAIN_MS = 300000, LINES = 8;
+  var LISTEN_MS = 10000, BUSY_MS = 1500, FIRST_MS = 60000, SECOND_MS = 45000, AGAIN_MS = 300000, LINES = 8;
   var now = performance.now.bind(performance), timeout = window.setTimeout.bind(window);
   var hiddenNow = Object.getOwnPropertyDescriptor(Document.prototype, 'hidden');
   var items = null, depth = 0, kinds = typeof WeakMap === 'function' ? new WeakMap() : null;
@@ -101,15 +101,19 @@
       });
     }, LISTEN_MS);
   }
+  // The first look is at the page as YouTube made it, the second at what the app leaves of it, so one
+  // try on a phone shows what the app saves (aay.js, "position once a second").
+  var meter = window.__aayMeter = { listen: listen, plain: true };
   var since = 0, last = 0;
   (function look() {
     var t = now();
-    if (!unseen()) since = last = 0;
+    if (!unseen()) { since = last = 0; meter.plain = true; }
     else if (!since) since = t;
-    if (since && t - since >= FIRST_MS && (!last || t - last >= AGAIN_MS)) {
+    if (since && t - since >= FIRST_MS && (!last || t - last >= (meter.plain ? 0 : meter.again ? AGAIN_MS : SECOND_MS))) {
+      meter.again = !!last;
       last = t;
-      listen(function () { timeout(look, 5000); });
+      console.log('[aay] page work ' + (meter.plain ? 'without' : 'with') + ' the app\'s saving');
+      listen(function () { meter.plain = false; timeout(look, 5000); });
     } else timeout(look, 5000);
   })();
-  window.__aayMeter = { listen: listen };
 })();

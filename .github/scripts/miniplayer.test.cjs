@@ -2982,6 +2982,72 @@ test('YouTube hears nothing of the pause and the play that hide the picture', ()
   assert.equal(p.emitWindow('playing', { target: p.video }), true, 'only around that moment');
 });
 
+// A hidden video that has played on for a while; tick() is one of its position reports.
+function steady(options) {
+  const p = playerPage(options);
+  p.video.buffered = { length: 1, start: () => 0, end: () => p.video.currentTime + p.ahead };
+  p.ahead = 40;
+  p.tick = () => { p.advance(250); p.video.currentTime += 0.25; return p.emitWindow('timeupdate', { target: p.video }); };
+  p.heard = (seconds) => { let n = 0; for (let i = 0; i < seconds * 4; i++) if (p.tick()) n++; return n; };
+  hiding(p);
+  p.setRealHidden(true);
+  p.advance(2100);
+  return p;
+}
+
+test('a hidden video that plays steadily tells YouTube its position once a second', () => {
+  const p = steady();
+  assert.equal(p.heard(15), 60, 'every step at first');
+  const n = p.heard(20);
+  assert.ok(n >= 19 && n <= 22, String(n));
+  assert.equal(p.window.__aay.resting(), true);
+  assert.equal(p.emitWindow('timeupdate', { target: {} }), true, 'another video is not touched');
+  p.window.__aay.setBg(false);
+  assert.equal(p.heard(30), 120, 'every step for a page that is seen');
+});
+
+test('anything that may need a quick answer gives YouTube every position again', () => {
+  for (const [name, change] of Object.entries({
+    pause: (p) => p.emitWindow('pause', { target: p.video }),
+    seek: (p) => p.emitWindow('seeking', { target: p.video }),
+    'new stream': (p) => p.emitWindow('loadstart', { target: p.video }),
+    command: (p) => p.window.__aay.cmd('next'),
+    'seen again': (p) => p.setRealHidden(false),
+    'near the end': (p) => { p.video.currentTime = p.video.duration - 15; },
+    'little loaded': (p) => { p.ahead = 4; },
+    paused: (p) => { p.video.paused = true; },
+  })) {
+    const p = steady();
+    p.heard(17);
+    assert.equal(p.window.__aay.resting(), true, name);
+    change(p);
+    assert.equal(p.heard(5), 20, name);
+  }
+});
+
+test('a page whose sound stopped twice is left alone', () => {
+  const p = steady();
+  for (let i = 0; i < 2; i++) {
+    p.heard(17);
+    assert.equal(p.window.__aay.resting(), true);
+    p.emitWindow('waiting', { target: p.video });
+  }
+  assert.equal(p.heard(40), 160);
+});
+
+test('a page that is seen, or first measured by a test build, hears every position', () => {
+  const p = playerPage();
+  p.flush();
+  p.video.buffered = { length: 1, start: () => 0, end: () => 200 };
+  for (let i = 0; i < 100; i++) { p.advance(250); assert.equal(p.emitWindow('timeupdate', { target: p.video }), true); }
+  const q = steady();
+  q.window.__aayMeter = { plain: true };
+  assert.equal(q.heard(30), 120);
+  q.window.__aayMeter.plain = false;
+  q.heard(15);
+  assert.ok(q.heard(20) < 23);
+});
+
 test('a video that really stays paused is no secret', () => {
   const p = playerPage({ quality: true });
   p.video.play = () => Promise.reject(new Error('NotAllowedError'));
@@ -3220,8 +3286,12 @@ test('the page meter names what works on a hidden page and stays out of the way 
   const video = new Media(), heard = () => { clock += 3; };
   video.addEventListener('timeupdate', heard);
   run(clock + 80000);
+  assert.equal(lines.shift(), "[aay] page work without the app's saving");
   assert.match(lines[0], /page work: \d+ ms\/s in \d+ kinds, thread busy \d+% in \d+ pieces/);
   assert.ok(lines.some(x => /setTimeout 500 x(18|19|20) (36|38|40)0 ms/.test(x)), lines.join('|'));
+  assert.equal(window.__aayMeter.plain, false, 'now the app may save');
+  run(clock + 60000);
+  assert.ok(lines.includes("[aay] page work with the app's saving"), lines.join('|'));
   const count = lines.length;
   run(clock + 100000);
   assert.equal(lines.length, count, 'not again within five minutes');
