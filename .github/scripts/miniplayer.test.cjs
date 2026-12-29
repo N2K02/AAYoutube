@@ -3099,6 +3099,23 @@ test('coming back does not ask YouTube for the same quality again', () => {
   assert.equal(p.qualityCalls.length, asked);
 });
 
+test('a page the browser believes hidden is shown to it before the watchdog plays', () => {
+  const p = playerPage();
+  const a = p.window.__aay;
+  p.flush();
+  a.setBg(true);
+  a.checkBackgroundPlayback();
+  p.setRealHidden(true);
+  p.video.paused = true;
+  p.advance(20000);
+  let shownFirst = null;
+  p.video.play = () => { shownFirst = p.newStreams > 0; p.video.paused = false; return Promise.resolve(); };
+  a.checkBackgroundPlayback();
+  assert.equal(p.newStreams, 1);
+  p.flush();
+  assert.equal(shownFirst, true);
+});
+
 test('the question whether somebody is still watching is prevented, and answered if it comes', () => {
   const p = playerPage({ quality: true });
   const a = p.window.__aay;

@@ -1081,6 +1081,7 @@ object WebHost {
         // "other app is playing" hold instead of being deferred by it (one press is enough).
         val userPlay = name == "play" && !automaticPlay
         if (userPlay && otherMediaHeldSince != 0L) endOtherMediaHold("user pressed Play")
+        if (name == "play" && !snapshot.value.playing) unseenVideo.beforePlay()
         js(if (userPlay) "window.__aay&&window.__aay.cmd('play','user')" else "window.__aay&&window.__aay.cmd('$name')")
         if (name in setOf("play", "pause", "next", "prev")) PhoneMirror.onExplicitTransport()
     }
@@ -2279,6 +2280,7 @@ object WebHost {
         if (!NetworkRecoveryPolicy.shouldResume(s, playbackWanted, otherMediaHeldSince != 0L)) return
         val posMs = NetworkRecoveryPolicy.resumePositionMs(s, lastGoodId, lastGoodPosMs)
         AppLog.add("PLAY", "Network recovery ($reason) id=${s.id} posMs=$posMs")
+        unseenVideo.beforePlay()
         js("window.__aay&&window.__aay.recoverNetwork&&window.__aay.recoverNetwork(${posMs / 1000.0})")
     }
 

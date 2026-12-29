@@ -376,6 +376,12 @@
     if (!A.isBg || e.target !== getVideo() || !realHidden() || !N || typeof N.newStream !== 'function') return;
     try { N.newStream(BRIDGE_TOKEN); } catch (err) {}
   }, true);
+  // On a hidden page the browser stops every play() at once. Ask the app to show it the page first.
+  function playUnseen(play) {
+    if (!A.isBg || !realHidden() || !N || typeof N.newStream !== 'function') return play();
+    try { N.newStream(BRIDGE_TOKEN); } catch (e) {}
+    later(play, 200);
+  }
   // The browser stops the decoder only for a stream whose key pictures it knows to come often enough.
   // It learns that from the first two, which YouTube sends about five seconds apart.
   var STREAM_KNOWN_MS = 8000, stream = { video: null, playingAt: 0 };
@@ -1676,9 +1682,12 @@
         if (text.length > 400) break; // the page itself, not a question
         if (!STILL_THERE.test(text.toLowerCase())) continue;
         console.log('[aay] answered "Continue watching?"');
-        buttons[i].click();
-        var v = getVideo();
-        if (v && v.paused && !v.ended && !bgWatch.held) { try { var p = v.play(); if (p && p.catch) p.catch(function () {}); } catch (e) {} }
+        var button = buttons[i], v = getVideo();
+        function answer() {
+          button.click();
+          if (v && v.paused && !v.ended && !bgWatch.held) { try { var p = v.play(); if (p && p.catch) p.catch(function () {}); } catch (e) {} }
+        }
+        if (v && v.paused) playUnseen(answer); else answer();
         return true;
       }
     }
@@ -2093,10 +2102,13 @@
     if (keepWatching()) return;
     console.log('[aay] unexpected pause: resume attempt ' + bgWatch.attempts +
       ' (bg=' + A.isBg + ' pip=' + A.inPip + ' mini=' + A.isMini + ' car=' + A.isCar + ')');
-    try { var p = v.play(); if (p && p.catch) p.catch(function (e) {
-      console.log('[aay] playback recovery rejected: ' + (e && e.name || 'unknown'));
-    }); } catch (e) { console.log('[aay] playback recovery failed: ' + e); }
-    schedReport(150);
+    playUnseen(function () {
+      if (v !== getVideo() || !v.paused || PAUSED || bgWatch.held) return;
+      try { var p = v.play(); if (p && p.catch) p.catch(function (e) {
+        console.log('[aay] playback recovery rejected: ' + (e && e.name || 'unknown'));
+      }); } catch (e) { console.log('[aay] playback recovery failed: ' + e); }
+      schedReport(150);
+    });
   }
   A.checkBackgroundPlayback = backgroundWatchdog;
 

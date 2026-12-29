@@ -63,6 +63,20 @@ class UnseenVideoPolicyTest {
         assertTrue(UnseenVideoPolicy.MAX_AGAIN in 1..5)
     }
 
+    @Test fun aHiddenPageIsShownBeforeAnythingPlaysOnIt() {
+        fun read(name: String) = listOf("src/main", "app/src/main").map { java.io.File(it, "java/com/aayoutube/app/$name") }
+            .first { it.isFile }.readText()
+        val host = read("WebHost.kt")
+        val cmd = host.substringAfter("    fun cmd(name: String) {").substringBefore("\n    }\n")
+        val shown = cmd.indexOf("if (name == \"play\" && !snapshot.value.playing) unseenVideo.beforePlay()")
+        assertTrue(shown in 0 until cmd.indexOf("__aay.cmd('play','user')"))
+        val network = host.substringAfter("private fun recoverAfterNetwork(").substringBefore("\n    }\n")
+        assertTrue(network.indexOf("unseenVideo.beforePlay()") in 0 until network.indexOf("recoverNetwork("))
+        val before = read("UnseenVideo.kt").substringAfter("fun beforePlay() {").substringBefore("\n    }\n")
+        assertTrue(before.contains("w.unseen = false"))
+        assertTrue("and hidden again once it plays", before.contains("schedule("))
+    }
+
     @Test fun decodedPicturesTellWhetherTheDecoderStopped() {
         assertFalse(UnseenVideoPolicy.stillDecoding(539, 539))
         assertFalse(UnseenVideoPolicy.stillDecoding(539, 541)) // the last ones on their way

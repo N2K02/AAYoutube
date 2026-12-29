@@ -314,6 +314,20 @@ def others(label):
         if label == "after" and any("given up" in state for state in states):
             PROBLEMS.append(f"the saving was given up after {title}")
         pictures(label, title)
+    # Pause and Play on the lock screen or the headset: nobody touches the hidden page itself.
+    shell("log -t CHECK 'step pause and play'")
+    recording = Recording()
+    key("MEDIA_PAUSE")
+    time.sleep(5)
+    key("MEDIA_PLAY")
+    time.sleep(12)
+    gaps = recording.gaps()
+    result["pause for 5 s"] = gaps
+    longest = None if gaps is None else max([g[1] for g in gaps], default=0)
+    print(f"  {label:8} pause for 5 s: longest silence {longest} ms  {gaps}", flush=True)
+    if label == "after" and (longest is None or longest > 7000):
+        PROBLEMS.append("Play does not play at once while the video is hidden")
+    pictures(label, "a pause")
     return result
 
 

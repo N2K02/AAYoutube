@@ -95,6 +95,19 @@ internal class UnseenVideo(
         }
     }
 
+    /**
+     * Chromium stops every play on a hidden page that no user asked for there: Play on the lock screen, or
+     * ours once another app is done, stayed silent. So the page is shown to it first, and hidden again once it plays.
+     */
+    fun beforePlay() {
+        val w = view() ?: return
+        if (!w.unseen) return
+        cancel()
+        w.unseen = false
+        state = "shown to play on"
+        schedule(UnseenVideoPolicy.RELOAD_POLL_MS, UnseenVideoPolicy.RELOAD_POLLS)
+    }
+
     /** It plays after a pause. */
     fun onPlaysAgain() {
         if (view()?.unseen != true || lookedAt == 0L) return // hiding it ends with a look anyway
