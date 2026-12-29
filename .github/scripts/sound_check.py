@@ -281,27 +281,18 @@ def begin(**settings):
 
 
 def call(label):
-    """A phone call that rings for 6 s: how long until the sound is back after it."""
+    """A phone call that rings for 6 s: the silence should be hardly longer."""
     recording = Recording()
     adb("emu", "gsm", "call", "5551234")
     time.sleep(6)
     adb("emu", "gsm", "cancel", "5551234")
-    ended = time.time()
-    # Android itself needs a while to let go of the sound after a call: that part is not the app's.
-    free = None
-    while time.time() - ended < 30:
-        if free is None and "Phone_Ring_And_Calls" not in shell("dumpsys audio | sed -n '/Audio Focus stack/,/^$/p'", check=False) \
-                and "mode (internal) = MODE_NORMAL" in shell("dumpsys audio", check=False):
-            free = time.time() - ended
-        if free is not None and playing():
-            break
-        time.sleep(0.3)
-    back = time.time() - ended
-    time.sleep(8)
+    time.sleep(20)
     gaps = recording.gaps()
-    if free is None or back - free > 5:
-        print(shell("dumpsys audio | grep -iE 'mode|focus' | tail -40; dumpsys telecom | grep -iE 'state|TC@' | tail -25", check=False))
-    print(f"  {label:8} call for 6 s: Android gives the sound back after {free if free is None else round(free, 1)} s, playing again after {back:.1f} s; silent stretches {gaps} {recording.stalls}", flush=True)
+    longest = None if gaps is None else max([g[1] for g in gaps], default=0)
+    print(f"  {label:8} call for 6 s: longest silence {longest} ms  {gaps}", flush=True)
+    if label == "after" and (longest is None or longest > 9000):
+        PROBLEMS.append("the sound does not come back right after a call")
+        print(shell("dumpsys audio | grep -iE 'mode|focus' | tail -40", check=False))
     return gaps
 
 
