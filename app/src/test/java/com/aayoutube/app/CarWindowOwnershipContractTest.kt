@@ -96,6 +96,8 @@ class CarWindowOwnershipContractTest {
         val pause = host.substringAfter("    fun cmd(name: String) {").substringBefore("\n    }")
         assertTrue(pause.indexOf("val heardMs = handover.heardMs()") in 0 until pause.indexOf("handover.end(name)"))
         assertTrue(pause.contains("pauseLate(webGeneration, now)"))
+        assertTrue("the notification and the car skip from what is heard", host.contains(
+            "handover.heardMs()?.takeIf { report.id == handover.leftId }?.let { report.copy(posMs = it) } ?: report"))
         assertTrue(host.contains("if (lateGeneration == generation && s.id.isNotBlank() && !playbackWanted &&"))
         assertTrue(host.contains("if (handover.active) web?.let { handover.meet(it) }"))
         assertTrue(host.contains("if (name != \"play\") handover.end(name)"))

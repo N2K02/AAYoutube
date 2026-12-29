@@ -2080,7 +2080,7 @@ object WebHost {
     fun onJsState(json: String, generation: Int = webGeneration) {
         if (generation != webGeneration) return
         var qualityReloadMs = 0L
-        val s = runCatching {
+        val report = runCatching {
             val o = JSONObject(json)
             qualityReloadMs = o.optLong("qualityReloadMs").coerceIn(0L, OtherMediaHoldPolicy.QUALITY_RELOAD_MAX_MS)
             Snap(
@@ -2109,6 +2109,9 @@ object WebHost {
         }.getOrNull() ?: return
         main.post {
             if (generation != webGeneration) return@post
+            // Until the change-over the video is where it is heard. The new page's own place is seconds ahead,
+            // and a skip or Pause from the notification or the car would count from there.
+            val s = handover.heardMs()?.takeIf { report.id == handover.leftId }?.let { report.copy(posMs = it) } ?: report
             if (s.id.isNotBlank() && (!mainFrameAllowsPlayback ||
                     PlaybackReportPolicy.stale(s.id, expectedWatchVideoId, staleReportId))) {
                 AppLog.add("MEDIA", "Ignored stale video report after watch navigation")
