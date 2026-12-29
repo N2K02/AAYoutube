@@ -432,6 +432,7 @@ def call(label):
     adb("emu", "gsm", "cancel", "5551234")
     time.sleep(20)
     gaps = recording.gaps()
+    key("SLEEP")  # the call has woken the screen
     pictures(label, "a call")
     longest = None if gaps is None else max([g[1] for g in gaps], default=0)
     print(f"  {label:8} call for 6 s: longest silence {longest} ms  {gaps}", flush=True)
