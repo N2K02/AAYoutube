@@ -3099,6 +3099,37 @@ test('coming back does not ask YouTube for the same quality again', () => {
   assert.equal(p.qualityCalls.length, asked);
 });
 
+test('the question whether somebody is still watching is prevented, and answered if it comes', () => {
+  const p = playerPage({ quality: true });
+  const a = p.window.__aay;
+  p.flush();
+  p.window._lact = 5;
+  p.advance(61000);
+  a.checkBackgroundPlayback();
+  assert.equal(p.window._lact, 1_061_000, 'YouTube sees that somebody listens');
+  // The dialog as on a phone: no known element, only its words and its button.
+  let clicks = 0;
+  const dialog = { textContent: 'Video paused. Continue watching?Yes', parentElement: null };
+  const yes = { textContent: ' Yes ', parentElement: { textContent: 'Yes', parentElement: dialog }, click() { clicks++; } };
+  const other = { textContent: 'OK', parentElement: { textContent: 'x'.repeat(500) + 'continue watching', parentElement: null }, click() { clicks += 100; } };
+  const all = p.document.querySelectorAll.bind(p.document);
+  p.document.querySelectorAll = (s) => s.startsWith('button') ? [other, yes] : all(s);
+  a.setBg(true); a.setBg(false);
+  p.flush();
+  assert.ok(clicks >= 1 && clicks < 100, String(clicks));
+  clicks = 0;
+  p.video.paused = true;
+  p.advance(20000);
+  a.checkBackgroundPlayback();
+  assert.equal(clicks, 1, 'also in the background, where it stopped the sound');
+  assert.equal(p.video.paused, false);
+  clicks = 0;
+  a.cmd('pause');
+  a.setBg(true); a.setBg(false);
+  p.flush();
+  assert.equal(clicks, 0, 'a user who paused is not answered for');
+});
+
 test('a video that started unseen keeps its stream on return and gets its quality at the next pause', () => {
   const p = playerPage({ quality: true, cfg: { preferredQuality: 'hd720' } });
   const a = p.window.__aay;

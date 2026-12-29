@@ -1659,16 +1659,37 @@
         }
         continue;
       }
-      if (CFG.autoContinue === false) continue;
-      var text = (d.textContent || '').toLowerCase();
-      if (/still watching|continue watching|are you there|toujours l|continuer à regarder|reprendre/.test(text)) {
-        var bs = d.querySelectorAll('button');
-        for (var k = 0; k < bs.length; k++) {
-          if (/^\s*(yes|continue|oui|continuer|ok|resume)/i.test(bs[k].textContent || '')) { bs[k].click(); break; }
-        }
-        var v1 = getVideo(); if (v1 && v1.paused) { try { v1.play(); } catch (e) {} }
+    }
+    keepWatching();
+  }
+  // YouTube asks after a long time without a touch, stops its player and waits for an answer. It is
+  // recognised by its words and its button, since the element around them changes from page to page.
+  var STILL_THERE = /still watching|continue watching|are you there|toujours l|continuer à regarder|reprendre/;
+  function keepWatching() {
+    if (BROWSE || CFG.autoContinue === false || PAUSED || bgWatch.explicitPause) return false;
+    var buttons = document.querySelectorAll('button,[role="button"]');
+    for (var i = 0; i < buttons.length; i++) {
+      var label = (buttons[i].textContent || '').trim();
+      if (label.length > 24 || !/^(yes|continue|oui|continuer|ok|resume)/i.test(label)) continue;
+      for (var box = buttons[i].parentElement, up = 0; box && up < 10; box = box.parentElement, up++) {
+        var text = box.textContent || '';
+        if (text.length > 400) break; // the page itself, not a question
+        if (!STILL_THERE.test(text.toLowerCase())) continue;
+        console.log('[aay] answered "Continue watching?"');
+        buttons[i].click();
+        var v = getVideo();
+        if (v && v.paused && !v.ended && !bgWatch.held) { try { var p = v.play(); if (p && p.catch) p.catch(function () {}); } catch (e) {} }
+        return true;
       }
     }
+    return false;
+  }
+  // It asks only when nobody has touched the page for long. While something plays, somebody listens.
+  var presentAt = 0;
+  function stillHere(v) {
+    if (BROWSE || CFG.autoContinue === false || PAUSED || !v || v.paused || Date.now() - presentAt < 60000) return;
+    presentAt = Date.now();
+    if (typeof window._lact === 'number') window._lact = presentAt; // YouTube's own time of the last touch
   }
 
   /* ---------- 9. Wiring: bind the video element, react to page changes ---------- */
@@ -1750,6 +1771,7 @@
   // A play() on a video that plays already makes no event, so YouTube goes on thinking it is paused,
   // shows Play and asks for a pause again and again. Give it the events it waits for.
   function tellItPlays(v, p) {
+    if (keepWatching()) return; // it has a reason to think so
     function wrong() {
       try { return v === getVideo() && !v.paused && !v.ended && !v.seeking && v.readyState >= 3 && !PAUSED &&
         !bgWatch.explicitPause && !bgWatch.held && Date.now() > userPauseEligibleUntil && p.getPlayerState() === 2; } catch (e) { return false; }
@@ -1781,7 +1803,7 @@
       later(function () {
         if (serial !== returnChecks || A.isBg) return;
         updateCenterTransport(getVideo());
-        syncPlayerState(true);
+        if (!keepWatching()) syncPlayerState(true);
       }, ms);
     });
   }
@@ -2033,6 +2055,7 @@
     }
     if (!v.paused) {
       bgWatch.wanted = true;
+      stillHere(v);
       if (!bgWatch.playingSince) bgWatch.playingSince = Date.now();
       if (Date.now() - bgWatch.playingSince >= 3000) {
         bgWatch.attempts = 0; bgWatch.lastAttemptAt = 0;
@@ -2067,6 +2090,7 @@
     if (bgWatch.lastAttemptAt && now - bgWatch.lastAttemptAt < retryMs) return;
     bgWatch.lastAttemptAt = now;
     bgWatch.attempts++;
+    if (keepWatching()) return;
     console.log('[aay] unexpected pause: resume attempt ' + bgWatch.attempts +
       ' (bg=' + A.isBg + ' pip=' + A.inPip + ' mini=' + A.isMini + ' car=' + A.isCar + ')');
     try { var p = v.play(); if (p && p.catch) p.catch(function (e) {
