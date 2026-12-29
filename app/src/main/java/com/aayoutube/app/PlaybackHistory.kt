@@ -29,7 +29,7 @@ internal class PlaybackHistory(private val size: Int = 48) {
         private const val LINE = 900
         private val tags = setOf("PLAY", "POWER", "VIEW", "FOCUS", "PLAYBACK")
         private val fromPage = Regex("paused event|play event|sound goes on|sound went on|resume attempt|reconciled|" +
-            "stale loading|video quality=|video loadstart|video waiting|recovery|other media|another app|new stream|quality asked|Continue watching|waits for a pause|paused: quality|video source|told YouTube|position (once|again)|ignored x")
+            "stale loading|video quality=|video loadstart|video waiting|recovery|other media|another app|new stream|quality asked|Continue watching|waits for a pause|mini expand|paused: quality|video source|told YouTube|position (once|again)|ignored x")
         private val video = Regex("^id=\\S* \".*\" (?=playing=)")
 
         /** Null: says nothing about playback. */

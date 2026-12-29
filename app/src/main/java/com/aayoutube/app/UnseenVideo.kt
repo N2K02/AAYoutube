@@ -6,6 +6,8 @@ import android.os.SystemClock
 internal object UnseenVideoPolicy {
     /** Longer than any change between phone, picture in picture and car takes. */
     const val SETTLE_MS = 3_000L
+    /** A pause reported while the video was just hidden may be the browser's own. */
+    const val PAUSED_MS = 500L
     /** A new stream (next video, other quality) is hidden again as soon as it plays. */
     const val RELOAD_POLL_MS = 400L
     const val RELOAD_POLLS = 40
@@ -16,10 +18,6 @@ internal object UnseenVideoPolicy {
     const val DECODER_WATCH_MS = 4_000L
     /** A new stream needs a moment, and a call or another app's sound is recognised within four seconds. */
     const val SILENCE_MS = 6_000L
-    /** Something may start the decoder again without a word, so look now and then. */
-    const val LOOK_AGAIN_MS = 60_000L
-    /** Hiding it once more costs a few hundredths of a second of sound: not for ever. */
-    const val MAX_AGAIN = 3
     private const val STUCK_MS = 30_000L
     private const val MAX_FAILURES = 3
     private const val RETRY_MS = 5 * 60_000L
@@ -34,6 +32,12 @@ internal object UnseenVideoPolicy {
     /** One attempt at a time. One that never came to an end (a page that went away) blocks nothing for long. */
     fun mayStart(unseen: Boolean, busySinceMs: Long, nowMs: Long): Boolean =
         !unseen && (busySinceMs == 0L || nowMs - busySinceMs > STUCK_MS)
+
+    /**
+     * Hiding costs about a tenth of a second of sound. With the screen off, hours of decoding are worth
+     * that once. Somebody who uses other apps hears every gap, so nothing is hidden then.
+     */
+    fun mayBegin(screenOn: Boolean): Boolean = !screenOn
 
     /** Decoded pictures counted twice, [DECODER_WATCH_MS] apart. A smaller count is a new stream. */
     fun stillDecoding(before: Long, after: Long): Boolean = before >= 0L && after - before > 8L
@@ -50,14 +54,19 @@ internal object UnseenVideoPolicy {
  * hidden already (the next video, a stream YouTube loads again), is decoded for good. The page reports it, the
  * picture is given back while it loads, and the same steps follow when it plays.
  *
- * The same happens when Chromium itself plays on after another app's sound or a call: it decodes again,
- * for good. So the decoded pictures are counted after every pause, and once a minute.
+ * The same happens when Chromium itself plays on after another app's sound or a call. So every pause gives
+ * the picture back, silently, and the steps follow once it has played on for a while.
+ *
+ * Every hiding is a short gap in the sound, and the sound comes first. So it happens only with the screen
+ * off, once for each time the video plays unseen, never as another try, and not again for a video that
+ * Chromium decodes anyway. What is hidden stays hidden when the screen goes on, until the app is seen.
  *
  * Every step is logged as "Unseen video: ...", and the PERF lines carry [state].
  */
 internal class UnseenVideo(
     private val main: Handler,
     private val view: () -> BackgroundWebView?,
+    private val screenOn: () -> Boolean,
     private val allowed: () -> Boolean,
 ) {
     var state = "seen"
@@ -73,9 +82,6 @@ internal class UnseenVideo(
     private var busySince = 0L
     private var polls = 0
     private var played = 0
-    private var again = 0
-    private var lookedAt = 0L
-    private val look = Runnable { watch() }
     private val start = Runnable { begin() }
 
     /** Call on every change of screen, window or car, and on every report that the video plays. */
@@ -85,13 +91,11 @@ internal class UnseenVideo(
         if (!allowed()) {
             cancel()
             w.unseen = false
-            again = 0
             state = "seen"
-        } else if (UnseenVideoPolicy.mayStart(w.unseen, busySince, SystemClock.elapsedRealtime()) && mayTry(w)) {
+        } else if (UnseenVideoPolicy.mayBegin(screenOn()) && mayTry(w) &&
+            UnseenVideoPolicy.mayStart(w.unseen, busySince, SystemClock.elapsedRealtime())) {
             cancel()
             schedule(UnseenVideoPolicy.SETTLE_MS, 0)
-        } else if (w.unseen && lookedAt != 0L && SystemClock.elapsedRealtime() - lookedAt >= UnseenVideoPolicy.LOOK_AGAIN_MS) {
-            watch()
         }
     }
 
@@ -108,11 +112,17 @@ internal class UnseenVideo(
         schedule(UnseenVideoPolicy.RELOAD_POLL_MS, UnseenVideoPolicy.RELOAD_POLLS)
     }
 
-    /** It plays after a pause. */
-    fun onPlaysAgain() {
-        if (view()?.unseen != true || lookedAt == 0L) return // hiding it ends with a look anyway
-        main.removeCallbacks(look)
-        main.postDelayed(look, UnseenVideoPolicy.DECODER_STOP_MS)
+    /** It is paused, by the user or by another app's sound. Nobody hears the picture come back now. */
+    fun onPaused(stillPaused: () -> Boolean) {
+        val before = played
+        main.postDelayed({
+            val w = view()
+            if (w != null && before == played && stillPaused() && allowed()) {
+                cancel()
+                if (w.unseen) state = "paused"
+                w.unseen = false
+            }
+        }, UnseenVideoPolicy.PAUSED_MS)
     }
 
     /** The page loads another stream while it is hidden. */
@@ -147,9 +157,7 @@ internal class UnseenVideo(
     private fun cancel() {
         step++
         busySince = 0L
-        lookedAt = 0L
         main.removeCallbacks(start)
-        main.removeCallbacks(look)
     }
 
     private fun schedule(delayMs: Long, retries: Int) {
@@ -161,6 +169,11 @@ internal class UnseenVideo(
     private fun begin() {
         val w = view() ?: return
         step++
+        if (!UnseenVideoPolicy.mayBegin(screenOn()) || !mayTry(w)) {
+            state = "not hidden: ${if (screenOn()) "screen on" else "no use"}"
+            busySince = 0L
+            return
+        }
         ask("unseenReady") { ready ->
             if (ready != "ok") {
                 state = "not hidden: $ready"
@@ -179,7 +192,6 @@ internal class UnseenVideo(
                         ask("unseenWorks") { works ->
                             if (works == "ok") {
                                 state = "hidden, sound goes on"
-                                failures = 0
                                 later(UnseenVideoPolicy.DECODER_STOP_MS) { watch() }
                             } else if (works != "new stream") fail(w, works)
                         }
@@ -204,35 +216,36 @@ internal class UnseenVideo(
         }
     }
 
-    /** Is the hidden picture still decoded? Then hide it once more. */
+    /** Is the hidden picture still decoded? Then it stays so, and this video is not hidden again. */
     private fun watch() {
         val w = view() ?: return
         if (!w.unseen) return
-        main.removeCallbacks(look)
-        lookedAt = SystemClock.elapsedRealtime()
         ask("unseenFrames") { before ->
             later(UnseenVideoPolicy.DECODER_WATCH_MS) {
                 ask("unseenFrames") { after ->
-                    if (!UnseenVideoPolicy.stillDecoding(before.toLongOrNull() ?: -1L, after.toLongOrNull() ?: -1L)) {
-                        again = 0
+                    if (UnseenVideoPolicy.stillDecoding(before.toLongOrNull() ?: -1L, after.toLongOrNull() ?: -1L)) {
+                        state = "hidden, still decoding"
+                        failed(w)
+                        ask("unseenUseless") {}
+                    } else {
                         state = "hidden, decoding stopped"
-                    } else if (again < UnseenVideoPolicy.MAX_AGAIN) {
-                        again++
-                        cancel()
-                        w.unseen = false
-                        state = "decoding again ($again)"
-                        schedule(UnseenVideoPolicy.RELOAD_POLL_MS, UnseenVideoPolicy.RELOAD_POLLS)
-                    } else state = "hidden, still decoding"
+                        failures = 0
+                    }
                 }
             }
         }
     }
 
-    private fun fail(w: BackgroundWebView, reason: String) {
-        cancel()
+    private fun failed(w: BackgroundWebView) {
+        if (failedFor !== w) failures = 0
         failures++
         failedFor = w
         failedAt = SystemClock.elapsedRealtime()
+    }
+
+    private fun fail(w: BackgroundWebView, reason: String) {
+        cancel()
+        failed(w)
         w.unseen = false
         state = "given up ($failures): $reason"
         w.evaluateJavascript("window.__aay&&window.__aay.unseenFailed&&window.__aay.unseenFailed()", null)

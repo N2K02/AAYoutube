@@ -472,19 +472,60 @@ test('expired media hold gives up instead of resuming much later', () => {
   assert.equal(p.video.paused, true);
 });
 
-test('PiP caps quality at 720p and restores the saved quality on exit', () => {
-  const p = playerPage({ quality: true });
-  p.window.__aay.config && p.window.__aay.config({ preferredQuality: 'hd1440' });
+test('a small window lowers only a picture it could not show, and the full player waits for a pause', () => {
+  const p = playerPage({ quality: true, currentQuality: 'hd1440' });
+  const a = p.window.__aay;
+  a.config({ preferredQuality: 'hd1440' });
   p.flush();
   assert.deepEqual(p.qualityCalls.at(-1), ['hd1440', 'hd1440']);
-  p.window.__aay.pip(true);
-  assert.deepEqual(p.qualityCalls.at(-1), ['hd720', 'hd720'], 'PiP must not decode 1440p');
-  p.window.__aay.pip(false);
-  assert.deepEqual(p.qualityCalls.at(-1), ['hd1440', 'hd1440'], 'saved quality returns');
-  p.window.__aay.mini(true);
-  assert.deepEqual(p.qualityCalls.at(-1), ['hd720', 'hd720'], 'mini player must not decode 1440p');
-  p.window.__aay.mini(false);
+  a.pip(true);
+  assert.deepEqual(p.qualityCalls.at(-1), ['hd720', 'hd720'], 'above 1080p a small window stayed black');
+  p.player.setCurrentQuality('hd720');
+  const asked = p.qualityCalls.length;
+  a.pip(false); a.mini(true); a.mini(false);
+  assert.equal(p.qualityCalls.length, asked, 'the sound goes on');
+  a.cmd('pause');
+  p.emitWindow('pause', { target: p.video });
+  p.flush();
   assert.deepEqual(p.qualityCalls.at(-1), ['hd1440', 'hd1440']);
+});
+
+test('fast switches never load a video again while it is heard, however long each lasts', () => {
+  const p = playerPage({ quality: true, currentQuality: 'large', cfg: { preferredQuality: 'hd720' } });
+  const a = p.window.__aay;
+  p.flush();
+  const asked = p.qualityCalls.length;
+  const moves = [() => a.mini(true), () => a.pip(true), () => a.pip(false), () => a.mini(false),
+    () => { a.setBg(true); a.audioMode(false, true); }, () => { a.setBg(false); a.audioMode(false, false); },
+    () => a.perfLevel(2), () => a.perfLevel(0), () => a.thermal(3), () => a.thermal(0),
+    () => a.config({ metered: true, preferredQuality: 'medium' }), () => a.config({ metered: false, preferredQuality: 'hd720' })];
+  for (const stay of [300, 5000, 70000]) {
+    for (const move of moves) {
+      // A resize can stop the video for a moment. That is no reason either.
+      p.video.paused = true;
+      move();
+      p.video.paused = false;
+      p.advance(stay); p.runIntervals(); p.flush();
+    }
+  }
+  // Heat of the severe kind is the one exception: once for getting there, never for cooling down.
+  assert.deepEqual(p.qualityCalls.slice(asked).filter(([, q]) => q !== 'hd720'), []);
+  assert.ok(p.qualityCalls.length - asked <= 1, 'asked ' + (p.qualityCalls.length - asked) + ' times');
+});
+
+test('the next video gets the quality for where it starts, and a quality picked in settings counts at once', () => {
+  const p = playerPage({ quality: true, currentQuality: 'hd720', cfg: { preferredQuality: 'hd1080' } });
+  const a = p.window.__aay;
+  p.flush();
+  a.mini(true);
+  const asked = p.qualityCalls.length;
+  a.applyQuality();
+  assert.equal(p.qualityCalls.length, asked);
+  nextVideo(p);
+  assert.deepEqual(p.qualityCalls.at(-1), ['hd720', 'hd720']);
+  a.mini(false);
+  a.config({ preferredQuality: 'medium' });
+  assert.deepEqual(p.qualityCalls.at(-1), ['medium', 'medium']);
 });
 
 test('a wrong play/pause state is reported again without waiting', () => {
@@ -669,7 +710,6 @@ test('explicit quality-menu selection is saved; adaptive changes are not', () =>
   p.flush();
   assert.deepEqual(p.qualityCalls.at(-1), ['hd1080', 'hd1080']);
   p.window.__aay.mini(true);
-  assert.deepEqual(p.qualityCalls.at(-1), ['hd720', 'hd720'], 'mini player is capped at 720p');
   p.window.__aay.mini(false);
   assert.deepEqual(p.qualityCalls.at(-1), ['hd1080', 'hd1080']);
   p.emit('click', { target: option('Quality 144p') }); // parent menu, not a user pick
@@ -681,94 +721,69 @@ test('explicit quality-menu selection is saved; adaptive changes are not', () =>
   assert.deepEqual(p.qualityCalls.at(-1), ['tiny', 'highres']);
 });
 
-// The saver is for a video that starts in the background on mobile data; a playing one keeps its stream.
-function startsOnMobileData(p) {
-  p.window.__aay.config({ metered: true });
+let videos = 0;
+function nextVideo(p) {
+  p.location.search = '?v=nextVideo' + String(++videos).padStart(2, '0');
   p.video.currentTime = 0;
+  p.emitWindow('loadstart', { target: p.video });
+  p.window.__aay.applyQuality();
+  p.emitWindow('playing', { target: p.video });
+  p.advance(100);
 }
-
-function hideForSaver(p) {
-  startsOnMobileData(p);
+function hideForSaver(p, ms = 61000, screenOff = false) {
+  p.window.__aay.config({ metered: true });
   p.setRealHidden(true);
-  p.window.__aay.setBg(true);
-  p.advance(60600);
-  p.flush();
+  p.window.__aay.setBg(true, screenOff);
+  p.advance(ms);
 }
+const SAVED = ['medium', 'medium'], FULL = ['hd720', 'hd720'];
 
-test('background saver waits 60 s and restores on return', () => {
+test('mobile data: a video that starts unseen comes smaller, and keeps its stream on return', () => {
   const p = playerPage({ quality: true });
-  p.setRealHidden(true);
-  p.window.__aay.setBg(true);
-  assert.notDeepEqual(p.qualityCalls.at(-1), ['tiny', 'tiny'], 'quick app switch keeps quality');
-  p.window.__aay.setBg(false);
-  p.advance(70000);
   p.flush();
-  assert.notDeepEqual(p.qualityCalls.at(-1), ['tiny', 'tiny']);
-  hideForSaver(p);
-  assert.deepEqual(p.qualityCalls.at(-1), ['tiny', 'tiny']);
+  hideForSaver(p, 5000);
+  nextVideo(p);
+  assert.deepEqual(p.qualityCalls.at(-1), FULL, 'a quick look at another app changes nothing');
+  p.advance(56000);
+  p.window.__aay.applyQuality();
+  assert.deepEqual(p.qualityCalls.at(-1), FULL, 'never a playing one');
+  nextVideo(p);
+  assert.deepEqual(p.qualityCalls.at(-1), SAVED);
   p.setRealHidden(false);
   p.window.__aay.setBg(false);
-  assert.deepEqual(p.qualityCalls.at(-1), ['hd720', 'hd720'], 'visible again: saved quality at once');
+  p.flush();
+  assert.deepEqual(p.qualityCalls.at(-1), SAVED, 'no gap on the way back');
+  nextVideo(p);
+  assert.deepEqual(p.qualityCalls.at(-1), FULL);
 });
 
-test('background saver trusts the app off-screen state even if Chromium still says visible; never on live streams', () => {
-  // Measured on device: the attached background-play WebView kept reporting
-  // visible and decoded 720p at full frame rate behind other apps.
-  const p = playerPage({ quality: true });
-  startsOnMobileData(p);
-  p.window.__aay.setBg(true); // native says off screen, Chromium does not
-  p.advance(60600); p.flush();
-  assert.deepEqual(p.qualityCalls.at(-1), ['tiny', 'tiny']);
-  p.window.__aay.setBg(false);
-  assert.deepEqual(p.qualityCalls.at(-1), ['hd720', 'hd720'], 'on screen again: saved quality at once');
-  const live = playerPage({ quality: true });
-  live.video.duration = Infinity;
-  hideForSaver(live);
-  assert.notDeepEqual(live.qualityCalls.at(-1), ['tiny', 'tiny']);
+test('mobile data: after 20 s with the screen off or a hot phone, never on Wi-Fi, live, in a small window or the car', () => {
+  const after = (set, ms, screenOff) => {
+    const p = playerPage({ quality: true });
+    p.flush();
+    hideForSaver(p, ms, screenOff);
+    set(p);
+    nextVideo(p);
+    return p.qualityCalls.at(-1);
+  };
+  const nothing = () => {};
+  assert.deepEqual(after(nothing, 19000, true), FULL);
+  assert.deepEqual(after(nothing, 21000, true), SAVED);
+  assert.deepEqual(after(nothing, 59000), FULL);
+  assert.deepEqual(after(p => p.window.__aay.setBg(true, true), 59000), FULL, 'later refreshes keep the first wait');
+  assert.deepEqual(after(p => p.window.__aay.perfLevel(1), 31000), SAVED);
+  assert.deepEqual(after(p => p.window.__aay.config({ metered: false }), 61000), FULL);
+  assert.deepEqual(after(p => { p.video.duration = Infinity; }, 61000), FULL);
+  assert.deepEqual(after(p => p.window.__aay.pip(true), 61000), FULL);
+  assert.deepEqual(after(p => p.window.__aay.car(true), 61000), FULL);
 });
 
-test('background saver backs off for the session if audio stalls after lowering quality', () => {
+test('a refit on the car preserves the mini player', () => {
   const p = playerPage({ quality: true });
-  p.video.paused = false;
-  hideForSaver(p);
-  assert.deepEqual(p.qualityCalls.at(-1), ['tiny', 'tiny']);
-  const t = p.video.currentTime;
-  p.runIntervals();          // sample position
-  p.advance(9000);           // audio clock does not move for 9 s
-  p.video.currentTime = t;
-  p.runIntervals();
-  assert.deepEqual(p.qualityCalls.at(-1), ['hd720', 'hd720'], 'stall restores quality');
-  p.window.__aay.setBg(false);
-  hideForSaver(p);
-  assert.notDeepEqual(p.qualityCalls.at(-1), ['tiny', 'tiny'], 'not retried this session');
-});
-
-test('background quality policy restores visible PiP frames', () => {
-  const p = playerPage({ quality: true });
-  hideForSaver(p);
-  assert.deepEqual(p.qualityCalls.at(-1), ['tiny', 'tiny']);
-  p.window.__aay.pip(true);
-  assert.deepEqual(p.qualityCalls.at(-1), ['hd720', 'hd720'], 'PiP restores 720p instead of tiny');
-  p.window.__aay.pip(false);
-  assert.deepEqual(p.qualityCalls.at(-1), ['tiny', 'tiny'], 'normal background playback may reduce quality');
-  p.window.__aay.setBg(false);
-  assert.deepEqual(p.qualityCalls.at(-1), ['hd720', 'hd720']);
-});
-
-test('car handoff removes background-only quality cap and preserves mini layout on viewport refit', () => {
-  // Start on the phone in hidden/background mode, THEN connect Android Auto.
-  const p = playerPage({ quality: true });
-  hideForSaver(p);
-  assert.deepEqual(p.qualityCalls.at(-1), ['tiny', 'tiny']);
   p.window.__aay.car(true);
-  assert.deepEqual(p.qualityCalls.at(-1), ['hd720', 'hd720']);
   p.window.__aay.mini(true);
   p.window.__aay.refitCar();
-  assert.equal(p.classNames.has('aay-mini'), true, 'refit must preserve mini player');
-  p.window.__aay.car(false);
-  assert.deepEqual(p.qualityCalls.at(-1), ['hd720', 'hd720'], 'still-visible mini returns to saved HD');
-  p.window.__aay.mini(false);
-  assert.deepEqual(p.qualityCalls.at(-1), ['tiny', 'tiny'], 'true hidden background may use low quality');
+  assert.equal(p.classNames.has('aay-mini'), true);
 });
 
 test('video state reaches the media process after initialization', () => {
@@ -1140,6 +1155,7 @@ test('saved quality missing on a video: nearest lower tier, preference kept', ()
   p.flush();
   assert.deepEqual(p.qualityCalls.at(-1), ['hd1080', 'hd1080'], 'best available at or below the choice');
   p.player.getAvailableQualityLevels = () => ['medium', 'small'];
+  p.window.__aay.cmd('pause'); // what waits is applied while nobody listens
   p.window.__aay.setBg(true); p.window.__aay.setBg(false); // force re-apply
   assert.deepEqual(p.qualityCalls.at(-1), ['medium', 'medium']);
 });
@@ -1680,6 +1696,7 @@ test('software VP9 and AV1 are blocked when a hardware fallback exists at the sa
 test('Auto retains adaptive quality under thermal and mini or PiP ceilings', () => {
   const p = playerPage({ quality: true, cfg: { preferredQuality: 'auto' } });
   p.flush();
+  p.window.__aay.cmd('pause'); // what waits is applied while nobody listens
   assert.deepEqual(p.qualityCalls.at(-1), ['tiny', 'highres']);
   p.window.__aay.thermal(3);
   assert.deepEqual(p.qualityCalls.at(-1), ['tiny', 'hd1080']);
@@ -1788,6 +1805,9 @@ test('overload: stable playback raises the limit again; preference untouched', (
   assert.equal(p.qualityStorage.has('aay-max-smooth-h'), false, 'native caps: session only');
   p.player.setCurrentQuality('hd1440');
   for (let i = 0; i < 25; i++) { f += 300; p.video.currentTime += 9; p.advance(9000); p.runIntervals(); }
+  assert.deepEqual(p.qualityCalls.at(-1), ['hd1440', 'hd1440'], 'not in the middle of the sound');
+  p.window.__aay.cmd('pause'); // what waits is applied while nobody listens
+  p.window.__aay.applyQuality();
   assert.deepEqual(p.qualityCalls.at(-1), ['hd2160', 'hd2160'], 'back to the saved 4K after 3 min clean');
 });
 
@@ -1797,6 +1817,8 @@ test('thermal: severe heat caps at 1080p and cooling restores the saved quality'
   p.window.__aay.thermal(3);
   assert.deepEqual(p.qualityCalls.at(-1), ['hd1080', 'hd1080']);
   p.window.__aay.thermal(1);
+  p.window.__aay.cmd('pause'); // what waits is applied while nobody listens
+  p.window.__aay.applyQuality();
   assert.deepEqual(p.qualityCalls.at(-1), ['hd2160', 'hd2160']);
   const hot = overloadPage('hd2160', { thermal: 4 });
   assert.deepEqual(hot.qualityCalls.at(-1), ['hd1080', 'hd1080'], 'already hot at page start');
@@ -1936,6 +1958,7 @@ test('auto quality obeys thermal cap and returns to adaptive when cooled', () =>
   p.flush();
   p.window.__aay.thermal(3);
   assert.deepEqual(p.qualityCalls.at(-1), ['tiny', 'hd1080'], 'Auto may adapt below thermal cap');
+  p.window.__aay.cmd('pause'); // what waits is applied while nobody listens
   p.window.__aay.thermal(0);
   assert.deepEqual(p.qualityCalls.at(-1), ['tiny', 'highres'], 'cooling restores the full adaptive quality range');
 });
@@ -1979,8 +2002,7 @@ test('saved 1080p is a maximum, a 720p-only video plays 720p and next 1080p vide
   assert.equal(p.window.__aay.__cfg().preferredQuality, 'hd1080');
   assert.equal(p.selectedQualities.length, 0, 'lower offered resolution is never adopted as default');
   p.player.getAvailableQualityLevels = () => ['hd1080', 'hd720', 'medium'];
-  p.location.search = '?v=anotherVideo';
-  p.window.__aay.applyQuality();
+  nextVideo(p);
   assert.deepEqual(p.qualityCalls.at(-1), ['hd1080', 'hd1080']);
   assert.equal(p.window.__aay.__cfg().preferredQuality, 'hd1080');
 });
@@ -1989,13 +2011,13 @@ test('2160p preference remains the maximum after a lower-only video and PiP cap'
   const p = playerPage({ quality: true, cfg: { preferredQuality: 'hd2160' } });
   p.player.getAvailableQualityLevels = () => ['hd720', 'large', 'medium'];
   p.window.__aay.applyQuality();
+  p.window.__aay.cmd('pause'); // what waits is applied while nobody listens
   assert.deepEqual(p.qualityCalls.at(-1), ['hd720', 'hd720']);
   p.window.__aay.pip(true);
   assert.equal(p.window.__aay.__cfg().preferredQuality, 'hd2160');
   p.window.__aay.pip(false);
   p.player.getAvailableQualityLevels = () => ['hd2160', 'hd1080', 'hd720'];
-  p.location.search = '?v=another4KVideo';
-  p.window.__aay.applyQuality();
+  nextVideo(p);
   assert.deepEqual(p.qualityCalls.at(-1), ['hd2160', 'hd2160']);
   assert.equal(p.selectedQualities.length, 0);
 });
@@ -2161,6 +2183,7 @@ test('document restore does not force a second seek when YouTube restores the ti
 test('adaptive performance level sets primary quality ceilings and keeps Auto adaptive', () => {
   const p = playerPage({ quality: true, cfg: { preferredQuality: 'auto' } });
   p.flush();
+  p.window.__aay.cmd('pause'); // what waits is applied while nobody listens
   assert.deepEqual(p.qualityCalls.at(-1), ['tiny', 'highres']);
   const calls = p.qualityCalls.length;
   p.window.__aay.perfLevel(1);
@@ -2246,50 +2269,6 @@ test('a stalled lyrics clock is sampled once, not every 250 ms', () => {
   assert.equal(p.lyricReports.length, n + 1, 'moving clock reports again');
 });
 
-test('brief mini/full toggles never switch quality; a sustained mini player decodes for its size', () => {
-  const p = playerPage({ quality: true });
-  p.flush();
-  assert.deepEqual(p.qualityCalls.at(-1), ['hd720', 'hd720']);
-  const n = p.qualityCalls.length;
-  // Brief: open for 5 s, ticks run, back to full.
-  p.window.__aay.mini(true);
-  p.advance(5000);
-  p.emitWindow('yt-navigate-finish');
-  p.flush();
-  p.window.__aay.mini(false);
-  p.flush();
-  assert.equal(p.qualityCalls.length, n, 'brief toggle: no quality switch');
-  assert.equal(p.window.__aay.miniSized(), '');
-  // Sustained: after 60 s the fake 320x180 player gets 240p.
-  p.window.__aay.mini(true);
-  p.advance(61000);
-  p.emitWindow('yt-navigate-finish');
-  p.flush();
-  assert.equal(p.window.__aay.miniSized(), 'small');
-  assert.deepEqual(p.qualityCalls.at(-1), ['small', 'small']);
-  const sized = p.qualityCalls.length;
-  p.emitWindow('yt-navigate-finish');
-  p.flush();
-  assert.equal(p.qualityCalls.length, sized, 'applied once, not on every tick');
-  // Back to full: the saved quality returns.
-  p.window.__aay.mini(false);
-  p.flush();
-  assert.deepEqual(p.qualityCalls.at(-1), ['hd720', 'hd720']);
-  assert.equal(p.window.__aay.miniSized(), '');
-});
-
-test('sustained mini sizing is skipped in PiP and on the car', () => {
-  const p = playerPage({ quality: true });
-  p.flush();
-  p.window.__aay.mini(true);
-  p.window.__aay.pip(true);
-  p.advance(65000);
-  p.emitWindow('yt-navigate-finish');
-  p.flush();
-  assert.equal(p.window.__aay.miniSized(), '');
-  assert.notDeepEqual(p.qualityCalls.at(-1), ['small', 'small']);
-});
-
 test('diagnostics separate a silent clock stall from buffering and read displayed frames once per window', () => {
   const p = playerPage();
   let rvfc = 0, presented = 1000;
@@ -2320,46 +2299,6 @@ test('diagnostics separate a silent clock stall from buffering and read displaye
   assert.equal(buffering.clockStallMs, 0);
   assert.ok(buffering.bufferMs >= 30000);
   assert.ok(rvfc <= 4, 'one frame callback per window, never per frame');
-});
-
-test('mini size is evaluated by its own timer when no DOM mutation or tick happens', () => {
-  const p = playerPage({ quality: true });
-  p.flush();
-  p.window.__aay.mini(true);
-  p.advance(60000);
-  p.flush(); // only the settle timer runs: no mutations, no navigation, no tick trigger
-  assert.equal(p.window.__aay.miniSized(), 'small');
-  assert.deepEqual(p.qualityCalls.at(-1), ['small', 'small']);
-});
-
-test('mini size measurement retries while dimensions are unavailable, a bounded number of times', () => {
-  const p = playerPage({ quality: true });
-  p.flush();
-  let calls = 0;
-  p.video.getBoundingClientRect = () => (++calls <= 2 ? { width: 0, height: 0 } : { width: 320, height: 180 });
-  p.window.__aay.mini(true);
-  p.advance(60000);
-  p.flush(); // settle timer: 0x0, retry, 0x0, retry, measured
-  assert.equal(calls, 3);
-  assert.equal(p.window.__aay.miniSized(), 'small');
-
-  const q = playerPage({ quality: true });
-  q.flush();
-  let tries = 0;
-  q.video.getBoundingClientRect = () => { tries++; return { width: 0, height: 0 }; };
-  q.window.__aay.mini(true);
-  q.advance(60000);
-  q.flush(); // never measurable: stops after the retries, no endless timer chain
-  // First measurement plus 6 retries (one more read may come from the layout code).
-  assert.ok(tries >= 7 && tries <= 8, 'bounded retries: ' + tries);
-  const after = tries;
-  q.flush();
-  assert.equal(tries, after, 'nothing left scheduled');
-  assert.equal(q.window.__aay.miniSized(), '');
-  const n = q.qualityCalls.length;
-  q.window.__aay.mini(false);
-  q.flush();
-  assert.ok(q.qualityCalls.length - n <= 1);
 });
 
 test('at most one outstanding frame callback; a new video element cancels and invalidates it', () => {
@@ -2563,31 +2502,6 @@ test('decoder overload does not inherit bad windows after a video or counter res
   }
 });
 
-
-test('repeated background reports keep the saver timer and heat reduces the hidden-only delay', () => {
-  const p = playerPage({ quality: true, cfg: {} });
-  p.flush();
-  startsOnMobileData(p);
-  p.window.__aay.setBg(true);
-  p.advance(10000);
-  p.window.__aay.setBg(true);
-  p.advance(51000); p.flush();
-  assert.deepEqual(p.qualityCalls.at(-1), ['tiny', 'tiny'], 'duplicate background report preserves deadline');
-  p.window.__aay.setBg(false);
-  p.window.__aay.perfLevel(1);
-  assert.deepEqual(p.qualityCalls.at(-1), ['hd720', 'hd720'], 'visible quality unchanged');
-  p.window.__aay.setBg(true);
-  p.advance(31000); p.flush();
-  assert.deepEqual(p.qualityCalls.at(-1), ['tiny', 'tiny'], 'elevated heat shortens hidden grace');
-  p.window.__aay.perfLevel(0);
-  assert.deepEqual(p.qualityCalls.at(-1), ['tiny', 'tiny'], 'cooling does not reverse an armed saver');
-  p.window.__aay.setBg(false);
-  assert.deepEqual(p.qualityCalls.at(-1), ['hd720', 'hd720']);
-});
-
-
-
-
 test('mobile centre icon tracks actual media even when YouTube reports playing', () => {
   const p = playerPage({ quality: true }); p.flush();
   p.player.getPlayerState = () => 1;
@@ -2646,39 +2560,6 @@ test('foreground web-only return does not take audio back from another player', 
   p.flush();
   assert.equal(p.video.paused, true);
 });
-
-test('background lightweight audio preserves quality saver and restores video on return', () => {
-  const p = playerPage({quality: true, cfg: {backgroundPlay: true, preferredQuality: 'hd720'}});
-  p.flush(); startsOnMobileData(p); p.window.__aay.setBg(true); p.window.__aay.audioMode(false, true);
-  assert.equal(p.window.__aay.audioOnly, true); assert.equal(p.window.__aay.backgroundAudioMode, true);
-  assert.equal(p.video.paused, false);
-  p.advance(65000); p.runIntervals(); p.flush();
-  assert.deepEqual(p.qualityCalls.at(-1), ['tiny','tiny']);
-  p.window.__aay.setBg(false); p.window.__aay.audioMode(false, false);
-  assert.equal(p.window.__aay.audioOnly, false);
-  assert.deepEqual(p.qualityCalls.at(-1), ['hd720','hd720']);
-  assert.equal(p.video.paused, false);
-});
-
-
-
-
-test('background quality source reload defers other-media judgement, but a real user pause wins', () => {
-  const other = { active: true };
-  const p = playerPage({quality: true, cfg:{backgroundPlay:true, preferredQuality:'hd720'}, otherMedia:other});
-  p.flush(); startsOnMobileData(p);
-  p.window.__aay.setBg(true); p.window.__aay.audioMode(false,true);
-  p.advance(65000); p.runIntervals(); p.flush();
-  assert.deepEqual(p.qualityCalls.at(-1), ['tiny','tiny']);
-  p.video.paused = true; p.video.readyState = 1; p.video.trigger('emptied');
-  p.advance(2000); p.window.__aay.checkBackgroundPlayback(); p.flush();
-  assert.ok(p.stateReports.at(-1).qualityReloadMs > 0);
-  p.window.__aay.cmd('pause'); p.flush();
-  assert.equal(p.stateReports.at(-1).qualityReloadMs, 0);
-  p.advance(15000); p.window.__aay.checkBackgroundPlayback(); p.flush();
-  assert.equal(p.video.paused, true);
-});
-
 
 test('contradictory frame estimates and hidden samples never drive drop throttling', () => {
   const p = playerPage({quality:true});
@@ -2784,34 +2665,6 @@ test('foreground quality source reload (mini player) also defers other-media jud
   assert.ok(p.stateReports.at(-1).qualityReloadMs > 0, 'source reload reported to native');
 });
 
-test('mini player: a one-tier saving (480p window) never reloads the stream', () => {
-  const p = playerPage({ quality: true });
-  p.flush();
-  p.video.getBoundingClientRect = () => ({ left: 0, top: 0, width: 800, height: 450, right: 800, bottom: 450 });
-  const n = p.qualityCalls.length;
-  p.window.__aay.mini(true);
-  p.advance(61000);
-  p.emitWindow('yt-navigate-finish');
-  p.flush();
-  assert.equal(p.window.__aay.miniSized(), '', 'large window keeps the 720p ceiling');
-  assert.equal(p.qualityCalls.length, n, 'no source reload');
-});
-
-test('mini player: still open at 30 s keeps the current quality (no reload on a short visit)', () => {
-  const p = playerPage({ quality: true });
-  p.flush();
-  const n = p.qualityCalls.length;
-  p.window.__aay.mini(true);
-  p.advance(30000);
-  p.emitWindow('yt-navigate-finish');
-  p.flush();
-  assert.equal(p.window.__aay.miniSized(), '');
-  assert.equal(p.qualityCalls.length, n);
-  p.window.__aay.mini(false);
-  p.flush();
-  assert.equal(p.qualityCalls.length, n, 'expanding after a short visit reloads nothing');
-});
-
 test('browse page never loads a media stream (feed previews opened a hardware decoder)', () => {
   const p = playerPage({ browse: true });
   p.flush();
@@ -2882,25 +2735,6 @@ test('a touch always brings the page back', () => {
   p.window.__aay.setBg(true);
   p.emitWindow('pointerdown', { isPrimary: true });
   assert.equal(p.classNames.has('aay-unseen'), false);
-});
-
-test('screen off lowers the unseen video after 20 s, another app in front after 60 s', () => {
-  const after = (screenOff, ms) => {
-    const p = playerPage({ quality: true });
-    startsOnMobileData(p);
-    p.window.__aay.setBg(true, screenOff);
-    p.window.__aay.setBg(true, !screenOff); // later refreshes keep the first wait
-    p.advance(ms);
-    p.flush();
-    const last = p.qualityCalls.at(-1);
-    p.window.__aay.setBg(false);
-    assert.notDeepEqual(p.qualityCalls.at(-1), ['tiny', 'tiny'], 'back at once on return');
-    return last;
-  };
-  assert.notDeepEqual(after(true, 19000), ['tiny', 'tiny']);
-  assert.deepEqual(after(true, 20600), ['tiny', 'tiny']);
-  assert.notDeepEqual(after(false, 59000), ['tiny', 'tiny']);
-  assert.deepEqual(after(false, 60600), ['tiny', 'tiny']);
 });
 
 test('the picture is dropped only for a playing, unseen video after a real tap', () => {
@@ -3164,6 +2998,9 @@ test('a video that started unseen keeps its stream on return and gets its qualit
   p.player.getVideoData = () => ({ video_id: id, title: 'x', author: 'y' });
   p.player.getPlaybackQuality = () => plays;
   p.player.getAvailableQualityLevels = () => ['hd720', 'large', 'tiny'];
+  p.emitWindow('loadstart', { target: p.video });
+  p.emitWindow('playing', { target: p.video });
+  p.advance(5000);
   const asked = p.qualityCalls.length;
   a.setBg(true); a.audioMode(false, true); p.flush();
   a.setBg(false); a.audioMode(false, false); p.flush();
@@ -3387,7 +3224,10 @@ test('a playing stream keeps its quality in the background', () => {
   a.applyQuality();
   assert.equal(p.qualityCalls.length, before, 'another quality is a gap in the sound');
   a.setBg(false, false);
-  assert.deepEqual(p.qualityCalls.at(-1), ['medium', 'medium'], 'seen again: the chosen quality');
+  assert.equal(p.qualityCalls.length, before, 'also on the way back');
+  a.cmd('pause');
+  a.applyQuality();
+  assert.deepEqual(p.qualityCalls.at(-1), ['medium', 'medium']);
 });
 
 test('coming back to an unchanged quality does not touch the stream', () => {
@@ -3445,4 +3285,18 @@ test('the page meter names what works on a hidden page and stays out of the way 
   assert.ok(ticks > 300, 'the page goes on');
   video.removeEventListener('timeupdate', heard);
   assert.equal(video.on.length, 0, 'a listener can be taken off again');
+});
+
+test('a video the browser goes on decoding is not hidden a second time', () => {
+  const p = playerPage({ quality: true });
+  const a = p.window.__aay;
+  p.flush();
+  a.setBg(true); a.audioMode(false, true);
+  p.emit('__none__', {});
+  const first = a.unseenReady();
+  assert.notEqual(first, 'decoded anyway');
+  a.unseenUseless();
+  if (first === 'ok') assert.equal(a.unseenReady(), 'decoded anyway');
+  nextVideo(p);
+  assert.notEqual(a.unseenReady(), 'decoded anyway');
 });

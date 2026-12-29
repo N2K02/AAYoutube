@@ -1247,7 +1247,7 @@ object WebHost {
         main.post { if (generation == webGeneration) unseenVideo.onNewStream() }
     }
 
-    private val unseenVideo = UnseenVideo(main, { web as? BackgroundWebView }) {
+    private val unseenVideo = UnseenVideo(main, { web as? BackgroundWebView }, { PerformanceMonitor.screenOn() }) {
         UnseenVideoPolicy.mayHide(shown, inPip.value, carDisplay || carProjectionActive(), Features.current.backgroundPlay)
     }
 
@@ -2457,7 +2457,7 @@ object WebHost {
         snapshot.value = s
         updateBackgroundPlaybackProbe()
         // The video may have been paused or loading when it could have been hidden: try again as it plays.
-        if (s.playing && !previous.playing) unseenVideo.onPlaysAgain()
+        if (!s.playing && !s.buffering && previous.playing) unseenVideo.onPaused { snapshot.value.let { !it.playing && !it.buffering } }
         if (s.playing) unseenVideo.refresh()
         else if (unexpectedlySilent()) unseenVideo.onSilence { unexpectedlySilent() && !otherMediaActive() }
         PhoneMirror.onEngineState(previous, s)

@@ -385,9 +385,11 @@
   // The browser stops the decoder only for a stream whose key pictures it knows to come often enough.
   // It learns that from the first two, which YouTube sends about five seconds apart.
   var STREAM_KNOWN_MS = 8000, stream = { video: null, playingAt: 0 };
-  window.addEventListener('loadstart', function (e) {
-    if (e.target === getVideo()) stream = { video: e.target, playingAt: 0 };
-  }, true);
+  ['emptied', 'loadstart'].forEach(function (type) {
+    window.addEventListener(type, function (e) {
+      if (e.target === getVideo()) stream = { video: e.target, playingAt: 0 };
+    }, true);
+  });
   window.addEventListener('playing', function (e) {
     if (e.target === stream.video && !stream.playingAt) stream.playingAt = Date.now();
   }, true);
@@ -441,11 +443,17 @@
   }, true);
   A.resting = function () { return rest.on; };
 
+  // Hidden, and still decoded: some videos have too few whole pictures for the browser to leave any out.
+  // Hiding those again would cost a gap in the sound for nothing.
+  var useless = '';
+  A.unseenUseless = function () { useless = qualityVideoId(); };
+
   // These answer 'ok' or, in a few words for the log, why not.
   A.unseenReady = function () {
     var v = getVideo();
     var no = !A.isBg || !unseen ? 'seen' : !v ? 'no video' : v.ended ? 'ended' :
-      v.paused ? 'paused' : v.readyState < 3 ? 'loading' : isAd() ? 'ad' : streamJustStarted(v) ? 'just started' : '';
+      v.paused ? 'paused' : v.readyState < 3 ? 'loading' : isAd() ? 'ad' : streamJustStarted(v) ? 'just started' :
+      useless && useless === qualityVideoId() ? 'decoded anyway' : '';
     if (no) return no;
     unseenTapUntil = Date.now() + 1000;
     return 'ok';
@@ -513,7 +521,6 @@
     A.transit(4000);
     console.log('[aay] car mode handoff started');
   };
-  var wasRetained = A.audioOnly;
   A.audioMode = function (retained, background) {
     var bg = !!background && !BROWSE && CFG.backgroundPlay !== false && !A.inPip && !A.isCar;
     var next = (!!retained && !BROWSE) || bg;
@@ -523,10 +530,7 @@
     console.log('[aay] lightweight audio mode=' + next + ' background=' + bg);
     // Leaving audio-only: catch up with the DOM once (car/phone layout, ads, dialogs).
     if (!next) lastNonCriticalDomAt = 0;
-    // Only a car screen may have changed the quality meanwhile. Asking YouTube for the same one again
-    // made it load the stream anew on the way back from the background: two seconds without sound.
-    if (!retained) { if (wasRetained) qualityApply.key = ''; applyPreferredQuality(); }
-    wasRetained = !!retained;
+    if (!retained) applyPreferredQuality();
     refreshPageObserver();
     if (tickTimer) { clearTimeout(tickTimer); tickTimer = 0; }
     schedTick();
@@ -1789,19 +1793,23 @@
     try { v.dispatchEvent(new Event('play')); v.dispatchEvent(new Event('playing')); } catch (e) {}
     later(function () { console.log('[aay] told YouTube that the video plays: ' + (wrong() ? 'still paused to it' : 'it agrees')); }, 400);
   }
-  // YouTube still shows its loading sign, but the video has data and moves on. The element is right:
-  // tell YouTube's player that it plays, and only if that is not enough, ask it to play.
+  // YouTube believes that the video still loads, but it has data and moves on. The page's style hides the
+  // loading sign already; this only gives YouTube the event it missed. Nothing is asked of its player,
+  // and after a few times in vain it is left alone.
+  var loading = { src: '', tries: 0 };
   function clearStaleLoading(v, p) {
     var at = v.currentTime;
     function stale() {
       try { return v === getVideo() && !v.paused && !v.ended && !v.seeking && v.readyState >= 3 && v.currentTime > at &&
         p.getPlayerState() === 3; } catch (e) { return false; }
     }
+    if (loading.src !== v.currentSrc) loading = { src: v.currentSrc, tries: 0 };
+    if (loading.tries >= 4) return;
     later(function () {
       if (!stale()) return;
-      console.log('[aay] cleared a stale loading sign');
+      loading.tries++;
       try { v.dispatchEvent(new Event('playing')); } catch (e) {}
-      later(function () { if (stale()) p.playVideo(); }, 400);
+      later(function () { console.log('[aay] stale loading sign: ' + (stale() ? 'still there' : 'cleared')); }, 400);
     }, 400);
   }
   // Back on the screen, from wherever: YouTube's button must show what the video really does.
@@ -2029,7 +2037,6 @@
 
   function backgroundWatchdog() {
     if (!A.audioOnly || A.backgroundAudioMode) {
-      bgSaverCheck();
       try { overloadCheck(getVideo()); } catch (e) {}
       try { logPlayingFormat(getVideo()); } catch (e) {}
     }
@@ -2328,7 +2335,6 @@
       perf.ticks++;
       perf.tickMs += Math.max(0, Date.now() - started);
       refreshPageObserver();
-      checkMiniSize();
     }
   }
   // YouTube mutates the page continuously, even when the player is unchanged.
@@ -2658,6 +2664,7 @@
   A.__cfg = function () { return CFG; };
   A.config = function (c) {
     var oldSponsor = CFG.sponsorBlock, oldExtra = CFG.sbExtra, oldDislike = CFG.returnDislike;
+    var oldQuality = CFG.preferredQuality, oldMetered = !!CFG.metered;
     for (var k in c) { if (Object.prototype.hasOwnProperty.call(c, k)) CFG[k] = c[k]; }
     applyCss();
     applyPlayerPrefs();
@@ -2676,6 +2683,8 @@
       }
     }
     writeYouTubeQuality(savedQuality());
+    // Picked in the app's settings: now. Another network's own quality can wait.
+    if (CFG.preferredQuality !== oldQuality && !!CFG.metered === oldMetered && !A.isBg) applyPreferredQuality(true);
     A.setBg(A.isBg);
     skipAd();
     schedTick();
@@ -3205,14 +3214,6 @@
     // Reconcile at the existing bounded post-resize checkpoints below, independently
     // of a previous watchdog repair (which has a 12 s cooldown).
     var expandId = leavingMini ? qualityVideoId() : '', expandRoute = leavingMini ? urlId() : '';
-    miniSized.since = on ? Date.now() : 0;
-    var wasSized = miniSized.active;
-    miniSized.active = false;
-    miniSized.retries = 0;
-    if (miniSized.timer) { clearTimeout(miniSized.timer); miniSized.timer = 0; }
-    // The size check does not depend on DOM mutations (a still page has none): its own timer.
-    if (on) miniSized.timer = setTimeout(miniSizeTimerFired, MINI_SIZE_SETTLE_MS);
-    if (wasSized) { qualityApply.key = ''; } // full player gets its quality back with the next apply
     smallLayout();
     carLayout();
     A.setBg(A.isBg);
@@ -3270,45 +3271,29 @@
     var q = CFG.preferredQuality || 'hd720';
     return q === 'auto' || Object.values(qualityLabels).indexOf(q) >= 0 ? q : 'hd720';
   }
-  /* Battery saver with the screen off / app hidden: nothing can show the video,
-   * so drop it to 144p (lowest tier: least decoding while audio plays), enough for
-   * the few seconds YouTube may play from that buffer after you return. Safeguards:
-   *  - only after 60 s hidden (checking a message never touches quality), or 20 s when
-   *    the screen was switched off, which is rarely undone within seconds;
-   *  - only when the app reports it is not on screen (A.isBg: no visible activity,
-   *    not PiP). Chromium's own hidden flag is NOT required: the WebView stays
-   *    attached for background play, so Chromium can still report it visible and
-   *    keep decoding 720p at full frame rate behind other apps (~100% CPU measured);
-   *  - never in PiP, the mini player, on the car screen, during an ad or on a live stream;
-   *  - the saved quality comes back the moment the app is visible again;
-   *  - only for videos that start in the background, and only on mobile data: the decoder is stopped
-   *    anyway (UnseenVideo.kt), and another quality for a playing stream interrupts the sound;
-   *  - circuit breaker: if audio stalls after the switch, go back to the saved
-   *    quality and do not try again in this session. */
-  var BG_SAVER_DELAY = 60000, BG_SAVER_SCREEN_OFF_DELAY = 20000, BG_SAVER_QUALITY = 'tiny';
-  // Only an already enabled background battery saver may react earlier under pressure.
-  // Never change the visible player's quality or flip a saver already armed during a cool-down.
+  /* On mobile data, a video that starts while nobody can see it (app hidden, not in a small window or
+   * the car) comes in 360p: a third of the data, and still a picture when the user comes back, because it
+   * stays until that video is paused or ends. Never on live streams or during an ad, and only after a
+   * minute, or 20 s with the screen off. */
+  var BG_SAVER_DELAY = 60000, BG_SAVER_SCREEN_OFF_DELAY = 20000, BG_SAVER_QUALITY = 'medium';
   function bgSaverDelay() {
     return perfState.level >= 2 || bgSaver.screenOff ? BG_SAVER_SCREEN_OFF_DELAY : perfState.level === 1 ? 30000 : BG_SAVER_DELAY;
   }
-  var bgSaver = { screenOff: false, since: 0, timer: 0, switchedAt: 0, at: 0, pos: -1, broken: false, armed: false };
+  var bgSaver = { screenOff: false, since: 0 };
   function realHidden() {
     try { return Object.getOwnPropertyDescriptor(Document.prototype, 'hidden').get.call(document); }
     catch (e) { return false; }
   }
   function bgSaverActive() {
     if ((A.audioOnly && !A.backgroundAudioMode) || !A.isBg || A.isCar || A.inPip || (A.isMini && !A.backgroundAudioMode) || CFG.backgroundPlay === false) return false;
-    if (bgSaver.broken || !bgSaver.since || (!bgSaver.armed && Date.now() - bgSaver.since < bgSaverDelay())) return false;
+    if (!CFG.metered || !bgSaver.since || Date.now() - bgSaver.since < bgSaverDelay()) return false;
     if (isAd()) return false;
-    if (!CFG.metered) return false; // nothing decodes the video: 144p would only save data
     var v = getVideo();
     if (!v || !isFinite(v.duration)) return false; // never on live streams
-    if (!bgSaver.armed) { bgSaver.armed = true; bgSaver.switchedAt = Date.now(); bgSaver.pos = -1; }
     return true;
   }
   /* PiP and the mini player are small windows: above 1080p both turned black
-   * (720p rendered fine). Like the YouTube app, cap them at 720p; the saved
-   * quality returns as soon as the full player is back. */
+   * (720p rendered fine). Like the YouTube app, cap them at 720p. */
   var PIP_MAX_QUALITY = 'hd720';
   /* Runtime overload fallback: the capability probe is only a prediction. If a tier
    * above 1080p stalls with data buffered, or drops most frames, lower the device
@@ -3326,55 +3311,8 @@
     if (hot === thermalHot) return;
     thermalHot = hot;
     console.log('[aay] device ' + (hot ? 'hot: capping quality at 1080p' : 'cooled: quality limit lifted'));
-    qualityApply.key = '';
-    applyPreferredQuality();
+    applyPreferredQuality(hot);
   };
-  /* Sustained size-based ceiling for the phone's own mini player. A brief mini/full toggle never
-   * switches quality: the size tier applies only after the mini player stayed open for
-   * MINI_SIZE_SETTLE_MS, and is checked on the normal tick (no extra timer). Each switch reloads
-   * the stream (and expanding reloads it again), so only a long stay pays off. */
-  var MINI_SIZE_SETTLE_MS = 60000;
-  var MINI_SIZE_RETRY_MS = 5000, MINI_SIZE_RETRIES = 6;
-  var miniSized = { since: 0, active: false, quality: '', timer: 0, retries: 0 };
-  /* Tier for the shown size; '' = large enough for the 720p ceiling; null = size not known yet
-   * (no video, no layout box). */
-  function smallPlayerQuality() {
-    var v = getVideo();
-    if (!v || typeof v.getBoundingClientRect !== 'function') return null;
-    var r = null;
-    try { r = v.getBoundingClientRect(); } catch (e) {}
-    var dpr = window.devicePixelRatio || 1;
-    var shown = r && r.width > 0 && r.height > 0 ? Math.min(r.height, r.width * 9 / 16) * dpr : 0;
-    if (!shown) return null;
-    if (shown <= 260) return 'small';
-    if (shown <= 400) return 'medium';
-    // 480p vs the 720p ceiling saves too little to justify two stream reloads.
-    return '';
-  }
-  function miniSizeTimerFired() { miniSized.timer = 0; checkMiniSize(true); }
-  function checkMiniSize(fromTimer) {
-    if (miniSized.active || !miniSized.since || !A.isMini || A.inPip || A.isCar) return;
-    // Timers may fire a few ms early; never re-arm here (the tick and the retry timer cover it).
-    if (Date.now() - miniSized.since < MINI_SIZE_SETTLE_MS - 250) return;
-    var q = smallPlayerQuality();
-    if (q === null) {
-      // Dimensions not available yet: measure again a little later, a bounded number of times.
-      if (fromTimer && !miniSized.timer && miniSized.retries < MINI_SIZE_RETRIES) {
-        miniSized.retries++;
-        miniSized.timer = setTimeout(miniSizeTimerFired, MINI_SIZE_RETRY_MS);
-      }
-      return;
-    }
-    if (miniSized.timer) { clearTimeout(miniSized.timer); miniSized.timer = 0; }
-    miniSized.quality = q;
-    miniSized.active = true;
-    if (!miniSized.quality) return; // large: keep the 720p small-window ceiling
-    console.log('[aay] mini player sustained: quality ceiling ' + miniSized.quality);
-    qualityApply.key = '';
-    applyPreferredQuality();
-  }
-  A.miniSized = function () { return miniSized.active ? miniSized.quality : ''; };
-
   function effectiveCap() {
     var cap = deviceCapH;
     if (thermalHot) cap = cap ? Math.min(cap, THERMAL_CAP) : THERMAL_CAP;
@@ -3395,8 +3333,7 @@
     var capChanged = (PERF_CAP_H[next] || 0) !== (PERF_CAP_H[perfState.level] || 0);
     console.log('[aay] performance level ' + perfState.level + ' -> ' + next);
     perfState.level = next;
-    if (capChanged) { qualityApply.key = ''; applyPreferredQuality(); }
-    if (A.isBg && bgSaver.since && !bgSaver.armed) armBgSaverTimer();
+    if (capChanged) applyPreferredQuality();
   };
   function capForDevice(q) {
     var cap = effectiveCap();
@@ -3457,7 +3394,6 @@
         deviceCapH = up && up < 4320 ? up : 0;
         overload.goodSince = now; overload.coolUntil = now + OVERLOAD_COOLDOWN_MS;
         console.log('[aay] playback stable: quality limit ' + (deviceCapH ? 'raised to ' + deviceCapH + 'p' : 'removed'));
-        qualityApply.key = '';
         applyPreferredQuality();
       }
       return;
@@ -3473,8 +3409,7 @@
     if (!nativeCaps) try { localStorage.setItem('aay-max-smooth-h', String(lower)); } catch (e) {}
     console.log('[aay] ' + cur + ' overloads this device (' + (stalled ? 'stalled with ' + Math.round(ahead) +
       's buffered' : Math.round(dd * 100 / df) + '% frames dropped') + '): limit now ' + lower + 'p');
-    qualityApply.key = '';
-    applyPreferredQuality();
+    applyPreferredQuality(true);
   }
   A.overloadCheck = overloadCheck;
   // Diagnostics: what actually plays (codec, tier, size, fps), once per change.
@@ -3502,30 +3437,9 @@
   function desiredQuality() {
     if (bgSaverActive()) return BG_SAVER_QUALITY;
     var q = capForDevice(savedQuality());
-    // Phone mini player shown for a sustained period: decode for its real size (240p-480p).
-    if (miniSized.active && A.isMini && !A.inPip && !A.isCar && miniSized.quality &&
-        (q === 'auto' || qualityOrder.indexOf(miniSized.quality) < qualityOrder.indexOf(q)))
-      return miniSized.quality;
     if ((A.inPip || A.isMini) && (q === 'auto' || qualityOrder.indexOf(q) > qualityOrder.indexOf(PIP_MAX_QUALITY)))
       return PIP_MAX_QUALITY;
     return q;
-  }
-  // Circuit breaker: audio must keep moving after a switch to 144p.
-  function bgSaverCheck() {
-    if (!bgSaver.switchedAt) return;
-    var v = getVideo();
-    if (!v || v.paused || v.ended) { bgSaver.pos = -1; return; }
-    var now = Date.now();
-    if (bgSaver.pos >= 0 && v.currentTime <= bgSaver.pos + 0.2 && now - bgSaver.at >= 8000) {
-      console.log('[aay] background saver: audio stalled after lowering quality, restoring it');
-      bgSaver.broken = true;
-      bgSaver.switchedAt = 0;
-      qualityApply.key = '';
-      applyPreferredQuality();
-      return;
-    }
-    if (bgSaver.pos < 0 || v.currentTime > bgSaver.pos + 0.2) { bgSaver.pos = v.currentTime; bgSaver.at = now; }
-    if (now - bgSaver.switchedAt > 60000) bgSaver.switchedAt = 0; // proven stable
   }
   /* A video may not offer the saved tier (e.g. 4K saved, video only has 1080p).
    * Use the best tier at or below it, else the lowest above it. The saved
@@ -3545,8 +3459,24 @@
     // an exact match. The lowest available stream is a YouTube fallback only.
     return below || 'tiny';
   }
-  var returnedAt = 0;
-  function applyPreferredQuality() {
+  /* Another quality is another stream: YouTube loads it from scratch, and the sound stops for up to two
+   * seconds. So while a video is heard, the app changes nothing by itself: not for a small window, the
+   * background, the way back or a cooler phone. The next video, or this one once it is paused, gets it.
+   * [now] is for the user's own choice and for a picture that this phone can't play or show. */
+  var qualityWaits = '';
+  function heard(v, id) {
+    if (!v || v.ended) return false;
+    // A pause nobody asked for (a resize, another app's sound) ends by itself: it must not end in a reload.
+    if (v.paused && (PAUSED || bgWatch.explicitPause || !bgWatch.wanted)) return false;
+    var asked = qualityApply.last.indexOf(id + ':') === 0;
+    if (stream.video !== v) return asked;
+    // It made no sound yet, or has just begun and YouTube's player was not ready to be asked before.
+    return !!stream.playingAt && (asked || Date.now() - stream.playingAt > 1500);
+  }
+  function blackInSmallWindow(p) {
+    try { return (A.inPip || A.isMini) && !A.isCar && qualityHeight[p.getPlaybackQuality()] > 1080; } catch (e) { return false; }
+  }
+  function applyPreferredQuality(now) {
     // Preserve the already buffered stream while the renderer is detached.
     if (A.audioOnly && !A.backgroundAudioMode) return;
     if (BROWSE) return;
@@ -3563,16 +3493,12 @@
     var key = qualityId + ':' + low + '-' + high;
     if (qualityApply.player === p && qualityApply.key === key) return;
     var activeVideo = getVideo();
-    // Another quality is another stream, with a gap in the sound. In the background it waits for the next video.
-    if (A.isBg && !A.inPip && !A.isCar && activeVideo && activeVideo.currentTime > 0.5) return;
-    // Back from the background with a video that started there: asking now would load the stream again,
-    // with a gap in the sound. sharpen() asks when the user pauses.
-    if (activeVideo && !activeVideo.paused && activeVideo.currentTime > 1 && Date.now() - returnedAt < 3000 &&
-        qualityApply.last.indexOf(qualityId + ':') !== 0) {
-      qualityApply.player = p; qualityApply.key = qualityApply.last = key; qualityApply.at = Date.now();
-      console.log('[aay] quality ' + chosen + ' waits for a pause');
+    if (now !== true && heard(activeVideo, qualityId) && !blackInSmallWindow(p)) {
+      if (qualityWaits !== key) console.log('[aay] quality ' + chosen + ' waits for a pause or the next video');
+      qualityWaits = key;
       return;
     }
+    qualityWaits = '';
     // Any automatic tier change on a playing video swaps YouTube's source: the brief pause and
     // our own audio tail must not pass for another app's media (mini player, full, background).
     if (qualityId && qualityApply.last.indexOf(qualityId + ':') === 0 &&
@@ -3608,7 +3534,7 @@
       // Player API is private/unstable; never interrupt playback when unavailable.
     }
   }
-  A.applyQuality = applyPreferredQuality;
+  A.applyQuality = function () { applyPreferredQuality(); };
   // YouTube often starts a video at 480p although 720p was asked for. Asking again loads the stream
   // anew, which nobody hears while the video is paused on purpose. Once per video.
   var sharpened = '';
@@ -3664,7 +3590,7 @@
         return;
       }
       qualityApply.key = '';
-      applyPreferredQuality();
+      applyPreferredQuality(true);
     }, 1500);
   }
   A.adoptUserQuality = adoptUserQuality;
@@ -3803,40 +3729,20 @@
     }, true);
   });
 
-  function armBgSaverTimer() {
-    clearTimeout(bgSaver.timer);
-    bgSaver.timer = 0;
-    if (!A.isBg || !bgSaver.since || bgSaver.armed || bgSaver.broken) return;
-    bgSaver.timer = setTimeout(function () {
-      bgSaver.timer = 0;
-      if (!bgSaverActive()) return;
-      qualityApply.key = '';
-      applyPreferredQuality();
-    }, Math.max(0, bgSaverDelay() - (Date.now() - bgSaver.since)) + 500);
-  }
   A.setBg = function (on, screenOff) {
     if (!on) restEnds('back');
     var wasBg = A.isBg;
     A.isBg = !!on;
     if (!A.isBg && wasBg) {
-      returnedAt = Date.now();
       startPhoneReturn();
       checkAfterReturn();
-      // The time in the background is not time spent looking at the mini player.
-      if (A.isMini && miniSized.since && !miniSized.active) {
-        miniSized.since = Date.now();
-        clearTimeout(miniSized.timer);
-        miniSized.timer = setTimeout(miniSizeTimerFired, MINI_SIZE_SETTLE_MS);
-      }
     }
     if (A.isBg) phoneReturn = null;
     if (A.isBg && !wasBg) {
       bgSaver.since = Date.now();
       bgSaver.screenOff = !!screenOff;
-      armBgSaverTimer();
     } else if (!A.isBg) {
-      clearTimeout(bgSaver.timer); bgSaver.timer = 0;
-      bgSaver.since = 0; bgSaver.switchedAt = 0; bgSaver.pos = -1; bgSaver.armed = false;
+      bgSaver.since = 0;
     }
     applyPreferredQuality();
     refreshPageObserver();

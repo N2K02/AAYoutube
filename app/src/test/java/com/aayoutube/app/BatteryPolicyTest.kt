@@ -4,7 +4,7 @@ import java.io.File
 import org.junit.Assert.*
 import org.junit.Test
 
-/** Battery: 60 Hz while video plays on screen; 144p saver when the app is off screen. */
+/** Battery: 60 Hz while video plays on screen; 360p on mobile data when the app is off screen. */
 class BatteryPolicyTest {
     private fun src(path: String): String =
         listOf(File(path), File("../$path")).first { it.isFile }.readText()
@@ -34,6 +34,6 @@ class BatteryPolicyTest {
         assertFalse(f.contains("!realHidden()"))
         assertTrue(f.contains("if (isAd()) return false;"))
         assertTrue("live streams untouched", f.contains("if (!v || !isFinite(v.duration)) return false;"))
-        assertTrue(js.contains("bgSaver.broken = true;"))
+        assertTrue("never a playing video", js.contains("if (now !== true && heard(activeVideo, qualityId)"))
     }
 }

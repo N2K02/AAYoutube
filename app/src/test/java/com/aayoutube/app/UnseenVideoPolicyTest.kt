@@ -1,5 +1,6 @@
 package com.aayoutube.app
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -50,17 +51,29 @@ class UnseenVideoPolicyTest {
         assertTrue(silence.contains("before == played"))
     }
 
-    @Test fun aDecoderThatStartsAgainIsNoticedAndStopped() {
+    @Test fun theSoundComesFirst() {
+        // Version 12 of the 10.2 test builds hid the video again and again, with a gap in the sound each time.
+        assertTrue(UnseenVideoPolicy.mayBegin(screenOn = false))
+        assertFalse("somebody uses another app", UnseenVideoPolicy.mayBegin(screenOn = true))
         fun read(name: String) = listOf("src/main", "app/src/main").map { java.io.File(it, "java/com/aayoutube/app/$name") }
             .first { it.isFile }.readText()
-        assertTrue("Chromium decodes again when it plays on after another app's sound",
-            read("WebHost.kt").contains("if (s.playing && !previous.playing) unseenVideo.onPlaysAgain()"))
         val saver = read("UnseenVideo.kt")
-        assertTrue(saver.substringAfter("fun refresh() {").substringBefore("fun onPlaysAgain").contains("LOOK_AGAIN_MS"))
-        val watch = saver.substringAfter("private fun watch() {").substringBefore("private fun fail")
-        assertTrue(watch.indexOf("w.unseen = false") in 0 until watch.indexOf("schedule("))
-        assertTrue("not for ever", watch.contains("again < UnseenVideoPolicy.MAX_AGAIN"))
-        assertTrue(UnseenVideoPolicy.MAX_AGAIN in 1..5)
+        val watch = saver.substringAfter("private fun watch() {").substringBefore("\n    }\n")
+        assertTrue(watch.contains("stillDecoding("))
+        assertFalse("still decoded: it stays so", watch.contains("unseen = false") || watch.contains("schedule("))
+        assertTrue("and that video is left alone", watch.contains("ask(\"unseenUseless\")"))
+        assertEquals("the one place that hides it", 1, Regex("w\\.unseen = true").findAll(saver).count())
+        val begin = saver.substringAfter("private fun begin() {").substringBefore("w.unseen = true")
+        assertTrue(begin.indexOf("mayBegin(screenOn())") in 0 until begin.indexOf("ask("))
+    }
+
+    @Test fun aPauseGivesThePictureBackWhileNobodyHearsIt() {
+        fun read(name: String) = listOf("src/main", "app/src/main").map { java.io.File(it, "java/com/aayoutube/app/$name") }
+            .first { it.isFile }.readText()
+        assertTrue(read("WebHost.kt").contains("if (!s.playing && !s.buffering && previous.playing) unseenVideo.onPaused {"))
+        val paused = read("UnseenVideo.kt").substringAfter("fun onPaused(").substringBefore("\n    }\n")
+        assertTrue("not if it plays again already", paused.contains("before == played && stillPaused()"))
+        assertTrue(paused.contains("w.unseen = false"))
     }
 
     @Test fun aHiddenPageIsShownBeforeAnythingPlaysOnIt() {

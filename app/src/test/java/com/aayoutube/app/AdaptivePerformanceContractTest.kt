@@ -130,10 +130,8 @@ class AdaptivePerformanceContractTest {
         assertTrue(runnable.contains("updatePlaybackWakeLock(ForegroundDemotePolicy.wantsWakeLock(snapshot, recoveringPlayback))"))
     }
 
-    @Test fun miniSizeAndFrameCallbacksAreSelfContained() {
+    @Test fun frameCallbacksAreSelfContained() {
         val js = read("assets/aay.js")
-        assertTrue(js.contains("if (on) miniSized.timer = setTimeout(miniSizeTimerFired, MINI_SIZE_SETTLE_MS);"))
-        assertTrue(js.contains("miniSized.retries < MINI_SIZE_RETRIES"))
         assertTrue(js.contains("if (playing && !perf.rvfcHandle && typeof v.requestVideoFrameCallback === 'function')"))
         assertTrue(js.contains("perf.rvfcSrc.cancelVideoFrameCallback(perf.rvfcHandle)"))
         assertTrue(js.contains("if (src !== perf.rvfcSrc) return; // obsolete element"))

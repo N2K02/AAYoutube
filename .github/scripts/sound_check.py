@@ -17,7 +17,7 @@ import threading
 import time
 
 import standin
-from emulator import OUT, CheckFailed, adb, become_root, install, screenshot, shell
+from emulator import OUT, CheckFailed, adb, become_root, install, nodes, screenshot, shell
 from power_check import PACKAGE, URL, on_screen, playing, start_video, tap
 
 RATE = 48000
@@ -158,7 +158,7 @@ def unlock():
 
 def go_home():
     home()
-    time.sleep(70)
+    time.sleep(40)
 
 
 def return_from_home():
@@ -253,16 +253,109 @@ def leave_while_starting():
     time.sleep(38)
 
 
+SMALL = []  # where a tap on the small player opens it again
+
+
+def small():
+    shell("input swipe 540 450 540 1500 200")
+
+
+def tap_small():
+    shell("input tap %d %d" % SMALL[0])
+
+
+def small_player():
+    """Opens and closes it once, and remembers where it is."""
+    small()
+    time.sleep(3)
+    where = {name: (x, y) for name, x, y in nodes() if name in ("Close", "Pause", "Play")}
+    left = where.get("Pause") or where.get("Play")
+    if not left or "Close" not in where:
+        raise CheckFailed(f"no small player: {[n[0] for n in nodes()][:30]}")
+    SMALL[:] = [((left[0] + where["Close"][0]) // 2, left[1] + 90)]
+    tap_small()
+    time.sleep(6)
+
+
+def fast_windows():
+    """Full, small, floating and back, as fast as a thumb does it."""
+    for wait in (0.7, 1.5, 0.4, 2.5, 1.0, 0.5):
+        small()
+        time.sleep(wait)
+        home()
+        time.sleep(wait + 0.6)
+        back_to_app()
+        time.sleep(wait)
+        tap_small()
+        time.sleep(wait + 0.3)
+    time.sleep(6)
+
+
+def long_small():
+    """More than a minute in the small player, then full again."""
+    small()
+    time.sleep(75)
+    tap_small()
+    time.sleep(8)
+
+
+def fast_floating():
+    for wait in (0.6, 1.5, 0.4, 2.0, 0.8):
+        home()
+        time.sleep(wait + 0.6)
+        back_to_app()
+        time.sleep(wait)
+    time.sleep(6)
+
+
+def use_other_apps():
+    """Two minutes of opening, switching and scrolling other apps."""
+    until, i = time.time() + 120, 0
+    while time.time() < until:
+        shell(("am start -W -a android.settings.SETTINGS", "input keyevent KEYCODE_HOME",
+               "am start -W -a android.settings.WIFI_SETTINGS", "input keyevent KEYCODE_APP_SWITCH",
+               "am start -W -a android.settings.DISPLAY_SETTINGS", "cmd statusbar expand-notifications",
+               "cmd statusbar collapse")[i % 7], check=False)
+        time.sleep(1.2)
+        shell("input swipe 540 1700 540 700 200")
+        time.sleep((0.5, 2.5, 6)[i % 3])
+        i += 1
+    home()
+
+
+def unseen_screen_off():
+    """Now nobody sees or touches anything: here the decoding ends."""
+    key("SLEEP")
+    time.sleep(50)
+
+
+def next_with_screen_off():
+    key("MEDIA_NEXT")
+    time.sleep(45)
+
+
+def return_unlocked():
+    wake()
+    time.sleep(1)
+    back_to_app()
+    time.sleep(8)
+
+
 GROUPS = {
+    "fast": [nothing, small_player, fast_windows, long_small, fast_floating],
+    "apps": [nothing, use_other_apps, return_from_home, use_other_apps, unseen_screen_off, return_unlocked],
     "screen": [nothing, screen_off, screen_on_locked, unlock, quick_screen, other_app, off_behind_other_app],
-    "home": [nothing, go_home, return_from_home, quick_switches, network_change, mini_player],
-    "next": [nothing, next_video_unseen, return_from_home, leave_while_starting, return_from_home],
-    "call": [nothing, go_home],
-    "others": [nothing, go_home],
+    "home": [nothing, go_home, unseen_screen_off, return_unlocked, quick_switches, network_change, mini_player],
+    "next": [nothing, next_video_unseen, unseen_screen_off, next_with_screen_off, return_unlocked, leave_while_starting, return_from_home],
+    "call": [nothing, go_home, unseen_screen_off],
+    "others": [nothing, go_home, unseen_screen_off],
     "floating": [nothing, floating, floating_screen_off, floating_back],
 }
 # The unseen video is decoded no more by the end of these.
-STOPS = [screen_off, go_home, next_video_unseen, leave_while_starting]
+STOPS = [screen_off, unseen_screen_off, next_with_screen_off]
+# Somebody looks at the phone or uses it: no gap at all, but for what the test machine itself adds.
+SMOOTH = [fast_windows, long_small, fast_floating, use_other_apps, go_home, return_from_home, return_unlocked, quick_switches, other_app]
+SMOOTH_MS = 120
 
 
 def begin(**settings):
@@ -358,7 +451,7 @@ def use(label, apk):
     for name, steps in GROUPS.items():
         if os.environ.get("SOUND") in GROUPS and os.environ["SOUND"] != name:
             continue
-        begin(autoPip=name == "floating")
+        begin(autoPip=name in ("floating", "fast"))
         for step in steps:
             shell(f"log -t CHECK 'step {step.__name__}'")
             recording = Recording()
@@ -373,7 +466,9 @@ def use(label, apk):
                 print(f"  {label:8} {title:32} at the end: {states[-1] if states else 'never hidden'}", flush=True)
                 if label == "after" and (not states or states[-1].strip() != "hidden, decoding stopped"):
                     PROBLEMS.append(f"{title}: the unseen video is still decoded")
-            shown = "no sound at all" if gaps is None else f"longest {max([g[1] for g in gaps], default=0)} ms  {gaps}"
+            if label == "after" and step in SMOOTH and (gaps is None or any(ms > SMOOTH_MS for _, ms in gaps)):
+                PROBLEMS.append(f"{title}: the sound is cut")
+            shown = "no sound at all" if gaps is None else f"longest {max([g[1] for g in gaps], default=0)} ms, {len(gaps)} gaps, {sum(g[1] for g in gaps)} ms in all  {gaps}"
             shown += f"  arrived late {recording.stalls}, loudest {recording.loudest}, {recording.missing} ms less than the clock"
             print(f"  {label:8} {title:32} {shown}", flush=True)
             if gaps is None:
@@ -408,9 +503,10 @@ if __name__ == "__main__":
             print(f"{name}: {error}")
             print(shell("logcat -d | grep -E 'CHECK|AAYouTube' | tail -150", check=False, timeout=60))
     print("RESULT " + json.dumps(results))
-    longest = lambda gaps: "silent" if gaps is None else max([g[1] for g in gaps], default=0)
+    longest = lambda gaps: "silent" if gaps is None else f"{max([g[1] for g in gaps], default=0)}/{sum(g[1] for g in gaps)}"
+    print("The longest gap / all gaps together:")
     for step in max(results.values(), key=len, default={}):
-        print(f"{step:34}" + "".join(f"{label}: {longest(r[step]) if step in r else '-':>7} ms   " for label, r in results.items()))
+        print(f"{step:34}" + "".join(f"{label}: {longest(r[step]) if step in r else '-':>12} ms   " for label, r in results.items()))
     for problem in PROBLEMS:
         print(f"PROBLEM {problem}")
     if failure or PROBLEMS:
