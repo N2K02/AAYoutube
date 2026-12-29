@@ -3351,7 +3351,7 @@ test('after an end the app goes on only when YouTube should have and did not', (
     Object.assign(box, { Date: { now: () => box.time }, getVideo: () => video, qualityVideoId: () => box.id, urlId: () => box.url,
       ytPlayer: () => ids ? { getPlaylist: () => ids, getPlaylistIndex: () => index } : {},
       next: () => { box.skips++; }, backgroundWatchdog: () => { box.watchdogs++; } });
-    vm.runInNewContext(source.slice(start, end) + ';this.finish = () => (follow = whatFollows(video)).how; this.following = following;', box);
+    vm.runInNewContext(source.slice(start, end) + ';this.finish = () => endOf(video); this.following = following;', box);
     box.tap = () => listeners.pointerdown();
     return box;
   };
@@ -3366,6 +3366,16 @@ test('after an end the app goes on only when YouTube should have and did not', (
   assert.equal(page({ search: list, ids, index: 1, pressed: 'true' }).finish(), 'wait', 'its end is left to YouTube');
   assert.equal(page({ search: list, pressed: 'true' }).finish(), 'wait');
   assert.equal(page({ search: '?v=one&list=RDone', pressed: 'false' }).finish(), 'next', 'a Mix');
+  const twice = page({ pressed: 'true' });
+  assert.equal(twice.finish(), 'next');
+  twice.pressed = 'false';
+  assert.equal(twice.finish(), 'next', 'one answer for one end');
+  twice.video.ended = false;
+  assert.equal(twice.finish(), '');
+  twice.video.ended = true;
+  assert.equal(twice.finish(), '', 'the next end is looked at anew');
+  const report = source.slice(source.indexOf('  function report() {'), source.indexOf('  /* ---------- 6. SponsorBlock'));
+  assert.match(report, /follow: endOf\(v\),/, 'also for a report before the ended event');
   for (const stop of [(b) => { b.PAUSED = true; }, (b) => { b.bgWatch.explicitPause = true; }, (b) => { b.bgWatch.held = true; },
     (b) => { b.ad = true; }, (b) => { b.video.loop = true; }, (b) => { b.location.pathname = '/'; }]) {
     const b = page({ pressed: 'true' });

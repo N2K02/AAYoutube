@@ -1573,7 +1573,7 @@
       // Persist explicit user Pause across IPC disconnect/reconnect.
       userPaused: !!(bgWatch && bgWatch.explicitPause && v.paused),
       ended: !!v.ended,
-      follow: v.ended ? follow.how : '',
+      follow: endOf(v),
       buffering: !v.paused && !v.ended && v.readyState < 3,
       live: d === Infinity,
       ad: isAd(),
@@ -2240,7 +2240,7 @@
       v.addEventListener(ev, function () {
         if (v !== getVideo()) return; // an old element must not change current playback intent
         if (ev === 'emptied' || ev === 'loadstart') rememberSourceChange(v, ev);
-        if (ev === 'ended') { qualityState.reset = null; follow = whatFollows(v); bgWatch.wanted = false; }
+        if (ev === 'ended') { qualityState.reset = null; endOf(v); bgWatch.wanted = false; }
         if (ev === 'playing' && !BROWSE) autoplaySwitch();
         if (ev === 'play') {
           if (bgWatch.held && Date.now() <= userResumeEligibleUntil) {
@@ -2699,6 +2699,12 @@
       how = list ? (list === 'more' ? 'next' : 'wait') : auto === 'on' ? 'next' : auto === 'off' ? '' : 'wait';
     console.log('[aay] video ended: ' + (how || 'nothing') + ' follows (autoplay ' + (auto || 'not seen') + ', playlist ' + (list || 'none') + ')');
     return { how: how, id: played.id || qualityVideoId(), at: Date.now() }; // YouTube may be at the next one already
+  }
+  // The last timeupdate and pause already see the end, before its event: the first report has to say what follows.
+  function endOf(v) {
+    if (!v.ended) { follow.open = false; return ''; }
+    if (!follow.open) { follow = whatFollows(v); follow.open = true; }
+    return follow.how;
   }
   function following(id) {
     return !!(follow.how && id && id !== follow.id && Date.now() - follow.at < FOLLOW_MS && !PAUSED && !bgWatch.explicitPause);

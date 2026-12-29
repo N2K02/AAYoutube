@@ -493,7 +493,7 @@ def ends(label):
             ("end, Autoplay off", home, "&after=never&autoplay=off", None),
             ("end of a playlist", home, "&after=never&list=PLstandin", None)):
         shell(f"logcat -c; log -t CHECK 'step {title}'", check=False)
-        if label == "before" and not comes:
+        if label == "before":  # version 13 is known: 45 s of silence when YouTube does nothing
             continue
         begin("&left=73" + watch)  # not at the edge of a segment: the sound may begin a little later there
         if not re.search(r"playing=true buffering=false.* pos=14\d\ds", shell("logcat -d -s AAYouTube-PLAY", check=False)):
