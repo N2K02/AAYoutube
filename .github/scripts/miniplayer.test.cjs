@@ -2405,6 +2405,24 @@ test('network recovery keeps an explicit user pause and reloads a player that ga
   assert.equal(loads[0].startSeconds, 123);
 });
 
+test('after a lost connection the video goes on where it was, not where a hidden page last reported it', () => {
+  const start = (lastReport, played) => {
+    const p = playerPage({ quality: true });
+    p.flush();
+    const loads = [];
+    p.document.getElementById('movie_player').loadVideoById = (o) => loads.push(o);
+    p.video.currentTime = played;
+    p.video.trigger('timeupdate');
+    p.video.error = { code: 2 };
+    p.video.paused = true;
+    p.window.__aay.recoverNetwork(lastReport);
+    return loads[0].startSeconds;
+  };
+  assert.equal(start(100, 109.5), 109);
+  assert.equal(start(100, 100), 100);
+  assert.equal(start(100, 20), 100, 'a page that starts anew knows less than the app');
+});
+
 test('starved playback is nudged to fetch again after reconnect', () => {
   const p = playerPage();
   p.flush();
@@ -3343,25 +3361,25 @@ test('the new player changes over where the old one is, whether it came early or
     let now = 100000, timers = [], listener;
     class V {
       constructor(at) { this.at = at; this.since = now; this.speed = rate; this.readyState = 4; this.jumps = 0; }
-      get currentTime() { return this.at + (now - this.since) / 1000 * (now < this.busy ? 0 : this.speed); }
+      get currentTime() { return this.at + (now - this.since) / 1000 * (now < this.busy || this.paused ? 0 : this.speed); }
       set currentTime(t) { this.jumps++; this.at = t; this.since = now; this.busy = now + seekMs; timers.push([now + seekMs, () => { this.since = now; }]); }
       get seeking() { return now < this.busy; }
       get playbackRate() { return this.speed; }
       set playbackRate(r) { this.at = this.currentTime; this.since = now; this.speed = r; }
     }
     const page = (v) => {
-      const box = { A: {}, loudNow: null, console: { log() {} }, Date: { now: () => now }, getVideo: () => v,
+      const box = { A: {}, loudNow: null, PAUSED: false, bgWatch: { explicitPause: false }, console: { log() {} }, Date: { now: () => now }, getVideo: () => v,
         window: { addEventListener: (type, f) => { listener = f; } }, clearTimeout: (t) => { timers = timers.filter((x) => x !== t); },
         setTimeout: (f, ms) => { const t = [now + ms, f]; timers.push(t); return t; } };
       vm.runInNewContext(source.slice(start, end), box);
-      return box.A;
+      return Object.assign(box.A, { box });
     };
     const old = new V(60), fresh = new V(60 + ahead), a = page(old), b = page(fresh);
     old.paused = stopped;
     const pass = (ms) => { const until = now + ms; for (; now < until; now++) for (const t of timers.filter((x) => x[0] <= now)) { timers.splice(timers.indexOf(t), 1); t[1](); } };
     let took = 0;
     for (let wait; (wait = b.meet(a.where())) > 0; took += wait) { assert.ok(took < 9000, 'comes to an end'); if (undo && took < 500) { pass(5); fresh.playbackRate = rate; } pass(wait); }
-    return { apart: Math.abs(fresh.currentTime - old.currentTime), fresh, took, meet: b.meet, a, pass, listener };
+    return { apart: Math.abs(fresh.currentTime - old.currentTime), fresh, took, meet: b.meet, box: b.box, a, pass, listener };
   };
   for (const ahead of [2.5, 4, 0.03, -0.1, -0.5, -6]) {
     const r = run(ahead);
@@ -3376,7 +3394,16 @@ test('the new player changes over where the old one is, whether it came early or
   assert.equal(fast.fresh.playbackRate, 2, 'the chosen speed comes back');
   const slow = run(-6, { seekMs: 2000 });
   assert.ok(slow.apart < 0.21 && slow.fresh.jumps === 2, 'the second jump knows how long one takes');
-  assert.equal(run(4, { stopped: true }).took, 0, 'nothing to wait for');
+  // The change of its window can stop the old one: the new one starts there, and nobody waits for a video that stands.
+  const stopped = run(4, { stopped: true });
+  assert.ok(stopped.took < 1500 && stopped.fresh.jumps === 1, 'took ' + stopped.took);
+  const paused = run(0);
+  paused.fresh.paused = true;
+  assert.ok(paused.meet(paused.a.where()) > 0, 'a new one that is paused for a moment is waited for');
+  paused.box.PAUSED = true;
+  assert.equal(paused.meet(paused.a.where()), 0, 'but not when the user paused it');
+  paused.box.PAUSED = false;
+  paused.fresh.paused = false;
   // The app never came back: the video does not stand still for good, and YouTube heard of nothing.
   const r = run(0);
   r.fresh.currentTime = r.a.where()[0] + 2;

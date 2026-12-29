@@ -1,12 +1,15 @@
 package com.aayoutube.app
 
 import android.os.Handler
+import android.os.SystemClock
 import android.view.ViewGroup
 import android.webkit.WebView
 
 internal object HandoverPolicy {
     /** The new page is given up on, not the user's patience: two players never sound longer than this. */
     const val MAX_MS = 10_000L
+    /** Also when the screen changes again meanwhile. */
+    const val LONGEST_MS = 20_000L
     /** A page needs about this long to play on another screen; the old one goes on meanwhile. */
     const val AHEAD_MS = 4_000L
     private const val LEAST_LEFT_MS = 20_000L
@@ -16,6 +19,9 @@ internal object HandoverPolicy {
         !s.buffering && !s.userPaused && !s.ended && !s.ad && !s.live && s.durMs - s.posMs >= LEAST_LEFT_MS
 
     fun startMs(s: Snap, overlap: Boolean): Long = if (overlap) s.posMs + (AHEAD_MS * s.rate).toLong() else s.posMs
+
+    /** How long the old player may go on for yet another new page. */
+    fun leftMs(sinceBegunMs: Long): Long = (LONGEST_MS - sinceBegunMs).coerceIn(0L, MAX_MS)
 
     fun arrived(s: Snap): Boolean = s.playing && !s.buffering && !s.ad
 
@@ -39,7 +45,11 @@ internal class RendererHandover(private val main: Handler, private val parking: 
     private val loud: () -> Unit) {
     private var outgoing: WebView? = null
     private val timeout = Runnable { giveUp() }
-    private var meeting = false
+    /** The new page that is on its way to the old one's place. */
+    private var meeting: WebView? = null
+    private var begunAt = 0L
+    private val heard = PositionClock()
+    private var heardState = Snap()
 
     /** Where the old one was when it had to stop before the new one was there. */
     var leftAtMs = 0L
@@ -51,45 +61,88 @@ internal class RendererHandover(private val main: Handler, private val parking: 
     var until = 0L
         private set
 
-    fun begin(old: WebView, id: String) {
+    /** Where the video is that is heard, not the new page, which can be seconds ahead; null without a handover. */
+    fun heardMs(): Long? = if (active) heard.positionMs(heardState, SystemClock.elapsedRealtime()) else null
+
+    private fun hears(s: Snap) {
+        heardState = s
+        heard.note(s, SystemClock.elapsedRealtime())
+    }
+
+    /** [state] is what the old one plays, with its position now. */
+    fun begin(old: WebView, state: Snap) {
         end("superseded")
         outgoing = old
-        leftId = id
+        leftId = state.id
         leftAtMs = 0L
-        until = System.currentTimeMillis() + HandoverPolicy.MAX_MS
+        begunAt = SystemClock.elapsedRealtime()
+        hears(state)
         // YouTube pauses when its window changes; this page has to go on for a few seconds only.
-        old.evaluateJavascript("window.__aay&&(window.__aay.loud(),window.__aay.setHold(true),window.__aay.transit(${HandoverPolicy.MAX_MS}))", null)
+        old.evaluateJavascript("window.__aay&&(window.__aay.loud(),window.__aay.setHold(true),window.__aay.transit(${HandoverPolicy.LONGEST_MS}))", null)
         parking.take(old)
-        main.postDelayed(timeout, HandoverPolicy.MAX_MS)
+        limit(HandoverPolicy.MAX_MS)
         AppLog.add("PLAY", "Handover: the old player goes on until the new one plays")
+    }
+
+    /** The screen changed again before the new page was heard: the old player goes on for the next one. */
+    fun goOnFor(id: String): Boolean {
+        if (!active || id != leftId) return false
+        val left = HandoverPolicy.leftMs(SystemClock.elapsedRealtime() - begunAt)
+        if (left <= 0L) return false
+        meeting = null
+        limit(left)
+        AppLog.add("PLAY", "Handover: another new player, the old one still goes on")
+        return true
+    }
+
+    private fun limit(ms: Long) {
+        // The page's own limit is only for the case that the app is gone: two players never sound together.
+        until = System.currentTimeMillis() + ms + 1_000L
+        main.removeCallbacks(timeout)
+        main.postDelayed(timeout, ms)
     }
 
     /** The new page plays, silently: bring it to where the old one is, then change over. */
     fun meet(new: WebView) {
-        if (outgoing == null || meeting) return
-        meeting = true
+        if (outgoing == null || meeting === new) return
+        meeting = new
         ask(new)
     }
 
     private fun ask(new: WebView) {
         val old = outgoing ?: return
+        if (meeting !== new) return
         old.evaluateJavascript(WHERE) { where ->
-            if (old === outgoing) new.evaluateJavascript("window.__aay&&window.__aay.meet?window.__aay.meet($where):0") { answer ->
-                if (old === outgoing) {
-                    val wait = answer?.toDoubleOrNull()?.toLong() ?: 0L
-                    if (wait > 0L) main.postDelayed({ ask(new) }, wait) else end("the new one plays at the same place")
+            if (old === outgoing && meeting === new) {
+                note(where)
+                new.evaluateJavascript("window.__aay&&window.__aay.meet?window.__aay.meet($where):0") { answer ->
+                    if (old === outgoing && meeting === new) {
+                        val wait = answer?.toDoubleOrNull()?.toLong() ?: 0L
+                        if (wait > 0L) main.postDelayed({ ask(new) }, wait) else end("the new one plays at the same place")
+                    }
                 }
             }
         }
     }
 
+    private fun note(where: String?) {
+        runCatching {
+            val at = org.json.JSONArray(where)
+            hears(heardState.copy(posMs = (at.getDouble(0) * 1000).toLong(), rate = at.getDouble(2).toFloat(), playing = at.getInt(3) == 1))
+        }
+    }
+
     private fun giveUp() {
         val old = outgoing ?: return
-        main.postDelayed({ if (old === outgoing) end("timeout") }, 300L)
+        val stop = {
+            leftAtMs = heardMs() ?: 0L
+            end("timeout")
+        }
+        main.postDelayed({ if (old === outgoing) stop() }, 300L)
         old.evaluateJavascript(WHERE) { where ->
             if (old === outgoing) {
-                leftAtMs = runCatching { (org.json.JSONArray(where).getDouble(0) * 1000).toLong() }.getOrDefault(0L)
-                end("timeout")
+                note(where)
+                stop()
             }
         }
     }
@@ -97,7 +150,7 @@ internal class RendererHandover(private val main: Handler, private val parking: 
     fun end(why: String) {
         val old = outgoing ?: return
         outgoing = null
-        meeting = false
+        meeting = null
         until = 0L
         // First the new page asks Android for the sound, then the old one is gone.
         loud()

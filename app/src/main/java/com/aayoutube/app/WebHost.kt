@@ -899,7 +899,10 @@ object WebHost {
         val play = CarWindowPlaybackIntent.shouldAutoplay(state, playbackWanted,
             playingWhenCarLeft && now - carLeftAt < 8_000 &&
                 now - userPausedAt > 8_000)
-        val overlap = play && isWatch && HandoverPolicy.overlaps(reason, state)
+        // The page that is replaced may be a new one that was never heard: then the old player still goes on.
+        val goesOn = play && isWatch && handover.goOnFor(state.id)
+        if (!goesOn) handover.end("another screen")
+        val overlap = goesOn || play && isWatch && HandoverPolicy.overlaps(reason, state)
         val restored = if (isWatch && state.id.isNotBlank()) {
             uri!!.buildUpon().clearQuery().apply {
                 uri.queryParameterNames.filterNot { it == "t" || it == "start" || it == "aay" }.forEach { key ->
@@ -919,8 +922,8 @@ object WebHost {
         webGeneration++
         runCatching { scriptHandler?.remove() }
         scriptHandler = null
-        if (overlap) handover.begin(previous, state.id)
-        if (!overlap) {
+        if (overlap && !goesOn) handover.begin(previous, state)
+        else {
             (previous.parent as? ViewGroup)?.removeView(previous)
             previous.stopLoading()
             previous.destroy()
@@ -1098,14 +1101,17 @@ object WebHost {
     /** Player buttons for the car screen: play, pause, next, prev. */
     fun cmd(name: String) {
         if (sessionClearing && name != "pause") return
+        val heardMs = handover.heardMs()
+        val now = positionNow()
         if (name != "play") handover.end(name)
+        lateGeneration = -1
         if (name == "pause") nextVideo.end("paused") else nextVideo.leaveItToUser()
         if (name == "pause") {
             playbackWanted = false
             userPausedAt = SystemClock.elapsedRealtime()
             unexpectedPauseRecoveryUntil = 0L
             if (snapshot.value.id.isNotBlank())
-                publish(snapshot.value.copy(playing = false, buffering = false, userPaused = true, posMs = positionNow()))
+                publish(snapshot.value.copy(playing = false, buffering = false, userPaused = true, posMs = now))
         } else if (name == "play") {
             playbackWanted = true
             snapshot.value = snapshot.value.copy(userPaused = false)
@@ -1116,6 +1122,11 @@ object WebHost {
         if (userPlay && otherMediaHeldSince != 0L) endOtherMediaHold("user pressed Play")
         if (name == "play" && !snapshot.value.playing) unseenVideo.beforePlay()
         js(if (userPlay) "window.__aay&&window.__aay.cmd('play','user')" else "window.__aay&&window.__aay.cmd('$name')")
+        if (name == "pause") {
+            // The new player can be seconds ahead of the one that was heard.
+            if (heardMs != null) cmd("seek", (heardMs / 1000.0).toString())
+            pauseLate(webGeneration, now)
+        }
         if (name in setOf("play", "pause", "next", "prev")) PhoneMirror.onExplicitTransport()
     }
 
@@ -1157,7 +1168,22 @@ object WebHost {
 
     private val positions = PositionClock()
     /** Where the video is, also between two reports of a hidden page. */
-    internal fun positionNow(s: Snap = snapshot.value): Long = positions.positionMs(s, SystemClock.elapsedRealtime())
+    internal fun positionNow(s: Snap = snapshot.value): Long = handover.heardMs()?.takeIf { s.id == handover.leftId }
+        ?: positions.positionMs(s, SystemClock.elapsedRealtime())
+
+    /** Pause was pressed before the new page was there: it gets it, and its place, with its first report. */
+    private var lateGeneration = -1
+    private var lateUntil = 0L
+    private var latePosMs = 0L
+    private fun pauseLate(generation: Int, posMs: Long) {
+        web?.evaluateJavascript("!!window.__aay") { there ->
+            if (there != "true" && generation == webGeneration && !playbackWanted) {
+                lateGeneration = generation
+                lateUntil = SystemClock.elapsedRealtime() + 15_000L
+                latePosMs = posMs
+            }
+        }
+    }
 
     /** Seek the single shared player (phone remote, car, media session). */
     fun seekTo(positionMs: Long) {
@@ -1165,8 +1191,9 @@ object WebHost {
         val s = snapshot.value
         if (s.id.isBlank() || s.live || s.durMs <= 0L) return
         val target = positionMs.coerceIn(0L, s.durMs)
-        cmd("seek", (target / 1000.0).toString())
+        handover.end("seek") // or the new player would go back to where the old one is
         handover.leftAtMs = 0L
+        cmd("seek", (target / 1000.0).toString())
         snapshot.value = s.copy(posMs = target)
         PhoneMirror.onExplicitTransport()
     }
@@ -2093,6 +2120,14 @@ object WebHost {
                 s.id.isNotBlank() && qualityReloadMs > 0L)
                 SystemClock.elapsedRealtime() + qualityReloadMs else 0L
             positions.note(s, SystemClock.elapsedRealtime())
+            if (lateGeneration == generation && s.id.isNotBlank() && !playbackWanted && SystemClock.elapsedRealtime() < lateUntil) {
+                lateGeneration = -1
+                AppLog.add("PLAY", "Pause was pressed before this page was there: it gets it now")
+                val posMs = latePosMs
+                cmd("pause")
+                cmd("seek", (posMs / 1000.0).toString())
+                return@post
+            }
             publish(s)
             if (HandoverPolicy.arrived(s)) {
                 if (handover.active) web?.let { handover.meet(it) }

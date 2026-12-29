@@ -27,6 +27,13 @@ class HandoverPolicyTest {
         assertEquals(60_000, HandoverPolicy.startMs(heard, false))
     }
 
+    @Test fun theOldPlayerGoesOnForASecondNewPageButNotForEver() {
+        assertEquals(HandoverPolicy.MAX_MS, HandoverPolicy.leftMs(2_000))
+        assertEquals(5_000, HandoverPolicy.leftMs(15_000))
+        assertEquals(0, HandoverPolicy.leftMs(20_000))
+        assertEquals(0, HandoverPolicy.leftMs(60_000))
+    }
+
     @Test fun aPageThatCameTooLateGoesOnWhereTheOldOneStopped() {
         assertEquals(70_000L, HandoverPolicy.catchUpMs(heard.copy(posMs = 64_000), heard.id, 70_000))
         assertEquals("near enough", null, HandoverPolicy.catchUpMs(heard.copy(posMs = 69_500), heard.id, 70_000))

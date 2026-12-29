@@ -389,6 +389,33 @@ def back_to_the_phone():
     time.sleep(15)
 
 
+def twice_quickly():
+    """To the other screen and back before the first new page plays."""
+    show_on(SCREEN[0])
+    time.sleep(0.5)
+    show_on(0)
+    time.sleep(18)
+
+
+def pause_after_move():
+    """Pause while the player changes over: it stays paused, and goes on from where it was heard."""
+    show_on(SCREEN[0])
+    shell("cmd media_session dispatch pause")
+    time.sleep(8)
+    if shown() != 2:
+        PROBLEMS.append(f"Pause right after a move is lost: {shown()}")
+    shell("cmd media_session dispatch play")
+    time.sleep(8)
+
+
+def forward_after_move():
+    """A skip while the player changes over is kept."""
+    show_on(0)
+    time.sleep(1)
+    shell("cmd media_session dispatch fast-forward")
+    time.sleep(15)
+
+
 def swiped_away():
     """The app's window is gone for good, as after Video to Music in the car. Only its service goes on."""
     home()
@@ -404,6 +431,7 @@ def swiped_away():
 SCREEN = []
 GROUPS = {
     "display": [nothing, to_the_other_screen, back_to_the_phone, swiped_away, return_from_home, nothing],
+    "moves": [nothing, twice_quickly, pause_after_move, forward_after_move],
     "fast": [nothing, small_player, look_at_picture, fast_windows, long_small, fast_floating],
     "apps": [nothing, use_other_apps, return_from_home, use_other_apps, unseen_screen_off, return_unlocked],
     "screen": [nothing, screen_off, screen_on_locked, unlock, quick_screen, other_app, off_behind_other_app],
@@ -604,7 +632,7 @@ def use(label, apk):
     for name, steps in GROUPS.items():
         if os.environ.get("SOUND") in GROUPS and os.environ["SOUND"] != name:
             continue
-        if name == "display":
+        if name in ("display", "moves"):
             SCREEN[:] = [second_display()]
         if name == "ends":
             result.update(ends(label))
@@ -633,7 +661,7 @@ def use(label, apk):
             print(f"  {label:8} {title:32} {shown}", flush=True)
             if None not in (at, then, gaps) and "next" not in step.__name__:
                 # Behind the clock by the silence is no loss: the video waited. The rest was skipped or heard twice.
-                off = (round(then - at + sum(g[1] for g in gaps)) + 5_000_000) % 10_000_000 - 5_000_000  # that clock starts anew
+                off = (round(then - at + sum(g[1] for g in gaps)) - (30_000 if step is forward_after_move else 0) + 5_000_000) % 10_000_000 - 5_000_000  # that clock starts anew
                 print(f"  {label:8} {title:32} {'skipped' if off > 0 else 'repeated'} {abs(off)} ms", flush=True)
                 if label == "after" and abs(off) > 500:
                     PROBLEMS.append(f"{title}: {'skipped' if off > 0 else 'repeated'} {abs(off)} ms")

@@ -286,8 +286,17 @@
   /** Answers after how many ms to ask again; 0: change over now. */
   A.meet = function (old) {
     var v = getVideo();
-    if (!v || !old || !old[3] || v.paused || v.ended) { standStill(null); return 0; }
-    if (v.seeking || v.readyState < 3) return 120;
+    if (!v || !old || v.ended || PAUSED || bgWatch.explicitPause) { standStill(null); return 0; }
+    if (v.seeking || v.readyState < 3 || v.paused) return 120;
+    if (!old[3]) {
+      // The old one is silent already, stopped by the change of its window: go on from there.
+      standStill(null);
+      if (jumps >= 2 || Math.abs(v.currentTime - old[0]) < 0.3) return 0;
+      jumps++;
+      jumpAt = Date.now();
+      v.currentTime = old[0];
+      return 150;
+    }
     var rate = old[2], there = old[0] + (Date.now() - old[1]) / 1000 * rate;
     var ahead = (v.currentTime - there) / rate * 1000;
     // Asked again soon: whoever sets the speed meanwhile (YouTube, a setting) must not end the waiting.
@@ -1624,7 +1633,7 @@
       ad: isAd(),
       pos: v.currentTime || 0,
       dur: isFinite(d) ? d : 0,
-      rate: v.playbackRate || 1,
+      rate: standsStill(v) ? still.rate : v.playbackRate || 1,
       next: !!H.nexttrack,
       prev: !!H.previoustrack,
       qualityReloadMs: qualityReloadRemaining(v)
@@ -2228,6 +2237,9 @@
     var p = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
     var id = urlId();
     var known = id && id === net.lastId ? net.lastPos : 0;
+    // The app knows only the last report, which is ten seconds old on a hidden page; the page noted the rest.
+    var noted = qualityState.id && qualityState.id === qualityVideoId() ? qualityState.position : 0;
+    if (posSec > 0 && noted > posSec && noted - posSec < 15) posSec = noted;
     var start = Math.max(0, Math.floor(posSec > 0 ? posSec : (known || (v && v.currentTime) || 0)));
     net.recoveredAt = Date.now();
     bgWatch.attempts = 0; bgWatch.lastAttemptAt = 0; bgWatch.wanted = true; bgWatch.held = false;
