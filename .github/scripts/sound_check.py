@@ -19,26 +19,60 @@ import standin
 from emulator import OUT, CheckFailed, adb, become_root, install, screenshot, shell
 from power_check import PACKAGE, URL, on_screen, playing, start_video, tap
 
-RATE = 44100
+RATE = 48000
 FRAME = 4  # 16 bits, two channels
 STEP = RATE // 200  # 5 ms
 HEARD_MS = 20
-SOUND = os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "sound.wav")
+SERVER = os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "scrcpy-server")
 
 
-def emulator_command(line):
-    with socket.create_connection(("127.0.0.1", 4446), timeout=10) as monitor:
-        time.sleep(0.3)
-        monitor.sendall((line + "\n").encode())
-        time.sleep(0.7)
-        return monitor.recv(65536).decode(errors="replace")
+class Listener(threading.Thread):
+    """Everything Android plays, as it arrives from scrcpy's server."""
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.data, self.stalls, self.lock = bytearray(), [], threading.Lock()
+        adb("push", SERVER, "/data/local/tmp/scrcpy-server.jar")
+        adb("forward", "tcp:27183", "localabstract:scrcpy")
+        self.log = open(os.path.join(OUT, "scrcpy.txt"), "w+")
+        self.server = subprocess.Popen(
+            ["adb", "shell", "CLASSPATH=/data/local/tmp/scrcpy-server.jar app_process / com.genymobile.scrcpy.Server 3.3.4"
+             " tunnel_forward=true video=false control=false audio_source=output audio_codec=raw raw_stream=true"
+             " cleanup=false"], stdout=self.log, stderr=subprocess.STDOUT)
+        for _ in range(40):
+            self.socket = socket.create_connection(("127.0.0.1", 27183))
+            self.socket.settimeout(2)
+            try:
+                first = self.socket.recv(65536)
+            except socket.timeout:
+                first = b""
+            if first:
+                self.data += first
+                break
+            self.socket.close()
+            time.sleep(0.5)
+        else:
+            self.log.seek(0)
+            raise CheckFailed("no sound arrives: " + self.log.read()[-1500:])
+        self.socket.settimeout(None)
+        self.start()
+
+    def run(self):
+        last = time.time()
+        while chunk := self.socket.recv(65536):
+            now = time.time()
+            with self.lock:
+                self.data += chunk
+                if now - last > 0.15:
+                    self.stalls.append((now, int((now - last) * 1000)))
+            last = now
 
 
 def silent_stretches(samples):
     """Stretches of 20 ms and more without the tone, as (second, milliseconds). None without any tone."""
     level = [math.sqrt(sum(s * s for s in samples[i:i + STEP]) / STEP) for i in range(0, len(samples) - STEP, STEP)]
     loud = sorted(level)[int(len(level) * 0.9)] if level else 0
-    if loud < 50:
+    if loud < 5:
         return None
     found, start = [], None
     for i, value in enumerate(level + [loud]):
@@ -52,46 +86,23 @@ def silent_stretches(samples):
 
 
 class Recording:
-    """The part of the emulator's sound file written from now on. The file stands still while nothing plays."""
+    """What is played from now on."""
 
     def __init__(self):
-        self.start = os.path.getsize(SOUND)
-        self.began = time.time()
-        self.stalls, self.on = [], True
-        self.watcher = threading.Thread(target=self.watch)
-        self.watcher.start()
-
-    def watch(self):
-        size, since = self.start, time.time()
-        while self.on:
-            time.sleep(0.01)
-            now = os.path.getsize(SOUND)
-            if now != size:
-                self.stalled(since)
-                size, since = now, time.time()
-        self.stalled(since)
-
-    def stalled(self, since):
-        ms = int((time.time() - since) * 1000)
-        if ms >= 150:
-            self.stalls.append((round(since - self.began, 1), ms))
+        self.began, self.start = time.time(), len(LISTENER.data) // FRAME * FRAME
 
     def gaps(self):
-        self.on = False
-        self.watcher.join()
         seconds = time.time() - self.began
-        with open(SOUND, "rb") as f:
-            f.seek(44 + (self.start - 44) // FRAME * FRAME if self.start > 44 else 44)
-            raw = f.read()
+        with LISTENER.lock:
+            raw = bytes(LISTENER.data[self.start:])
+            self.stalls = [(round(at - self.began, 1), ms) for at, ms in LISTENER.stalls if at > self.began]
         samples = array.array("h", raw[:len(raw) // FRAME * FRAME])[::2]
         self.missing = int((seconds - len(samples) / RATE) * 1000)
+        self.loudest = max(samples, default=0)
         return silent_stretches(samples)
 
 
 def explain_silence():
-    print(emulator_command("info capture"))
-    print(subprocess.run(f"ls -la {SOUND}; grep -iE 'audio|wav' $RUNNER_TEMP/emulator.log | head", shell=True,
-                         capture_output=True, text=True).stdout)
     print(shell("dumpsys audio | grep -iE 'STREAM_MUSIC' -A6 | head -12; dumpsys media.audio_flinger | grep -iE 'Output thread|Standby|frames written|write errors|HAL|Tracks' | head -40",
                 check=False))
 
@@ -272,7 +283,7 @@ def use(label, apk):
     install(apk, PACKAGE)
     standin.send_here(PACKAGE)
     shell(f"pm grant {PACKAGE} android.permission.POST_NOTIFICATIONS; settings put global hide_error_dialogs 1; "
-          "svc power stayon false; settings put system screen_off_timeout 1800000; media volume --stream 3 --set 15", check=False)
+          "svc power stayon false; settings put system screen_off_timeout 1800000; cmd media_session volume --stream 3 --set 15", check=False)
     result = {}
     for name, steps, settings in (("full", FIRST, {"autoPip": False}), ("floating", FLOATING, {"autoPip": True})):
         if os.environ.get("SOUND") in ("full", "floating") and os.environ["SOUND"] != name:
@@ -288,7 +299,7 @@ def use(label, apk):
                 title += " (2)"
             result[title] = gaps if gaps is None else gaps + recording.stalls
             shown = "no sound at all" if gaps is None else f"longest {max([g[1] for g in gaps], default=0)} ms  {gaps}"
-            shown += f"  file stood still {recording.stalls}, {recording.missing} ms less than the clock"
+            shown += f"  late {recording.stalls}, loudest {recording.loudest}, {recording.missing} ms less than the clock"
             print(f"  {label:8} {title:32} {shown}", flush=True)
             if gaps is None:
                 screenshot(f"{label}-silent-{step.__name__}")
@@ -305,7 +316,7 @@ if __name__ == "__main__":
     become_root()
     print(shell("dumpsys package com.google.android.webview | grep -m1 versionName; logcat -G 16M", check=False))
     standin.start()
-    print(emulator_command(f"wavcapture {SOUND} {RATE} 16 2"))
+    LISTENER = Listener()
     results, failure = {}, None
     for item in sys.argv[1:]:
         name, path = item.split("=", 1)

@@ -80,8 +80,7 @@ jobs:
           echo 'disk.dataPartition.size=4G' >> "$ANDROID_AVD_HOME/check.avd/config.ini"
           echo "$SDK/platform-tools" >> "$GITHUB_PATH"
           nohup "$SDK/emulator/emulator" -avd check -no-window -no-audio -no-boot-anim -no-snapshot \
-            -gpu swiftshader_indirect -memory 4096 -cores 4 \
-            -qemu -monitor tcp:127.0.0.1:4446,server,nowait > "$RUNNER_TEMP/emulator.log" 2>&1 &
+            -gpu swiftshader_indirect -memory 4096 -cores 4 > "$RUNNER_TEMP/emulator.log" 2>&1 &
           ready=0; missing=0
           for _ in $(seq 200); do
             # Gone three times in a row: right after the start it may not be listed yet.
@@ -105,7 +104,13 @@ jobs:
           command -v ffmpeg >/dev/null || { sudo apt-get update -q; sudo apt-get install -yq ffmpeg; } >/dev/null
           gh release download "$POWER" --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --output "$RUNNER_TEMP/before.apk"
           AFTER=(); [ ! -f "$RUNNER_TEMP/app.apk" ] || AFTER=("after=$RUNNER_TEMP/app.apk")
-          CHECK=power_check; [ -z "$SOUND" ] || [ "$SOUND" = false ] || CHECK=sound_check
+          CHECK=power_check
+          if [ -n "$SOUND" ] && [ "$SOUND" != false ]; then
+            CHECK=sound_check
+            # scrcpy's server sends the sound that Android plays.
+            curl -sfL --retry 3 -o "$RUNNER_TEMP/scrcpy-server" https://github.com/Genymobile/scrcpy/releases/download/v3.3.4/scrcpy-server-v3.3.4
+            echo "8588238c9a5a00aa542906b6ec7e6d5541d9ffb9b5d0f6e1bc0e365e2303079e  $RUNNER_TEMP/scrcpy-server" | sha256sum -c
+          fi
           python3 .github/scripts/$CHECK.py "before=$RUNNER_TEMP/before.apk" "${AFTER[@]}"
       - name: Keep screenshots and log
         if: always()
