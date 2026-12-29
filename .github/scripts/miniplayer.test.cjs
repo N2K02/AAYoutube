@@ -3116,6 +3116,15 @@ test('a page the browser believes hidden is shown to it before the watchdog play
   assert.equal(shownFirst, true);
 });
 
+test('with Keep watching off, YouTube may ask', () => {
+  const p = playerPage({ quality: true, cfg: { autoContinue: false } });
+  p.flush();
+  p.window._lact = 5;
+  p.advance(61000);
+  p.window.__aay.checkBackgroundPlayback();
+  assert.equal(p.window._lact, 5);
+});
+
 test('the question whether somebody is still watching is prevented, and answered if it comes', () => {
   const p = playerPage({ quality: true });
   const a = p.window.__aay;

@@ -42,7 +42,9 @@ class FeaturesPageContractTest {
         assertTrue(js.contains("if (CFG.hidePromos) css += CSS_PROMO"))
         assertTrue(js.contains("if (CFG.hideShorts) css += CSS_SHORTS"))
         assertTrue(js.contains("if (CFG.blockAds) css += CSS_ADS"))
-        assertTrue(js.contains("if (CFG.autoContinue === false) continue"))
+        // "Keep watching" off: the question is neither answered nor prevented.
+        for (function in listOf("function keepWatching() {", "function stillHere(v) {"))
+            assertTrue(js.substringAfter(function).trimStart().startsWith("if (BROWSE || CFG.autoContinue === false || PAUSED"))
     }
 
     @Test fun signOutOnlyAppearsWhenYouTubeConfirmedLogin() {
