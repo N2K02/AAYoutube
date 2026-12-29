@@ -79,12 +79,18 @@ class CarWindowOwnershipContractTest {
             .contains("carWindowId = null"))
         // Position and play intent survive the renderer swap.
         val recreate = host.substringAfter("private fun recreateRenderer(").substringBefore("fun logCarRenderProbe()")
-        assertTrue(recreate.contains("appendQueryParameter(\"t\", \"\${state.posMs / 1000}s\")"))
+        assertTrue(recreate.contains("appendQueryParameter(\"t\", \"\${HandoverPolicy.startMs(state, overlap) / 1000}s\")"))
         assertTrue(recreate.contains("appendQueryParameter(\"aay\", if (play) \"1\" else \"paused\")"))
         assertTrue(recreate.contains("CarWindowPlaybackIntent.shouldAutoplay(state, playbackWanted,"))
         assertTrue(recreate.contains("playingWhenCarLeft && now - carLeftAt < 8_000"))
         assertTrue(recreate.contains("now - userPausedAt > 8_000"))
         assertTrue(recreate.contains("previous.destroy()"))
+        // Another screen: the old player is heard until the new one plays, and never outlives a command.
+        assertTrue(recreate.contains("if (overlap) handover.begin(previous)"))
+        assertTrue(host.contains("if (handover.active && HandoverPolicy.arrived(s)) handover.end("))
+        assertTrue(host.contains("if (name != \"play\") handover.end(name)"))
+        assertTrue(host.substringAfter("fun release(preserveCarOwners").contains("handover.end(\"released\")"))
+        assertTrue("its own sound is no other app's", host.contains("fun otherMediaActive(): Boolean = !handover.active &&"))
     }
 
     @Test fun quitClearsCarHostOwnership() {

@@ -860,6 +860,8 @@ object WebHost {
 
     fun isActiveCarHost(token: String): Boolean = carHosts.isActive(token)
 
+    private val handover = RendererHandover(main)
+
     private fun recreateRenderer(context: Context, target: Int, reason: String) {
         val previous = web ?: return
         val state = snapshot.value
@@ -876,12 +878,13 @@ object WebHost {
         val play = CarWindowPlaybackIntent.shouldAutoplay(state, playbackWanted,
             playingWhenCarLeft && now - carLeftAt < 8_000 &&
                 now - userPausedAt > 8_000)
+        val overlap = play && isWatch && HandoverPolicy.overlaps(reason, state)
         val restored = if (isWatch && state.id.isNotBlank()) {
             uri!!.buildUpon().clearQuery().apply {
                 uri.queryParameterNames.filterNot { it == "t" || it == "start" || it == "aay" }.forEach { key ->
                     uri.getQueryParameters(key).forEach { value -> appendQueryParameter(key, value) }
                 }
-                if (state.posMs > 0) appendQueryParameter("t", "${state.posMs / 1000}s")
+                if (state.posMs > 0) appendQueryParameter("t", "${HandoverPolicy.startMs(state, overlap) / 1000}s")
                 appendQueryParameter("aay", if (play) "1" else "paused")
             }.build().toString()
         } else url
@@ -895,10 +898,14 @@ object WebHost {
         webGeneration++
         runCatching { scriptHandler?.remove() }
         scriptHandler = null
+        if (overlap) handover.begin(previous)
         (previous.parent as? ViewGroup)?.removeView(previous)
-        previous.stopLoading()
-        previous.destroy()
+        if (!overlap) {
+            previous.stopLoading()
+            previous.destroy()
+        }
         PerformanceMonitor.diagnostics.rendererReleases++
+        wrapper?.setBaseContext(app)
         wrapper = null
         webDisplayId = null
         frozen = false
@@ -1067,6 +1074,7 @@ object WebHost {
     /** Player buttons for the car screen: play, pause, next, prev. */
     fun cmd(name: String) {
         if (sessionClearing && name != "pause") return
+        if (name != "play") handover.end(name)
         if (name == "pause") {
             playbackWanted = false
             userPausedAt = SystemClock.elapsedRealtime()
@@ -1722,6 +1730,7 @@ object WebHost {
     /** Frees the WebView completely (nothing is playing and no screen is open). */
     fun release(preserveCarOwners: Boolean = false) {
         AppLog.add("POWER", "WebView released")
+        handover.end("released")
         // The phone's secondary player never outlives the engine it follows (Quit, idle shutdown).
         if (!preserveCarOwners) {
             if (!sessionCookiePending) {
@@ -1950,6 +1959,7 @@ object WebHost {
             AppLog.add("NAV", "Ignored unsafe direct WebView load")
             return
         }
+        handover.end("another page")
         noteSelectedLyricsRoute(runCatching { Uri.parse(url) }.getOrNull())
         val w = web
         if (w == null) {
@@ -2044,6 +2054,7 @@ object WebHost {
             qualityReloadUntil = if (!s.playing && !s.userPaused && !s.ended &&
                 s.id.isNotBlank() && qualityReloadMs > 0L)
                 SystemClock.elapsedRealtime() + qualityReloadMs else 0L
+            if (handover.active && HandoverPolicy.arrived(s)) handover.end("the new one plays")
             publish(s)
         }
     }
@@ -2240,7 +2251,7 @@ object WebHost {
     private var otherMediaCallbackPending = false
     private var otherMediaQuietFromCallback = false
 
-    internal fun otherMediaActive(): Boolean = runCatching {
+    internal fun otherMediaActive(): Boolean = !handover.active && runCatching {
         val am = app.getSystemService(android.media.AudioManager::class.java)
         OtherMediaHoldPolicy.othersActive(am.isMusicActive, am.mode)
     }.getOrDefault(false)

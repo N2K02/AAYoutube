@@ -341,7 +341,32 @@ def return_unlocked():
     time.sleep(8)
 
 
+def second_display():
+    """What Android Auto does: another screen, which needs a new page."""
+    shell("settings put global overlay_display_devices 1280x720/213; settings put global force_resizable_activities 1")
+    time.sleep(5)
+    ids = [int(i) for i in re.findall(r"mDisplayId=(\d+)", shell("dumpsys display"))]
+    return max(ids)
+
+
+def show_on(display):
+    shell(f"am start -W --display {display} -f 0x10008000 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n {PACKAGE}/.MainActivity")
+
+
+def to_the_other_screen():
+    show_on(SCREEN[0])
+    time.sleep(15)
+    print(shell("logcat -d | grep -E 'WebView created|Recreate Chromium|Handover' | tail -6", check=False))
+
+
+def back_to_the_phone():
+    show_on(0)
+    time.sleep(15)
+
+
+SCREEN = []
 GROUPS = {
+    "display": [nothing, to_the_other_screen, back_to_the_phone, to_the_other_screen, nothing],
     "fast": [nothing, small_player, fast_windows, long_small, fast_floating],
     "apps": [nothing, use_other_apps, return_from_home, use_other_apps, unseen_screen_off, return_unlocked],
     "screen": [nothing, screen_off, screen_on_locked, unlock, quick_screen, other_app, off_behind_other_app],
@@ -410,9 +435,9 @@ def others(label):
     # Pause and Play on the lock screen or the headset: nobody touches the hidden page itself.
     shell("log -t CHECK 'step pause and play'")
     recording = Recording()
-    key("MEDIA_PAUSE")
+    shell("cmd media_session dispatch pause")
     time.sleep(5)
-    key("MEDIA_PLAY")
+    shell("cmd media_session dispatch play")
     time.sleep(12)
     gaps = recording.gaps()
     result["pause for 5 s"] = gaps
@@ -452,6 +477,8 @@ def use(label, apk):
     for name, steps in GROUPS.items():
         if os.environ.get("SOUND") in GROUPS and os.environ["SOUND"] != name:
             continue
+        if name == "display":
+            SCREEN[:] = [second_display()]
         begin(autoPip=name in ("floating", "fast"))
         for step in steps:
             shell(f"log -t CHECK 'step {step.__name__}'")
