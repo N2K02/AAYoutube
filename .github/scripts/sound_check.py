@@ -315,6 +315,8 @@ def use(label, apk):
 if __name__ == "__main__":
     become_root()
     print(shell("dumpsys package com.google.android.webview | grep -m1 versionName; logcat -G 16M", check=False))
+    # A small picture: decoding a big one keeps this machine too busy to play sound without gaps.
+    standin.SIZE, standin.FPS, standin.RATE = "426x240", 10, "100k"
     standin.start()
     LISTENER = Listener()
     results, failure = {}, None

@@ -20,6 +20,7 @@ PORT = 8443
 NAMES = ["youtube.com", "*.youtube.com", "google.com", "*.google.com", "*.googlevideo.com", "*.ytimg.com",
          "*.ggpht.com", "*.googleapis.com", "*.gstatic.com", "*.doubleclick.net", "lrclib.net"]
 SECONDS = 1500
+SIZE, FPS, RATE = "1280x720", 30, "1500k"
 
 
 def run(*args):
@@ -88,13 +89,13 @@ def start():
     at = lambda name: os.path.join(work, name)
     make = []
     for name, source, codec in (
-            ("hd720", "testsrc2=size=1280x720:rate=30", ["-b:v", "1500k"]),
-            ("tiny", "testsrc2=size=256x144:rate=30", ["-b:v", "90k"]),
+            ("hd720", f"testsrc2=size={SIZE}:rate={FPS}", ["-b:v", RATE]),
+            ("tiny", f"testsrc2=size=256x144:rate={FPS}", ["-b:v", "90k"]),
             ("audio", "sine=frequency=330", ["-c:a", "aac", "-b:a", "64k"])):
         os.mkdir(at(name))
         if name != "audio":
             codec = ["-c:v", "libx264", "-preset", "ultrafast", "-profile:v", "baseline", "-level", "3.1",
-                     "-pix_fmt", "yuv420p", "-g", "150", "-keyint_min", "150", "-sc_threshold", "0", *codec]
+                     "-pix_fmt", "yuv420p", "-g", str(5 * FPS), "-keyint_min", str(5 * FPS), "-sc_threshold", "0", *codec]
         make.append((name, subprocess.Popen(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", source, "-t", str(SECONDS), *codec,
             "-f", "dash", "-seg_duration", "5", "-init_seg_name", "init.m4s", "-media_seg_name", "$Number$.m4s",
             os.path.join(at(name), "x.mpd")])))
