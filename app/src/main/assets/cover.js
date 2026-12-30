@@ -400,6 +400,12 @@
       if (buffered.start(i) <= v.currentTime + 0.1 && buffered.end(i) > v.currentTime) return buffered.end(i) - v.currentTime;
     return 0;
   }
+  /** The copy needs the sound alone, of which there is often more than of a large picture. */
+  function soundAhead(v, tape) {
+    var most = ahead(v, v.buffered);
+    guarded(function () { most = Math.max(most, ahead(v, tape.buffer.buffered)); }); // throws once the stream is gone
+    return most;
+  }
   function traced(m) { return m && m.trace.length ? ' (' + m.trace.join('/') + ')' : ''; }
   function log(text) { console.log('[aay] sound cover: ' + text); }
   function tapeOf(v) { return v && (bySrc.get(v.currentSrc) || bySrc.get(v.src)); }
@@ -413,6 +419,7 @@
     c = null;
     clearInterval(was.timer);
     if (was.shield) was.shield.end();
+    var heard = was.audio.currentTime;
     var end = function () {
       var v = was.player();
       if (was.phase === 'done' && v) log('a moment later ' + was.held + '/' + Math.round((v.currentTime - was.audio.currentTime) * 1000) + ' ms apart');
@@ -422,7 +429,7 @@
     // It was heard until now: what is left of it in Android's buffer must not come on top of the player.
     if (was.phase !== 'loading' && !was.audio.paused) { volume.set.call(was.audio, QUIET); setTimeout(end, EMPTY_MS); } else end();
     log(why);
-    guarded(function () { was.done(how && was.phase !== 'loading' ? how : was.phase); });
+    guarded(function () { was.done(how && was.phase !== 'loading' ? how : was.phase, heard); });
   }
 
   /** The player's element can be replaced by a new one meanwhile, which must not be heard either. */
@@ -452,7 +459,9 @@
 
   function tick() {
     var now = performance.now(), v = c.player(), a = c.audio;
-    if (now - c.began > LONGEST_MS) return drop('took too long');
+    // While the player has nothing to play yet, the copy is heard for as long as it lasts.
+    if (c.phase === 'covering' && (!v || v.readyState < 3)) c.since = now;
+    if (now - c.since > LONGEST_MS) return drop('took too long');
     if (!c.same()) return drop('another video');
     if (c.phase === 'loading') {
       if (now - c.began > READY_MS) return drop('the copy was not ready, nothing changed' + traced(c.meeting));
@@ -522,26 +531,27 @@
   }, true);
 
   window.__aayCover = {
-    /** Can the sound of this video be covered now? '' or why not. */
-    ready: function (v) {
+    /** Can the sound of this video be covered now? '' or why not. [need]: that many seconds loaded are enough. */
+    ready: function (v, need) {
       if (c) return 'busy';
       if (!v || v.paused || v.ended || v.seeking || v.readyState < 3) return 'not playing';
       var tape = tapeOf(v);
       if (!tape) return 'no copy';
       if (!tape.playable().length) return 'copy empty';
-      if (ahead(v, v.buffered) < NEED_S) return 'little loaded';
+      if (soundAhead(v, tape) < (need || NEED_S)) return 'little loaded';
       return '';
     },
     /** Plays the copy, then calls [change], which makes the player load another stream. [done] hears how it ended:
-     *  'done', 'stopped' by stop(), 'covering' if the change was made but not hidden to its end, or 'loading' if nothing changed.
+     *  'done', 'stopped' by stop(), 'covering' if the change was made but not hidden to its end, or 'loading' if nothing changed,
+     *  and how far the copy was heard.
      *  [same] says whether it is still the same video. Where the stream stays and something else interrupts the
      *  player, [wait] is true until that is over. */
-    start: function (player, change, done, same, wait) {
-      var v = player(), why = this.ready(v);
+    start: function (player, change, done, same, wait, need) {
+      var v = player(), why = this.ready(v, need);
       if (why) return why;
       var units = tapeOf(v).playable(), source = new MS(), audio = document.createElement('audio');
       c = { player: player, first: v, change: change, done: done || function () {}, same: same || function () { return true; }, wait: wait, audio: audio, phase: 'loading',
-        began: performance.now(), speed: rate.get.call(v), url: createUrl.call(URL, source) };
+        began: performance.now(), since: performance.now(), speed: rate.get.call(v), url: createUrl.call(URL, source) };
       var mine = c;
       audio.preservesPitch = true;
       volume.set.call(audio, QUIET);
@@ -552,7 +562,7 @@
           var next = function () {
             if (c !== mine || source.readyState !== 'open') return;
             if (i >= units.length) {
-              if (ahead(v, buffer.buffered) < NEED_S / 2) return drop('the copy is too short, nothing changed');
+              if (ahead(v, buffer.buffered) < (need || NEED_S) / 2) return drop('the copy is too short, nothing changed');
               units = []; // the browser has them now
               audio.currentTime = v.currentTime + 0.15;
               rate.set.call(audio, mine.speed);
