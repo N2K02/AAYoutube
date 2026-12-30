@@ -236,7 +236,7 @@ def with_car(label):
     def report(title, wanted, seen):
         result[title] = seen
         print(f"  {label:8} {title:34} {seen}", flush=True)
-        print("    " + shell("logcat -d | grep -E 'AAYouTube-(MIRROR|VIEW|CAR|SURFACE|CRASH|FOCUS|PLAYBACK)' | grep -v HISTORY | cut -c7-200 | tail -30", check=False).strip().replace("\n", "\n    "), flush=True)
+        print("    " + shell("logcat -d | grep -E 'AAYouTube-(MIRROR|VIEW|CAR|SURFACE|CRASH|FOCUS|PLAYBACK)' | grep -v HISTORY | cut -c7-200 | tail -60", check=False).strip().replace("\n", "\n    "), flush=True)
         if label == "after" and seen != wanted:
             PROBLEMS.append(f"{title}: {seen}, not {wanted}")
 
@@ -244,13 +244,21 @@ def with_car(label):
         return bool(re.search(r"playing=true buffering=false", (shell("logcat -d -s AAYouTube-PLAY", check=False).splitlines() or [""])[-1])) or \
             bool(re.search(rf"package={PACKAGE}\b.*?state=PlaybackState \{{state=(?:\w+\()?3", shell("dumpsys media_session"), re.S))
 
+    shell("logcat -c", check=False)
     home()
     time.sleep(4)
+    for _ in range(6):  # a slow machine
+        if window():
+            break
+        time.sleep(1)
     report("home without the car", {"window": True}, {"window": bool(window())})
-    shell("logcat -c", check=False)
     recording = sound_check.Recording()
     times, frames = film(lambda: car(True), 16)
-    print(f"    silences while the car takes over, [second, ms]: {recording.gaps()}", flush=True)
+    gaps = recording.gaps()
+    print(f"    silences while the car takes over, [second, ms]: {gaps}", flush=True)
+    if any(ms > 500 for _, ms in gaps):
+        PROBLEMS.append(f"the car connects: silent for {max(ms for _, ms in gaps)} ms")
+        print("    " + shell("logcat -d | grep -E 'AAYouTube|AudioTrack|AudioFlinger' | grep -v 'HISTORY\\|MIRROR' | cut -c7-240 | head -230", check=False).strip().replace("\n", "\n    "), flush=True)
     cut = [i for i in range(len(frames)) if i % max(1, len(frames) // 24) == 0][:30]
     sheet(f"{label}-the-car-connects", [times[i] for i in cut], frames[cut], 0, span=20)
     report("the car connects", {"window": False, "plays": True}, {"window": bool(window()), "plays": heard()})
@@ -324,7 +332,7 @@ def car_film(label):
     if kinds[-1] != "other":
         PROBLEMS.append(f"the car starts: no video at the end, {kinds}")
     first = next((c[0] for c in changes if c[1] == "still"), 0)
-    if first - (seen[0][0] if seen else 0) > 400:
+    if first - (seen[0][0] if seen else 0) > 1500:  # the slow emulator took up to 1.1 s to draw the window at all
         PROBLEMS.append(f"the car starts: black for {first - seen[0][0]} ms")
 
 
@@ -418,6 +426,12 @@ if __name__ == "__main__":
             failure = error
             print(f"{name}: {error}")
             print(shell("logcat -d | grep -E 'AAYouTube|chromium' | tail -80", check=False, timeout=60))
+        except subprocess.TimeoutExpired as error:
+            # Android itself hangs: which change of windows does it wait for?
+            print(f"PROBLEM Android hangs: {error}", flush=True)
+            print(shell("logcat -d -b all | grep -aE 'WindowManager|ShellTransitions|PipTransition|PipTask|wm_|Transition|ANR|AAYouTube-(VIEW|CAR)' | grep -v HISTORY | cut -c1-230 | tail -150", check=False, timeout=60))
+            print(shell("dumpsys window transitions | head -60; dumpsys activity activities | grep -E 'com.aayoutube|mResumed|Pinned|pinned' | head -30", check=False, timeout=60), flush=True)
+            raise
     print("RESULT " + json.dumps(results))
     if os.environ.get("ONLY") == "swipes":
         sys.exit()

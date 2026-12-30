@@ -268,9 +268,13 @@
   /* The change-over between two players: the old one says where it is, the new one meets it there. Both are on
    * this phone, so they read the same clock. Standing still is a speed of 0: unlike a pause it makes YouTube
    * stop nothing, and it need not know. */
+  var dryAt = 0, DRY_MS = 400;
   A.where = function () {
     var v = getVideo();
-    return v ? [v.currentTime, Date.now(), v.playbackRate || 1, v.paused || v.ended ? 0 : 1] : null;
+    if (!v) return null;
+    var now = Date.now(), dry = !v.paused && !v.ended && !v.seeking && v.readyState < 3;
+    dryAt = dry ? dryAt || now : 0;
+    return [v.currentTime, now, v.playbackRate || 1, v.paused || v.ended ? 0 : 1, dry && now - dryAt >= DRY_MS ? 1 : 0];
   };
   /** For the still picture over a new page in the car, CarStart.kt: is the video to be seen, and in its own quality? */
   A.shows = function () {
@@ -313,8 +317,17 @@
     var v = getVideo();
     if (!v || !old || v.ended || PAUSED || bgWatch.explicitPause) { standStill(null); return 0; }
     if (v.seeking || v.readyState < 3 || v.paused) { stalledAt = Date.now(); return 120; }
-    if (old[3] && unsettled(v)) { if (still) standStill(v, 300); return 150; }
-    if (!old[3]) {
+    // The old one has run dry: nobody hears it, though it is not paused. The new one goes on from about there; it waited
+    // for the old one until that had loaded again, 3.5 s of silence on an emulator.
+    if (old[4]) {
+      standStill(null);
+      if (v.currentTime - old[0] > -0.3 && v.currentTime - old[0] < 5) {
+        console.log('[aay] the old player has run dry, the new one goes on ' + Math.round((v.currentTime - old[0]) * 1000) + ' ms further');
+        return 0;
+      }
+    }
+    if (old[3] && !old[4] && unsettled(v)) { if (still) standStill(v, 300); return 150; }
+    if (!old[3] || old[4]) {
       // The old one is silent already, stopped by the change of its window: go on from there.
       standStill(null);
       if (jumps >= 2 || Math.abs(v.currentTime - old[0]) < 0.3) return 0;
