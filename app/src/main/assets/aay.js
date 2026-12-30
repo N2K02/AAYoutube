@@ -3854,16 +3854,17 @@
     var activeVideo = getVideo();
     if (now !== true && heard(activeVideo, qualityId) && !blackInSmallWindow(p)) {
       if ((small || wasSmall) && changeCovered(key, chosen)) return;
-      // Restoring picture on return: when cover can't bridge the switch back, force it rather
-      // than staying at 144p. A brief audio reload is better than no picture.
+      // When exiting song mode and cover can't bridge the switch, the sound must not be cut.
+      // The YouTube quality storage is updated so the next video starts at the preferred quality.
+      // The current video keeps playing at its quality until it pauses or ends.
       if (wasSmall && !small) {
-        console.log('[aay] restoring picture quality without cover (cover not ready)');
-        now = true; // fall through to the direct quality change below
+        songStore(); // YouTube storage updated for the next video
+        if (qualityWaits !== key) console.log('[aay] quality ' + chosen + ' waits (cover not ready, next video starts at preferred quality)');
       } else {
         if (qualityWaits !== key) console.log('[aay] quality ' + chosen + ' waits for a pause or the next video');
-        qualityWaits = key;
-        return;
       }
+      qualityWaits = key;
+      return;
     }
     qualityWaits = '';
     // Any automatic tier change on a playing video swaps YouTube's source: the brief pause and

@@ -64,10 +64,10 @@ class SmartSongModeContractTest {
         assertTrue("pendingBytes is checked in push", cover.contains("pendingBytes() > MAX_PENDING"))
     }
 
-    @Test fun pictureRestoredWithoutCoverOnReturn() {
+    @Test fun pictureRestoredOnNextVideoWhenCoverNotReady() {
         val aay = src("assets/aay.js")
-        assertTrue("forced picture restoration fallback",
-            aay.contains("restoring picture quality without cover"))
+        assertTrue("quality waits and next video gets preferred quality",
+            aay.contains("cover not ready, next video starts at preferred quality"))
     }
 
     @Test fun lifecycleCleanupOnRendererRelease() {
