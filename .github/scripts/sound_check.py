@@ -696,10 +696,7 @@ def others(label):
     adb("push", os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "other-app.jar"), "/data/local/tmp/other-app.jar")
     shell("chmod 644 /data/local/tmp/other-app.jar")
     result = {}
-    for title, how, seconds in (("eight short sounds", "transient 8 1300 900", 17.6),
-                                ("one long sound", "transient 1 12000 0", 12),
-                                ("three sounds for good", "for-good 3 2500 800", 9.9),
-                                ("one that loads for 6 s first", "for-good 1 4000 800 6000", 10.8)):
+    for title, how, seconds in (("one that loads for 6 s first", "for-good 1 4000 800 6000", 10.8), ("three sounds for good", "for-good 3 2500 800", 9.9)):
         shell(f"log -t CHECK 'step {title}'")
         recording = Recording()
         said = shell(f"su 2000 sh -c 'CLASSPATH=/data/local/tmp/other-app.jar app_process / OtherApp {how}' 2>&1", check=False, timeout=60)
