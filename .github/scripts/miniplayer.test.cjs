@@ -875,6 +875,20 @@ test('Previous restarts current video after five seconds without changing tracks
   assert.equal(p.previousVideoCalls, 0);
 });
 
+test('Previous on the first video starts it again when nothing comes before it', () => {
+  const p = playerPage({ skipPlayer: true });
+  p.video.currentTime = 3;
+  p.window.__aay.cmd('prev');
+  assert.equal(p.previousVideoCalls, 1, 'YouTube is asked first');
+  p.flush();
+  assert.equal(p.video.currentTime, 0);
+  const q = playerPage({ skipPlayer: true });
+  q.video.currentTime = 3;
+  q.window.__aay.cmd('next');
+  q.flush();
+  assert.equal(q.video.currentTime, 3, 'Next at the end never starts the video again');
+});
+
 test('car surface tap seeks within visible progress bar but ignores ordinary taps', () => {
   const p = playerPage({ car: true });
   const start = (x, y, target = p.seekBar) =>
@@ -2290,6 +2304,11 @@ test('diagnostics separate a silent clock stall from buffering and read displaye
   p.runIntervals();
   assert.equal(p.perfReports.at(-1).clockStallMs, 0);
   assert.equal(p.perfReports.at(-1).displayed, 600, 'compositor-presented frames between readings');
+  // The next video begins at 0 again: a smaller time is no stall.
+  p.video.currentTime = 3;
+  p.advance(31000);
+  p.runIntervals();
+  assert.equal(p.perfReports.at(-1).clockStallMs, 0);
   // Buffering: readyState < 3 is buffering, never a clock stall.
   p.video.readyState = 2;
   p.video.trigger('waiting');
@@ -2298,7 +2317,7 @@ test('diagnostics separate a silent clock stall from buffering and read displaye
   const buffering = p.perfReports.at(-1);
   assert.equal(buffering.clockStallMs, 0);
   assert.ok(buffering.bufferMs >= 30000);
-  assert.ok(rvfc <= 4, 'one frame callback per window, never per frame');
+  assert.ok(rvfc <= 5, 'one frame callback per window, never per frame');
 });
 
 test('at most one outstanding frame callback; a new video element cancels and invalidates it', () => {

@@ -2521,8 +2521,9 @@
       // still did not move is a silent clock stall, not buffering.
       var ct = v && isFinite(v.currentTime) ? v.currentTime : -1;
       var clockStallMs = 0;
+      // Another video, or this one from the start again, has a smaller time: that is no stall.
       if (playing && !v.seeking && v.readyState >= 3 && ct >= 0 && perf.lastClock >= 0 &&
-          perf.lastClockSrc === v && (ct - perf.lastClock) * 1000 < span * (v.playbackRate || 1) * 0.25)
+          same && ct >= perf.lastClock && (ct - perf.lastClock) * 1000 < span * (v.playbackRate || 1) * 0.25)
         clockStallMs = span;
       // Actually displayed frames: one requestVideoFrameCallback per window reads the compositor's
       // cumulative presentedFrames (no per-frame callback). -1 when unsupported or not rendered.
@@ -2677,7 +2678,12 @@
       if (button && !button.disabled && (!button.getAttribute || button.getAttribute('aria-disabled') !== 'true')) {
         button.click();
         console.log('[aay] ' + direction + ' fallback: button');
-      } else console.log('[aay] ' + direction + ' fallback unavailable');
+        return;
+      }
+      console.log('[aay] ' + direction + ' fallback unavailable');
+      // Nothing comes before this video: Previous starts it again instead of doing nothing.
+      var v = direction === 'next' ? null : getVideo();
+      if (v && !isAd() && isFinite(v.duration) && v.currentTime > 0) v.currentTime = 0;
     }
     if (player && typeof player[method] === 'function') {
       try {

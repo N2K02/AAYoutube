@@ -699,6 +699,9 @@ class PlaybackService : MediaBrowserServiceCompat() {
                         send(Msg.OPEN, Bundle().apply { putString("id", target) })
                     } else if (transportSkips.hasPending(now)) {
                         AppLog.add("MEDIA", "Previous: pending native queue boundary; awaiting playback")
+                    } else if (MusicQueueNavigation.isFirst(snapshot.id, queueGate.items())) {
+                        AppLog.add("MEDIA", "Previous: first of the queue, from the start again")
+                        send(Msg.SEEK, Bundle().apply { putLong("ms", 0L) })
                     } else {
                         AppLog.add("MEDIA", "Previous: YouTube player fallback")
                         send(Msg.PREV)
