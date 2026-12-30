@@ -133,7 +133,8 @@ def main(apk, map_apk):
     car(on=True)
     wait_for("a note on the phone", lambda: "Show your map" in shell("dumpsys notification --noredact", check=False), 30)
     expect(box(shot("asked")) is None, "no empty card while nothing is shared")
-    time.sleep(5)
+    open_map()  # the phone shows the same as it does later, so that only the card makes the difference
+    time.sleep(10)
     without, usual = processor()
 
     print("== one app is shared", flush=True)
