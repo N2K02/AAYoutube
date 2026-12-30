@@ -1,0 +1,29 @@
+name: Pip probe
+on:
+  push:
+    branches: ['probe-pip*']
+permissions:
+  contents: read
+concurrency:
+  group: pip-probe-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - env:
+          N2K02_PACKAGES_TOKEN: ${{ secrets.N2K02_PACKAGES_TOKEN }}
+        run: |
+          node --check app/src/main/assets/aay.js
+          node --test .github/scripts/miniplayer.test.cjs .github/scripts/cover.test.cjs .github/scripts/mirror.test.cjs | tail -12
+          yes | "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          chmod +x gradlew
+          ./gradlew --no-daemon testDebugUnitTest -PuseN2K02Libraries=true
