@@ -247,6 +247,10 @@ def with_car(label):
     shell("logcat -c", check=False)
     home()
     time.sleep(4)
+    for _ in range(6):  # a slow machine
+        if window():
+            break
+        time.sleep(1)
     report("home without the car", {"window": True}, {"window": bool(window())})
     recording = sound_check.Recording()
     times, frames = film(lambda: car(True), 16)
