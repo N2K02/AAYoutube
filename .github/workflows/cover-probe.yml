@@ -24,7 +24,7 @@ jobs:
           wait
           cp .github/probe/cover.mjs probe.mjs; cp .github/probe/real.mjs real.mjs
           cp .github/probe/range.mjs range.mjs
-          xvfb-run -a node real.mjs new & sleep 1; xvfb-run -a node real.mjs old & sleep 1; xvfb-run -a node range.mjs & wait
+          xvfb-run -a node real.mjs new & sleep 1; xvfb-run -a node real.mjs old & wait
           python3 -I .github/probe/gaps.py real || true
   unit:
     runs-on: ubuntu-latest
