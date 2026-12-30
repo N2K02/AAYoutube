@@ -464,8 +464,8 @@
   /** A second video to decode would delay the page's own while a window opens: only when it is needed soon. */
   Picture.prototype.prepare = function () {
     var p = this, units = this.units;
+    if (!units || this.image) return;
     this.units = null;
-    if (!units) return;
     var copy = document.createElement('video');
     copy.muted = true;
     copy.playsInline = true;
@@ -514,19 +514,18 @@
     this.place();
     calmly(true);
     this.shown = Date.now();
+    // Once for each picture of the copy, not for each of the screen's.
     var frame = function () {
-      if (!p.shown) return;
-      guarded(function () {
-        var copy = p.copy, at = p.clock();
-        if (p.image && Date.now() - p.shown > IMAGE_MS) p.image = null;
-        if (copy && !p.image && !copy.seeking && at > 0 && Math.abs(copy.currentTime - at) < LATE_S && p.draw(copy)) p.moves++;
-      });
-      (window.requestAnimationFrame || setTimeout)(frame, 33);
+      var copy = p.copy, at = p.clock();
+      if (!p.shown || !copy) return;
+      guarded(function () { if (!copy.seeking && at > 0 && Math.abs(copy.currentTime - at) < LATE_S && p.draw(copy)) p.moves++; });
+      if (copy.requestVideoFrameCallback) copy.requestVideoFrameCallback(frame); else setTimeout(frame, 40);
     };
     this.moves = 0;
     frame();
     this.timer = setInterval(function () {
       if (!p.same()) return p.end(); // another video: not under this one's picture
+      if (p.image && !p.leaving && Date.now() - p.shown > IMAGE_MS) { p.image = null; p.prepare(); frame(); }
       guarded(function () { p.place(); if (!p.leaving) p.follow(); });
       if (p.leaving) return p.fade();
       // The sound may still take seconds to change over. The picture need not wait for that.
