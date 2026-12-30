@@ -4059,7 +4059,7 @@ test('nothing arrives right after a covered change: it is loaded again while the
   const d = dryPage({ cover: fakeCover() }), { p, cover } = d;
   leave(p);
   assert.equal(cover.busy, true);
-  cover.at = 40; p.video.readyState = 0; p.video.currentTime = 0; p.video.src = 'blob:new';
+  cover.at = 40; d.runDry(); p.video.readyState = 0; p.video.currentTime = 0; p.video.src = 'blob:new';
   p.emitWindow('loadstart', { target: p.video });
   d.wait(10, () => { cover.at += 1; });
   assert.equal(d.loads.length, 1);
