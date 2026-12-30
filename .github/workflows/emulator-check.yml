@@ -19,7 +19,7 @@ on:
         required: false
         default: 'android-35'
       sound:
-        description: 'fast, apps, display, moves, screen, home, next, ends, call, others, icon, floating, car, song or all: records the sound instead and measures its gaps on every way to and from the background'
+        description: 'fast, apps, display, moves, screen, home, next, ends, call, others, icon, floating, car, song, look or all: records the sound instead and measures its gaps on every way to and from the background'
         required: false
         default: 'false'
       quick:

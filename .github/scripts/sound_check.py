@@ -6,6 +6,7 @@ heard. "nothing" is the control: gaps in it come from the slow test machine.
 Usage: sound_check.py label=app.apk [label=app.apk ...]
 """
 import array
+import base64
 import json
 import math
 import os
@@ -399,6 +400,47 @@ def look_at_picture():
                 PROBLEMS.append(f"the picture is not there as before: {title}")
 
 
+def filmed(title, go, seconds=12):
+    """The screen, ten times a second, while the video comes back: the test picture stays on it from its first frame on."""
+    recorder = subprocess.Popen(["adb", "shell", f"screenrecord --size 540x960 --bit-rate 6000000 --time-limit {seconds} /sdcard/look.mp4"])
+    time.sleep(1)
+    go()
+    recorder.wait(seconds + 30)
+    name = f"look-{re.sub('[^a-z]+', '-', title.lower())}"
+    adb("pull", "/sdcard/look.mp4", f"{name}.mp4")
+    raw = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", f"{name}.mp4", "-vf", "fps=10,scale=54:96", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                         capture_output=True, check=True).stdout
+    size = 54 * 96 * 3
+    strong = [sum(max(f[i:i + 3]) - min(f[i:i + 3]) > 100 for i in range(0, size, 3)) for f in (raw[n:n + size] for n in range(0, len(raw) - size + 1, size))]
+    usual = sorted(strong[-20:])[10] if len(strong) > 20 else 0
+    first = next((i for i, s in enumerate(strong) if i > 10 and s > 0.6 * usual), len(strong))
+    gone = [i for i in range(first, len(strong)) if strong[i] < 0.6 * usual]
+    print(f"  {title}: the picture is there {first / 10 - 1:.1f} s after the step, then missing for {len(gone) * 100} ms; strong colours {strong}", flush=True)
+    sheet = subprocess.run(["ffmpeg", "-loglevel", "error", "-ss", "1", "-i", f"{name}.mp4", "-vf", "fps=2.5,scale=108:192,tile=12x2", "-frames:v", "1", "-q:v", "9", "-f", "mjpeg", "-"],
+                           capture_output=True, check=True).stdout
+    text = base64.b64encode(sheet).decode()
+    for i in range(0, len(text), 3000):
+        print(f"FILM {name} {text[i:i + 3000]}", flush=True)
+    return usual, len(gone)
+
+
+def look_at_return():
+    """Song mode and back: no black, no loading sign, on the phone."""
+    usual, gone = filmed("back on the phone", back_to_app)
+    if usual < 40 or gone > 1:
+        MISSED.append(f"the picture is missing for {gone * 100} ms")
+    time.sleep(8)
+
+
+def look_at_car():
+    """The same in the car: Music there closes the app's window, Video opens it again."""
+    swiped_away()
+    usual, gone = filmed("back in the car", lambda: show_on(SCREEN[0]))
+    if usual < 40 or gone > 1:
+        MISSED.append(f"the car's picture is missing for {gone * 100} ms")
+    time.sleep(8)
+
+
 def long_small():
     """More than a minute in the small player, then full again."""
     small()
@@ -528,6 +570,7 @@ GROUPS = {
     "song": [nothing, song_mode_home, song_mode_return, song_mode_screen_off, return_unlocked, song_mode_quick, song_mode_pause,
              song_mode_screen_off, song_mode_next, return_unlocked],
     "floating": [nothing, floating, floating_screen_off, floating_back],
+    "look": [nothing, song_mode_home, look_at_return, to_the_other_screen, look_at_car],
 }
 # The unseen video is decoded no more by the end of these.
 STOPS = [song_mode_screen_off, screen_off, unseen_screen_off, next_with_screen_off]
@@ -822,7 +865,7 @@ def use(label, apk):
     for name, steps in GROUPS.items():
         if os.environ.get("SOUND") in GROUPS and os.environ["SOUND"] != name:
             continue
-        if name in ("display", "moves", "car"):
+        if name in ("display", "moves", "car", "look"):
             SCREEN[:] = [second_display()]
         if name in ("ends", "car"):
             result.update((ends if name == "ends" else car)(label))
