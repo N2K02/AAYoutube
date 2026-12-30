@@ -57,10 +57,10 @@ def picture():
 
 def masks(p):
     r, g, b = (p[..., i].astype(int) for i in range(3))
-    high, low = 185, 50  # the icons on the home screen are paler
-    return {"red": (r > high) & (g < low) & (b < low), "green": (g > high) & (r < low) & (b < low),
-            "blue": (b > high) & (r < low) & (g < low), "yellow": (r > high) & (g > high) & (b < low),
-            "header": (r > high) & (b > high) & (g < low), "page": (g > high) & (b > high) & (r < low)}
+    high = 185  # and the rest near nothing: the icons on the home screen are paler
+    return {"red": (r > high) & (g < 60) & (b < 45), "green": (g > high) & (r < 80) & (b < 45),
+            "blue": (b > high) & (r < 60) & (g < 70), "yellow": (r > high) & (g > high) & (b < 60),
+            "header": (r > high) & (b > high) & (g < 80), "page": (g > high) & (b > high) & (r < 80)}
 
 
 def box(mask):
