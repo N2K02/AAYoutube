@@ -336,7 +336,7 @@ class MainActivity : ComponentActivity() {
         window.decorView.removeCallbacks(closeLook)
         if (Build.VERSION.SDK_INT < 26 || !isInPictureInPictureMode || !WebHost.phonePreviewOnly) return
         closeWaitedMs = waitedMs
-        val openMs = android.os.SystemClock.elapsedRealtime() - floatingSince
+        val openMs = StandardPipPolicy.openMs(floating.value, floatingSince, android.os.SystemClock.elapsedRealtime())
         if (!StandardPipPolicy.closes(true, true, WebHost.pageLeftPhone, openMs, waitedMs)) {
             window.decorView.postDelayed(closeLook, StandardPipPolicy.CLOSE_LOOK_MS)
             return

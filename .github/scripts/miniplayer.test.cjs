@@ -3540,7 +3540,7 @@ test('the new player changes over where the old one is, whether it came early or
     const pass = (ms) => { const until = now + ms; for (; now < until; now++) for (const t of timers.filter((x) => x[0] <= now)) { timers.splice(timers.indexOf(t), 1); t[1](); } };
     let took = 0;
     for (let wait; (wait = b.meet(a.where())) > 0; took += wait) { assert.ok(took < 9000, 'comes to an end'); if (undo && took < 500) { pass(5); fresh.playbackRate = rate; } pass(wait); }
-    return { apart: Math.abs(fresh.currentTime - old.currentTime), fresh, took, meet: b.meet, box: b.box, a, pass, listener };
+    return { apart: Math.abs(fresh.currentTime - old.currentTime), fresh, old, took, meet: b.meet, box: b.box, a, pass, listener };
   };
   for (const ahead of [2.5, 4, 0.03, -0.1, -0.5, -6]) {
     const r = run(ahead);
@@ -3564,6 +3564,17 @@ test('the new player changes over where the old one is, whether it came early or
   assert.ok(small.meet(small.a.where()) > 0, 'its better picture is still to come, and stops it once more');
   let waited = 0;
   for (let wait; (wait = small.meet(small.a.where())) > 0; waited += wait) { assert.ok(waited < 9000, 'not without end'); small.pass(wait); }
+  // The old one ran dry (seen on an emulator): it is silent and not paused. Nobody waits for it, or for a better picture.
+  const dry = run(0);
+  dry.fresh.currentTime = dry.a.where()[0] + 2.5;
+  dry.fresh.owed = 'hd720';
+  dry.old.readyState = 2;
+  assert.ok(dry.meet(dry.a.where()) > 0, 'a moment without a picture is no standstill');
+  dry.pass(450);
+  const jumpsBefore = dry.fresh.jumps;
+  assert.equal(dry.meet(dry.a.where()), 0);
+  assert.equal(dry.fresh.jumps, jumpsBefore, 'it need not load another place');
+  assert.equal(dry.fresh.playbackRate, 1, 'it moves again');
   const undone = run(4, { undo: true });
   assert.ok(undone.apart < 0.3, 'also when somebody sets the speed meanwhile: ' + undone.apart);
   const fast = run(4, { rate: 2 });
