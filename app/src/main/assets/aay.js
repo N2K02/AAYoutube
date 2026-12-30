@@ -2339,7 +2339,7 @@
       'durationchange', 'emptied', 'loadstart'].forEach(function (ev) {
       v.addEventListener(ev, function () {
         if (v !== getVideo()) return; // an old element must not change current playback intent
-        if (ev === 'emptied' || ev === 'loadstart') { rememberSourceChange(v, ev); if (window.__aayCover) window.__aayCover.clearFor(v); }
+        if (ev === 'emptied' || ev === 'loadstart') rememberSourceChange(v, ev);
         if (ev === 'ended') { qualityState.reset = null; endOf(v); bgWatch.wanted = false; }
         if (ev === 'playing' && !BROWSE) autoplaySwitch();
         if (ev === 'play') {
@@ -3578,7 +3578,8 @@
   /** Answers whether the change is made or on its way; false: not now, it waits like every other change. */
   function changeCovered(key, chosen) {
     var cover = window.__aayCover, v = getVideo(), p = ytPlayer(), id = qualityVideoId(), small = songWanted();
-    if (!cover || song.fails >= 2 || navigator.onLine === false) return false;
+    // Back to the picture is asked for again as long as somebody looks, whatever went wrong on the way there.
+    if (!cover || small && song.fails >= 2 || navigator.onLine === false) return false;
     if (cover.busy) return true;
     if (Date.now() < (small ? song.retryAt : song.retryBackAt)) return false;
     if (small && !(v.duration - v.currentTime >= SONG_LEAST_S)) return false;
@@ -3597,7 +3598,7 @@
       schedReport(0);
       // Diagnostics: resolution, bitrate, decoded frames, transition duration, fallback reason.
       // No personal media details (no title, channel or URL).
-      var diag = { from: actual || '?', to: chosen, outcome: how, durationMs: transitionMs, fails: song.fails, floor: songFloor };
+      var diag = { from: actual || '?', to: chosen, outcome: how, durationMs: transitionMs, audioKbpsBefore: sound, fails: song.fails, floor: songFloor };
       try {
         var vNow = getVideo();
         if (vNow) {
@@ -3606,7 +3607,7 @@
           diag.resolution = vNow.videoWidth + 'x' + vNow.videoHeight;
         }
         var cs = cover.stats(vNow);
-        diag.audioKbps = cs.rate; diag.audioHeldBytes = cs.held;
+        diag.audioKbps = cs.rate; diag.audioHeldBytes = cs.held; diag.audioAllBytes = cs.all;
       } catch (e) {}
       console.log('[aay] song transition: ' + JSON.stringify(diag));
       if (small && how === 'done') later(function () {
@@ -3820,7 +3821,7 @@
    * seconds. So while a video is heard, the app changes nothing by itself: not for a small window, the
    * background, the way back or a cooler phone. The next video, or this one once it is paused, gets it.
    * [now] is for the user's own choice and for a picture that this phone can't play or show. */
-  var qualityWaits = '';
+  var qualityWaits = '', songRetry = 0;
   function heard(v, id) {
     if (!v || v.ended) return false;
     // A pause nobody asked for (a resize, another app's sound) ends by itself: it must not end in a reload.
@@ -3854,15 +3855,13 @@
     var activeVideo = getVideo();
     if (now !== true && heard(activeVideo, qualityId) && !blackInSmallWindow(p)) {
       if ((small || wasSmall) && changeCovered(key, chosen)) return;
-      // When exiting song mode and cover can't bridge the switch, the sound must not be cut.
-      // The YouTube quality storage is updated so the next video starts at the preferred quality.
-      // The current video keeps playing at its quality until it pauses or ends.
-      if (wasSmall && !small) {
-        songStore(); // YouTube storage updated for the next video
-        if (qualityWaits !== key) console.log('[aay] quality ' + chosen + ' waits (cover not ready, next video starts at preferred quality)');
-      } else {
-        if (qualityWaits !== key) console.log('[aay] quality ' + chosen + ' waits for a pause or the next video');
-      }
+      // Back from song mode it waits only until enough is loaded, and asks again for as long as somebody looks.
+      if (wasSmall && !small && songModeOn() && !songRetry) songRetry = setInterval(function () {
+        if (isSmall() && !pageHidden()) return applyPreferredQuality();
+        clearInterval(songRetry); songRetry = 0;
+      }, 2000);
+      if (qualityWaits !== key) console.log('[aay] quality ' + chosen + ' waits for ' +
+        (wasSmall && !small && songModeOn() ? 'enough sound to carry over, a pause or the next video' : 'a pause or the next video'));
       qualityWaits = key;
       return;
     }

@@ -3586,6 +3586,7 @@ function fakeCover(why = '') {
     },
     end(how = 'done') { this.busy = false; this.at = null; this.done(how); },
     stop(reason, stay) { this.stops.push([reason, !!stay]); this.end('stopped'); },
+    stats() { return { held: 1000, units: 1, rate: this.rate, all: 2000 }; },
     heardAt() { return this.at; } };
   return cover;
 }
@@ -3736,6 +3737,50 @@ test('Smart Song Mode: after two changes that could not be hidden the sound is n
   cover.end('covering'); p.flush();
   leave(p);
   assert.equal(cover.starts, 2);
+});
+
+test('Smart Song Mode: the picture comes back as soon as enough is loaded, without a pause or the next video', () => {
+  const { p, cover } = songPage();
+  leave(p);
+  p.player.setCurrentQuality('tiny'); cover.end(); p.flush();
+  cover.why = 'little loaded';
+  comeBack(p);
+  for (let i = 0; i < 30; i++) { p.advance(2000); p.runIntervals(); p.flush(); } // nothing else happens on the page
+  assert.deepEqual(p.qualityCalls.at(-1), TINY, 'the sound is not cut for it');
+  cover.why = '';
+  p.advance(2000); p.runIntervals(); p.flush();
+  assert.deepEqual(p.qualityCalls.at(-1), FULL);
+});
+
+test('Smart Song Mode: a copy that was not ready on the way back is tried again for as long as somebody looks', () => {
+  const { p, cover } = songPage();
+  leave(p);
+  p.player.setCurrentQuality('tiny'); cover.end(); p.flush();
+  cover.slow = true; // nothing is changed before the copy is heard
+  comeBack(p);
+  for (let i = 0; i < 3; i++) { cover.end('loading'); for (let j = 0; j < 4; j++) { p.advance(2000); p.runIntervals(); p.flush(); } }
+  assert.equal(cover.starts, 5);
+  cover.go(); p.flush();
+  assert.deepEqual(p.qualityCalls.at(-1), FULL);
+});
+
+test('Smart Song Mode: a video that started small gets its picture back also after two failed changes', () => {
+  const { p, cover } = songPage();
+  leave(p); cover.end('covering'); p.flush();
+  comeBack(p); cover.end('covering'); p.flush();
+  leave(p); nextVideo(p); p.player.setCurrentQuality('tiny'); p.flush();
+  assert.deepEqual(p.qualityCalls.at(-1), TINY);
+  comeBack(p); p.flush();
+  assert.deepEqual(p.qualityCalls.at(-1), FULL);
+});
+
+test('Smart Song Mode: the log of a change says nothing about the video', () => {
+  const { p, cover } = songPage(), lines = [], log = console.log;
+  console.log = x => lines.push(String(x));
+  try { leave(p); cover.end(); p.flush(); } finally { console.log = log; }
+  const line = lines.find(l => l.includes('song transition: '));
+  assert.deepEqual(Object.keys(JSON.parse(line.split('song transition: ')[1])).filter(k => !['from', 'to', 'outcome', 'durationMs', 'audioKbpsBefore',
+    'fails', 'floor', 'decodedFrames', 'droppedFrames', 'resolution', 'audioKbps', 'audioHeldBytes', 'audioAllBytes'].includes(k)), []);
 });
 
 test('Smart Song Mode: a copy that was not ready is tried again only later', () => {
