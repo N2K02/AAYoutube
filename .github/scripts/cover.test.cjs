@@ -634,3 +634,16 @@ test('in the car, if the new stream takes long, the small picture moves on inste
   await p.advance(2500, seen.step);
   assert.ok(p.drawn.filter(d => d[1] === 'copy').length > 10);
 });
+
+test('a device too slow for a second small video keeps the last picture and drops that video', async () => {
+  const p = page(), seen = await change(p, { looks: true, film: 60, gone: 7000 });
+  const slow = () => { const copy = p.elements.find(e => e.tagName === 'VIDEO' && e !== p.video); if (copy) copy.readyState = 1; };
+  await p.advance(1700, () => { seen.step(); slow(); });
+  assert.ok(p.elements.some(e => e.tagName === 'VIDEO' && e !== p.video && e.src));
+  await p.advance(3500, () => { seen.step(); slow(); });
+  assert.equal(p.box.children.length, 2, 'the last picture is there');
+  assert.equal(p.elements.filter(e => e.tagName === 'VIDEO' && e !== p.video).every(e => e.paused), true);
+  await p.advance(9000, seen.step);
+  assert.equal(seen.how, 'done');
+  assert.equal(p.box.children.length, 1);
+});

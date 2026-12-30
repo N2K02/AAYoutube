@@ -450,7 +450,7 @@
    * sharp picture that stands still is there from the start ([image]), and only gives way to the small one if it takes
    * long. Once the player's new picture is where the sound is, this one fades away. Drawn on a canvas: another video in
    * the page would be taken for the player's by YouTube and by aay.js. */
-  var SOFT_MS = 400, STILL_MS = 10000, LATE_S = 0.35, THERE_S = 0.15, IMAGE_MS = 6000;
+  var SOFT_MS = 400, STILL_MS = 10000, LATE_S = 0.35, THERE_S = 0.15, IMAGE_MS = 6000, SLOW_MS = 2000;
   function Picture(player, film, image, clock, same, reloaded) {
     var units = film ? film.playable() : [];
     this.player = player;
@@ -470,6 +470,7 @@
     copy.muted = true;
     copy.playsInline = true;
     this.copy = copy;
+    this.copyAt = Date.now();
     this.reel = new Reel(copy, units, function () { p.follow(); }, function () {});
   }
   Picture.prototype.draw = function (from) {
@@ -528,6 +529,8 @@
       if (p.image && !p.leaving && Date.now() - p.shown > IMAGE_MS) { p.image = null; p.prepare(); frame(); }
       guarded(function () { p.place(); if (!p.leaving) p.follow(); });
       if (p.leaving) return p.fade();
+      // A device that can't show a second video in time has better things to do: the last picture stays.
+      if (p.copy && !p.moves && Date.now() - p.copyAt > SLOW_MS) { p.reel.end(p.copy); p.copy = null; }
       // The sound may still take seconds to change over. The picture need not wait for that.
       var v = p.player();
       near = p.reloaded() && v && v.readyState >= 3 && !v.seeking && Math.abs(v.currentTime - p.clock()) < THERE_S ? near + 1 : 0;
@@ -559,7 +562,7 @@
     if (k.parentNode) k.parentNode.removeChild(k);
     calmly(false);
     k.width = k.height = 0;
-    if (this.reel) this.reel.end(copy);
+    if (copy) this.reel.end(copy);
   };
 
   var READY_MS = 9000, NEED_S = 18, LONGEST_MS = 25000;
