@@ -1745,7 +1745,7 @@ test('Auto ends in the car at what its screen can show, and nowhere else', () =>
   assert.deepEqual(phone.qualityCalls.at(-1), ['tiny', 'highres']);
 });
 
-test('a song opened in the car\'s music mode is limited once, and never loaded again for it', () => {
+test('each song in the car\'s music mode is limited once as it loads, and never loaded again for it', () => {
   const p = playerPage({ quality: true, carSound: true, cfg: { preferredQuality: 'auto' } });
   p.window.innerWidth = 1280; p.window.innerHeight = 613;
   p.video.trigger('loadedmetadata');
@@ -1755,8 +1755,16 @@ test('a song opened in the car\'s music mode is limited once, and never loaded a
   p.window.__aay.applyQuality();
   p.runIntervals();
   assert.equal(p.qualityCalls.length, 1);
+  p.window.__aay.cmd('play');
+  p.location.search = '?v=nextCarSong'; p.video.currentTime = 0;
+  p.emitWindow('loadstart', { target: p.video });
+  p.video.trigger('loadedmetadata');
+  p.emitWindow('playing', { target: p.video });
+  p.advance(1000); p.flush();
+  p.runIntervals();
+  assert.deepEqual(p.qualityCalls.slice(1), [['tiny', 'hd720']], 'the next song too');
   p.window.__aay.car(true); p.window.__aay.audioMode(false, false); p.flush();
-  assert.equal(p.qualityCalls.length, 1, 'the way back to the picture keeps the stream');
+  assert.equal(p.qualityCalls.length, 2, 'the way back to the picture keeps the stream');
 });
 
 test('captured media loadstart binds a new video immediately without DOM ticks', () => {

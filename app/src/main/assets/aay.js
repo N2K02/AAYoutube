@@ -3659,9 +3659,9 @@
     if (BROWSE) return;
     var p = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
     if (!p) return;
-    // Preserve the already buffered stream while the renderer is detached. Only a new page's player,
-    // which was asked nothing yet, gets the limit of Auto.
-    if (carSound() && (savedQuality() !== 'auto' || qualityApply.player === p)) return;
+    // Preserve the already buffered stream while the renderer is detached. Only a video that was
+    // asked nothing yet gets the limit of Auto, as it loads.
+    if (carSound() && (savedQuality() !== 'auto' || qualityApply.last.indexOf(qualityVideoId() + ':') === 0)) return;
     var chosen = availableQuality(p, desiredQuality());
     // Each video uses its highest available tier at or below the saved
     // maximum. Only Auto is adaptive, including under temporary device/PiP
