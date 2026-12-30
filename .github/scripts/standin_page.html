@@ -26,7 +26,12 @@ const v = document.querySelector('video'), p = document.getElementById('movie_pl
 const wanted = new URLSearchParams(location.search);
 document.querySelector('.ytm-autonav-toggle-button-container').setAttribute('aria-pressed', wanted.get('autoplay') !== 'off');
 const LIST = ['standin0000', 'standin0001'];
-let number = 1, id = 'standin0001', quality = '', state = -1, asked = '', loads = 0, asks = 0;
+// The list PLsongs: songs of 12 s with a tone of their own, that start muted and a second apart, as YouTube's do.
+const SONGS = wanted.get('list') === 'PLsongs';
+if (SONGS) window.ytInitialData = { contents: { singleColumnWatchNextResults: { playlist: Array.from({ length: 40 }, (_, i) =>
+  ({ playlistPanelVideoRenderer: { videoId: 'standin' + String(i + 1).padStart(4, '0'), title: { simpleText: 'Song ' + (i + 1) } } })) } } };
+const first = SONGS && (wanted.get('v') || '').match(/^standin(\d{4})$/);
+let number = first ? +first[1] : 1, id = 'standin' + String(number).padStart(4, '0'), quality = '', state = -1, asked = '', loads = 0, asks = 0;
 async function load(q, at, play) {
   const mine = ++loads, source = new MediaSource();
   quality = q;
@@ -34,8 +39,9 @@ async function load(q, at, play) {
   await new Promise(r => source.addEventListener('sourceopen', r, { once: true }));
   source.duration = DURATION;
   const tracks = [[q, 'video/mp4; codecs="CODEC"'], ['audio', 'audio/mp4; codecs="mp4a.40.2"']].map(([name, type]) =>
-    ({ name: name === 'audio' || name === 'hd720' ? name : 'tiny', buffer: source.addSourceBuffer(type), next: Math.max(1, Math.floor(at / SEG) - 1), init: false }));  // sound segments are a little longer than 5 s
+    ({ name: name === 'audio' && SONGS && number % 2 === 0 ? 'other' : name === 'audio' || name === 'hd720' ? name : 'tiny', buffer: source.addSourceBuffer(type), next: Math.max(1, Math.floor(at / SEG) - 1), init: false }));  // sound segments are a little longer than 5 s
   v.currentTime = at;
+  if (SONGS) v.muted = true;
   if (play) start();
   const last = Math.floor(DURATION / SEG);
   const fill = async (t) => {
@@ -76,14 +82,14 @@ function next() {
   asks = 0;
   history.pushState({}, '', '/watch?v=' + id);
   asked = 'load';
-  load(quality, 0, true);
+  load(quality, SONGS ? DURATION - 12 : 0, true);
 }
 v.addEventListener('ended', () => {
   console.log('[standin] ended ' + id);
-  const after = wanted.get('after') || '0', from = id;
+  const after = wanted.get('after') || (SONGS ? '1000' : '0'), from = id;
   if (after !== 'never') setTimeout(() => { if (id === from) next(); }, +after);
 });
-if (wanted.get('list')) Object.assign(p, { getPlaylist: () => LIST, getPlaylistIndex: () => LIST.indexOf(id) });
+if (wanted.get('list') && !SONGS) Object.assign(p, { getPlaylist: () => LIST, getPlaylistIndex: () => LIST.indexOf(id) });
 Object.assign(p, {
   nextVideo: next, previousVideo: next,
   getVideoData: () => ({ video_id: id, title: 'Stand-in song', author: 'Test artist', isLive: false }),
@@ -101,7 +107,7 @@ Object.assign(p, {
   },
   setPlaybackQuality: (q) => change(LEVELS.includes(q) ? q : 'hd720'),
 });
-load('hd720', wanted.get('left') ? DURATION - wanted.get('left') : parseFloat(wanted.get('t')) || 0, true); // t=61s, like YouTube
+load('hd720', SONGS ? DURATION - 12 : wanted.get('left') ? DURATION - wanted.get('left') : parseFloat(wanted.get('t')) || 0, true); // t=61s, like YouTube
 navigator.mediaSession.metadata = new MediaMetadata({ title: 'Stand-in song', artist: 'Test artist' });
 const bar = document.querySelector('.bar i'), time = document.getElementById('time');
 v.addEventListener('timeupdate', () => {

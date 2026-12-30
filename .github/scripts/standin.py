@@ -91,9 +91,10 @@ def start():
     for name, source, codec in (
             ("hd720", f"testsrc2=size={SIZE}:rate={FPS}", ["-b:v", RATE]),
             ("tiny", f"testsrc2=size=256x144:rate={FPS}", ["-b:v", "90k"]),
-            ("audio", "sine=frequency=330", ["-c:a", "aac", "-b:a", "64k"])):
+            ("audio", "sine=frequency=330", ["-c:a", "aac", "-b:a", "64k"]),
+            ("other", "sine=frequency=990", ["-c:a", "aac", "-b:a", "64k"])):  # every second song of the list PLsongs
         os.mkdir(at(name))
-        if name != "audio":
+        if name not in ("audio", "other"):
             codec = ["-c:v", "libx264", "-preset", "ultrafast", "-profile:v", "baseline", "-level", "3.1",
                      "-pix_fmt", "yuv420p", "-g", str(5 * FPS), "-keyint_min", str(5 * FPS), "-sc_threshold", "0", *codec]
         make.append((name, subprocess.Popen(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", source, "-t", str(SECONDS), *codec,
