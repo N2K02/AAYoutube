@@ -517,6 +517,7 @@ GROUPS = {
     "ends": [],
     "song": [nothing, song_mode_home, song_mode_return, song_mode_screen_off, return_unlocked, song_mode_quick, song_mode_pause,
              song_mode_screen_off, song_mode_next, return_unlocked],
+    "cross": [],
     "floating": [nothing, floating, floating_screen_off, floating_back],
 }
 # The unseen video is decoded no more by the end of these.
@@ -809,6 +810,17 @@ def use(label, apk):
             continue
         if name in ("display", "moves", "car"):
             SCREEN[:] = [second_display()]
+        if name == "cross":
+            if label == "after":
+                recording = Recording()
+                begin("&cross=1")
+                time.sleep(70)
+                with LISTENER.lock:
+                    raw = bytes(LISTENER.data[recording.start:])
+                with open(os.path.join(OUT, "cross.raw"), "wb") as f:
+                    f.write(raw)
+                print(shell("logcat -d -s AAYouTube-JS | grep cross", check=False))
+            continue
         if name in ("ends", "car"):
             result.update((ends if name == "ends" else car)(label))
             continue
@@ -879,7 +891,7 @@ if __name__ == "__main__":
     print("RESULT " + json.dumps(results))
     longest = lambda gaps: "silent" if gaps is None else f"{max([g[1] for g in gaps], default=0)}/{sum(g[1] for g in gaps)}"
     print("The longest gap / all gaps together:")
-    for step in max(results.values(), key=len, default={}):
+    for step in max(results.values(), key=len, default={}) or {}:
         print(f"{step:34}" + "".join(f"{label}: {longest(r[step]) if step in r else '-':>12} ms   " for label, r in results.items()))
     for problem in PROBLEMS:
         print(f"PROBLEM {problem}")

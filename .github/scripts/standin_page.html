@@ -132,4 +132,34 @@ setInterval(() => {
 }, 20000);
 document.getElementById('list').innerHTML =
   Array.from({ length: 30 }, (_, i) => `<div class="item"><div class="thumb"></div><div>Next video ${i + 1}</div></div>`).join('');
+// Two sounds of their own, one always quiet: how do a rise and a fall of the volume arrive?
+if (wanted.get('cross')) setTimeout(async () => {
+  const a = document.createElement('audio'), source = new MediaSource();
+  a.src = URL.createObjectURL(source);
+  await new Promise(r => source.addEventListener('sourceopen', r, { once: true }));
+  const b = source.addSourceBuffer('audio/mp4; codecs="mp4a.40.2"');
+  for (const n of ['init', ...Array.from({ length: 40 }, (_, i) => i + 1)]) {
+    b.appendBuffer(await (await fetch(`/other/${n}.m4s`)).arrayBuffer());
+    await new Promise(r => b.addEventListener('updateend', r, { once: true }));
+  }
+  a.volume = 0.0002;
+  await a.play();
+  const wait = ms => new Promise(r => setTimeout(r, ms)), Q = 0.0002;
+  await wait(4000);
+  let loud = v, quiet = a;
+  for (let n = 0; n < 36; n++) {
+    const how = ['once', 'ramp30', 'ramp200'][n >> 2 & 3] || 'once', T = { once: 0, ramp30: 30, ramp200: 200 }[how], from = loud, to = quiet, began = performance.now(), steps = [];
+    for (;;) {
+      const t = performance.now() - began, x = T ? Math.min(1, t / T) : 1;
+      if (n & 2) { from.volume = Math.max(Q, 1 - x); to.volume = Math.max(Q, x); } else { to.volume = Math.max(Q, x); from.volume = Math.max(Q, 1 - x); }
+      steps.push(Math.round(t));
+      if (x === 1) break;
+      await wait(8);
+    }
+    console.log(`[cross] ${n} ${how} ${n & 2 ? 'fall' : 'rise'} first, to ${to.tagName} on ${Date.now()} steps ${steps.join('/')}`);
+    loud = to; quiet = from;
+    await wait(1200);
+  }
+  console.log('[cross] over');
+}, 14000);
 </script></body></html>
