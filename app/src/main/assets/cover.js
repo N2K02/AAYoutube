@@ -450,7 +450,7 @@
    * sharp picture that stands still is there from the start ([image]), and only gives way to the small one if it takes
    * long. Once the player's new picture is where the sound is, this one fades away. Drawn on a canvas: another video in
    * the page would be taken for the player's by YouTube and by aay.js. */
-  var SOFT_MS = 400, STILL_MS = 10000, LATE_S = 0.35, THERE_S = 0.15, IMAGE_MS = 6000, SLOW_MS = 2000;
+  var SOFT_MS = 400, STILL_MS = 10000, LATE_S = 0.35, THERE_S = 0.15, IMAGE_MS = 6000, SLOW_MS = 1500, LEAST_FPS = 8;
   function Picture(player, film, image, clock, same, reloaded) {
     var units = film ? film.playable() : [];
     this.player = player;
@@ -470,7 +470,6 @@
     copy.muted = true;
     copy.playsInline = true;
     this.copy = copy;
-    this.copyAt = Date.now();
     this.reel = new Reel(copy, units, function () { p.follow(); }, function () {});
   }
   Picture.prototype.draw = function (from) {
@@ -501,10 +500,11 @@
     var style = { position: fixed ? 'fixed' : 'absolute', left: v.offsetLeft + 'px', top: v.offsetTop + 'px', width: v.offsetWidth + 'px', height: v.offsetHeight + 'px',
       right: 'auto', bottom: 'auto', margin: '0', 'max-width': 'none', 'max-height': 'none', 'object-fit': is.objectFit, 'object-position': is.objectPosition,
       transform: is.transform, 'transform-origin': is.transformOrigin, 'z-index': is.zIndex, background: '#000', display: 'block', 'pointer-events': 'none' };
-    for (var name in style) k.style.setProperty(name, style[name], 'important');
+    this.styled = this.styled || {};
+    for (var name in style) if (this.styled[name] !== style[name]) k.style.setProperty(name, this.styled[name] = style[name], 'important');
   };
   Picture.prototype.show = function () {
-    var p = this, i = this.image, near = 0;
+    var p = this, i = this.image, near = 0, looks = 0, drawn = 0;
     if (this.shown) return;
     if (i) {
       // YouTube's smaller pictures are 4:3 with bars above and below.
@@ -523,14 +523,20 @@
       if (copy.requestVideoFrameCallback) copy.requestVideoFrameCallback(frame); else setTimeout(frame, 40);
     };
     this.moves = 0;
+    this.copyAt = this.shown;
     frame();
     this.timer = setInterval(function () {
       if (!p.same()) return p.end(); // another video: not under this one's picture
-      if (p.image && !p.leaving && Date.now() - p.shown > IMAGE_MS) { p.image = null; p.prepare(); frame(); }
-      guarded(function () { p.place(); if (!p.leaving) p.follow(); });
+      if (p.image && !p.leaving && Date.now() - p.shown > IMAGE_MS) { p.image = null; p.prepare(); p.copyAt = Date.now() + 1000; frame(); }
+      looks++;
+      // Where the player is on the page has to be worked out by the browser: not ten times a second.
+      guarded(function () { if (looks % 4 === 0) p.place(); if (!p.leaving) p.follow(); });
       if (p.leaving) return p.fade();
       // A device that can't show a second video in time has better things to do: the last picture stays.
-      if (p.copy && !p.moves && Date.now() - p.copyAt > SLOW_MS) { p.reel.end(p.copy); p.copy = null; }
+      if (p.copy && Date.now() - p.copyAt > SLOW_MS) {
+        if (p.moves - drawn < LEAST_FPS * SLOW_MS / 1000) { log('too slow for a moving picture, the last one stays'); p.reel.end(p.copy); p.copy = null; }
+        p.copyAt = Date.now(); drawn = p.moves;
+      }
       // The sound may still take seconds to change over. The picture need not wait for that.
       var v = p.player();
       near = p.reloaded() && v && v.readyState >= 3 && !v.seeking && Math.abs(v.currentTime - p.clock()) < THERE_S ? near + 1 : 0;
