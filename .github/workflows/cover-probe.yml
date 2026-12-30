@@ -24,7 +24,7 @@ jobs:
           wait
           cp .github/probe/film.mjs film.mjs
           (sudo apt-get install -yq ffmpeg) >/dev/null 2>&1
-          timeout 260 xvfb-run -a node film.mjs new & timeout 260 xvfb-run -a node film.mjs old & wait
+          cp .github/probe/levels.mjs levels.mjs; timeout 260 xvfb-run -a node levels.mjs
   unit:
     runs-on: ubuntu-latest
     timeout-minutes: 20
