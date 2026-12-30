@@ -855,6 +855,9 @@
       } else userPauseEligibleUntil = Date.now() + 2000;
     }
   }, true);
+  /* A video that is over pauses by itself. Shortly after a touch on the controls that counted as the user's Pause, and the
+   * next video did not come (seen on Dec 30, 2026). */
+  function atEnd(v) { return !!v && (v.ended || v.duration > 0 && v.currentTime >= v.duration - 0.25); }
   function noteManualPause() {
     playsSoon.asked++;
     stopCover('pause');
@@ -876,7 +879,7 @@
     };
     var origPause = HTMLMediaElement.prototype.pause;
     HTMLMediaElement.prototype.pause = function () {
-      var manual = !allowPause && Date.now() <= userPauseEligibleUntil;
+      var manual = !allowPause && Date.now() <= userPauseEligibleUntil && !atEnd(this);
       if (!allowPause && !manual && holding() && !this.ended) {
         if (this.paused) return; // repeated pause on a silent element is a no-op
         ignored++;
@@ -2567,7 +2570,7 @@
             }, 150);
           }
         }
-        if (ev === 'pause' && Date.now() <= userPauseEligibleUntil) noteManualPause();
+        if (ev === 'pause' && Date.now() <= userPauseEligibleUntil && !atEnd(v)) noteManualPause();
         updateCenterTransport(v);
         if (ev === 'seeked') {
           resetOverloadWindow();

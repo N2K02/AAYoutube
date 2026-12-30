@@ -1,0 +1,51 @@
+package com.aayoutube.app
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class OwnSoundTest {
+    private val ours = setOf("11", "12")
+    private fun played(until: Long = 30_000L) = OwnSound().apply { for (t in 1_000L..until step 1_400L) playing(ours, t); playing(ours, until) }
+
+    @Test fun `our own output after a stop is no other app`() {
+        val s = played()
+        assertTrue("1.9 s after the change from Video to Music", s.onlyOurs(ours, 31_900))
+        assertTrue("8 s after the end of a video", s.onlyOurs(setOf("11"), 38_000))
+        assertFalse("it is silent by then", s.onlyOurs(ours, 30_000 + OwnSound.TAIL_MS + 1))
+    }
+
+    @Test fun `another app is one`() {
+        val s = played()
+        assertFalse(s.onlyOurs(ours + "40", 31_000))
+        assertFalse("ours has gone already", s.onlyOurs(setOf("40"), 31_000))
+        assertFalse(s.onlyOurs(emptySet(), 31_000))
+        assertFalse("nothing of ours has played", OwnSound().onlyOurs(setOf("40"), 31_000))
+    }
+
+    @Test fun `another app that starts just before our player stops is not taken for ours`() {
+        val s = played()
+        s.playing(ours + "40", 30_500)
+        s.playing(ours + "40", 31_500)
+        assertFalse(s.onlyOurs(ours + "40", 32_000))
+    }
+
+    @Test fun `a page behind others reports seldom`() {
+        val s = OwnSound().apply { playing(ours, 1_000); playing(ours, 61_000); stopped(95_000) }
+        assertTrue(s.onlyOurs(ours, 103_000))
+        assertFalse(s.onlyOurs(ours + "40", 103_000))
+        assertFalse("nothing was ever looked at", OwnSound().apply { stopped(5_000) }.onlyOurs(ours, 5_500))
+    }
+
+    @Test fun `an output that went and one of an earlier time do not count`() {
+        val s = played()
+        s.playing(setOf("11"), 31_000)
+        assertFalse(s.onlyOurs(ours, 31_500))
+        s.playing(setOf("50"), 90_000)
+        assertFalse(s.onlyOurs(setOf("11"), 90_500))
+    }
+
+    @Test fun `Android's number is read from its description`() {
+        assertEquals("4567", OwnSound.key("AudioPlaybackConfiguration piid:4567 deviceIds:[3] type:android.media.AudioTrack u/pid:-1/-1 state:started"))
+        assertNull(OwnSound.key("something else"))
+    }
+}

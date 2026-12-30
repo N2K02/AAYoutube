@@ -1244,6 +1244,21 @@ test('trusted YouTube Pause is authoritative even with background protection ena
   assert.equal(p.video.paused, true, 'the recovery watchdog must not undo manual Pause');
 });
 
+test('the pause of a video that is over is not the user\'s, also shortly after a touch on the controls', () => {
+  const p = playerPage();
+  const nativePauses = [];
+  p.window.AAYNative.userPause = () => nativePauses.push(true);
+  p.runIntervals();
+  p.video.duration = 189;
+  p.video.currentTime = 188.9;
+  p.emit('pointerdown', { isTrusted: true, target: { closest: selector => selector.includes('.ytp-play-button') ? {} : null } });
+  p.video.ended = true;
+  p.video.pause();
+  p.flush();
+  assert.equal(nativePauses.length, 0, 'the next video has to come');
+  assert.notEqual((p.stateReports.at(-1) || {}).userPaused, true);
+});
+
 test('car playback recovers a dropped stream without reviving a user pause', () => {
   const p = playerPage({ car: true });
   p.runIntervals(); // the car's playing video sets watchdog intent
