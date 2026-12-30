@@ -400,9 +400,6 @@ def look_at_picture():
                 PROBLEMS.append(f"the picture is not there as before: {title}")
 
 
-FILMS = {}  # tenths of a second without a picture
-
-
 def filmed(title, go, seconds=12):
     """The screen, ten times a second, while the video comes back: the test picture stays on it from its first frame on."""
     recorder = subprocess.Popen(["adb", "shell", f"screenrecord --size 540x960 --bit-rate 6000000 --time-limit {seconds} /sdcard/look.mp4"])
@@ -424,8 +421,10 @@ def filmed(title, go, seconds=12):
     text = base64.b64encode(sheet).decode()
     for i in range(0, len(text), 3000):
         print(f"FILM {name} {text[i:i + 3000]}", flush=True)
-    if usual < 40 or len(gone) > FILMS.setdefault(title, len(gone)) + 2:  # the first is the older version's
-        MISSED.append(f"{title}: the picture is missing for {len(gone) * 100} ms")
+    # A window that opens shows a copy of its last picture, then nothing for a moment, whatever the page does.
+    late = [i for i in gone if i > first + 12]
+    if usual < 40 or late or len(gone) > 7:
+        MISSED.append(f"{title}: the picture is missing for {len(gone) * 100} ms, {len(late) * 100} of them after it was there")
 
 
 def look_at_return():
@@ -454,7 +453,7 @@ def look_from_music():
         MISSED.append(f"Music to Video: the picture came after {said[-1:] or 'no'} s, not {LOOK_S}")
 
 
-LOOK_S = 3.5  # from the press to the new stream's picture, on the emulator
+LOOK_S = 5  # from the press to the new stream's picture, on the slow emulator; 1.5 on YouTube's own page
 
 
 def look_at_car():

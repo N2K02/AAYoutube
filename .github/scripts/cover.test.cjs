@@ -609,3 +609,17 @@ test('in the car a sharp picture stands in front from the start, and goes with t
   assert.ok(gone > 0 && gone < back, `the picture ${gone}, the sound ${back}`);
   evenly(seen);
 });
+
+test('the new stream loads where the sound will be, not where the player left off', async () => {
+  const p = page(), seen = await change(p, { gone: 1e9 });
+  let ahead = null, sentAt = 0;
+  await p.advance(4000, () => {
+    seen.step();
+    if (ahead === null && p.video.readyState === 1 && p.video.currentTime > p.audio().currentTime + 0.1) { ahead = p.video.currentTime - p.audio().currentTime; sentAt = p.clock.t; }
+    if (sentAt && p.clock.t === sentAt + 500) p.video.readyState = 4; // it has loaded
+  });
+  await p.advance(3000, seen.step);
+  assert.ok(ahead > 0.3 && ahead < 0.5, String(ahead));
+  assert.equal(seen.how, 'done', p.logs.join('; '));
+  assert.match(p.logs.join('; '), /0 jumps/);
+});
