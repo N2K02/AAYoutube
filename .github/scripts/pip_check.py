@@ -328,7 +328,7 @@ def car_film(label):
     if kinds[-1] != "other":
         PROBLEMS.append(f"the car starts: no video at the end, {kinds}")
     first = next((c[0] for c in changes if c[1] == "still"), 0)
-    if first - (seen[0][0] if seen else 0) > 400:
+    if first - (seen[0][0] if seen else 0) > 1500:  # the slow emulator took up to 1.1 s to draw the window at all
         PROBLEMS.append(f"the car starts: black for {first - seen[0][0]} ms")
 
 
