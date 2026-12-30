@@ -1,0 +1,16 @@
+name: Audio probe
+on:
+  push:
+    branches: [probe-audio]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          npm i --no-save playwright-core@1.63.0 >/dev/null
+          cp .github/probe/audio.mjs a.mjs
+          xvfb-run -a node a.mjs
