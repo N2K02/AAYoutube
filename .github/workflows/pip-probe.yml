@@ -1,0 +1,110 @@
+name: Pip probe
+on:
+  push:
+    branches: ['probe-pip*']
+permissions:
+  contents: read
+concurrency:
+  group: pip-probe-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Tests and release APK
+        env:
+          N2K02_PACKAGES_TOKEN: ${{ secrets.N2K02_PACKAGES_TOKEN }}
+        run: |
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease -PuseN2K02Libraries=true
+          keytool -genkeypair -keystore "$RUNNER_TEMP/check.p12" -storetype PKCS12 -storepass android -alias check \
+            -keyalg RSA -keysize 2048 -validity 30 -dname "CN=Emulator check"
+          BT=$(ls -d "$SDK"/build-tools/* | sort -V | tail -1)
+          "$BT/apksigner" sign --ks "$RUNNER_TEMP/check.p12" --ks-pass pass:android \
+            --out "$RUNNER_TEMP/app.apk" app/build/outputs/apk/release/app-release-unsigned.apk
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: probe-apk
+          path: ${{ runner.temp }}/app.apk
+          retention-days: 3
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - env:
+          N2K02_PACKAGES_TOKEN: ${{ secrets.N2K02_PACKAGES_TOKEN }}
+        run: |
+          node --check app/src/main/assets/aay.js
+          node --test .github/scripts/miniplayer.test.cjs .github/scripts/cover.test.cjs .github/scripts/mirror.test.cjs | tail -12
+          yes | "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          chmod +x gradlew
+          ./gradlew --no-daemon testDebugUnitTest -PuseN2K02Libraries=true
+  film:
+    needs: apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [android-35, android-36, android-37]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: probe-apk
+          path: apk
+      - name: Start the emulator
+        env:
+          WANTED: ${{ matrix.image }}
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"; TOOLS="$SDK/cmdline-tools/latest/bin"
+          IMAGE=$("$TOOLS/sdkmanager" --list 2>/dev/null | grep -oE "system-images;$WANTED[^;|]*;google_apis;x86_64" | sort -V | tail -1)
+          [ "$WANTED" = android-37 ] || IMAGE="system-images;$WANTED;google_apis;x86_64"
+          echo "Using $IMAGE"
+          yes | "$TOOLS/sdkmanager" --install emulator platform-tools "$IMAGE" >/dev/null
+          export ANDROID_AVD_HOME="$HOME/.android/avd"; mkdir -p "$ANDROID_AVD_HOME"
+          echo no | "$TOOLS/avdmanager" create avd -n check -k "$IMAGE" -d pixel_7
+          sed -i '/^disk.dataPartition.size/d' "$ANDROID_AVD_HOME/check.avd/config.ini"
+          echo 'disk.dataPartition.size=4G' >> "$ANDROID_AVD_HOME/check.avd/config.ini"
+          echo "$SDK/platform-tools" >> "$GITHUB_PATH"
+          nohup "$SDK/emulator/emulator" -avd check -no-window -no-audio -no-boot-anim -no-snapshot \
+            -gpu swiftshader_indirect -memory 4096 -cores 4 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          for _ in $(seq 200); do
+            if [ "$(timeout 10 "$SDK/platform-tools/adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then ready=1; break; fi
+            sleep 3
+          done
+          [ "$ready" = 1 ] || { tail -60 "$RUNNER_TEMP/emulator.log"; exit 1; }
+      - name: Film it
+        env:
+          CHECK_OUT: ${{ runner.temp }}/emulator-out
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          { sudo apt-get update -q; sudo apt-get install -yq ffmpeg python3-numpy python3-scipy; } >/dev/null
+          FILMS=("after=$PWD/apk/app.apk")
+          if git log -1 --format=%B | grep -q compare; then
+            gh release download experimental-pr-72-run-1195 --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --output "$RUNNER_TEMP/before.apk"
+            FILMS=("before=$RUNNER_TEMP/before.apk" "${FILMS[@]}")
+          fi
+          /usr/bin/python3 .github/scripts/pip_check.py "${FILMS[@]}"
