@@ -1,0 +1,33 @@
+name: Cover probe
+on:
+  push:
+    branches: [probe-song-version]
+    paths: ['.github/probe/**', '.github/workflows/cover-probe.yml', 'app/src/main/assets/cover.js']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          (sudo apt-get update -q; sudo apt-get install -yq pulseaudio pulseaudio-utils ffmpeg xvfb) >/dev/null 2>&1
+          npm i --no-save playwright-core@1.63.0 >/dev/null
+          openssl req -x509 -newkey rsa:2048 -nodes -days 3 -subj /CN=probe -keyout key.pem -out cert.pem 2>/dev/null
+          pulseaudio --start --exit-idle-time=-1
+          for s in plainmp4 covermp4 coverwebm; do pactl load-module module-null-sink sink_name=$s >/dev/null; done
+          make_media() { # kind name source codec...
+            mkdir -p media/$1/$2; local e=m4s t=mp4; [ $1 = mp4 ] || { e=webm; t=webm; }
+            ffmpeg -y -loglevel error -f lavfi -i "$3" -t 100 "${@:4}" -f dash -dash_segment_type $t -seg_duration 5 -init_seg_name init.$e -media_seg_name '$Number$'.$e media/$1/$2/x.mpd & }
+          X264="-c:v libx264 -preset ultrafast -profile:v baseline -pix_fmt yuv420p -g 125 -sc_threshold 0"
+          make_media mp4 hd720 testsrc2=size=1280x720:rate=25 $X264 -b:v 1500k
+          make_media mp4 tiny testsrc2=size=256x144:rate=25 $X264 -b:v 90k
+          make_media mp4 audio sine=frequency=330 -c:a aac -b:a 128k
+          make_media webm hd720 testsrc2=size=640x360:rate=25 -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -g 125 -b:v 600k
+          make_media webm tiny testsrc2=size=256x144:rate=25 -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -g 125 -b:v 90k
+          make_media webm audio sine=frequency=330 -c:a libopus -b:a 128k
+          wait
+          cp .github/probe/cover.mjs probe.mjs
+          xvfb-run -a node probe.mjs plain mp4 & xvfb-run -a node probe.mjs cover mp4 & xvfb-run -a node probe.mjs cover webm & wait %1; wait
+          python3 -I .github/probe/gaps.py plainmp4 covermp4 coverwebm

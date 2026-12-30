@@ -1,0 +1,426 @@
+/*
+ * Another picture quality is another stream: YouTube's player loads it from scratch, and the sound stops for
+ * up to two seconds. This hides that gap. The sound that the player has loaded already lies ahead of what is
+ * heard; a copy of it is kept in the page's memory while it is fed to the player. For a change of quality a second
+ * audio element plays that copy at the same place, the player loads its new stream unheard, meets the
+ * copy there, and gets the sound back. Nothing is loaded for this and nothing is stored.
+ *
+ * Runs before aay.js, so that its listeners come first, and before YouTube's own scripts.
+ */
+(function () {
+  'use strict';
+  if (window.top !== window.self || window.__aayCover || window.__AAY_BROWSE) return;
+  if (!/(^|\.)youtube\.com$/.test(location.hostname)) return;
+
+  /* ---------- the copy of the sound ---------- */
+  // At 130 kbit/s this is five minutes; YouTube loads one or two ahead.
+  var MAX_BYTES = 5e6;
+  var MP4_INIT = { ftyp: 1, moov: 1 };
+  var EBML = 0x1A45DFA3, SEGMENT = 0x18538067, CLUSTER = 0x1F43B675;
+
+  function join(chunks) {
+    if (chunks.length === 1) return chunks[0];
+    var size = 0, at = 0;
+    chunks.forEach(function (c) { size += c.length; });
+    var all = new Uint8Array(size);
+    chunks.forEach(function (c) { all.set(c, at); at += c.length; });
+    return all;
+  }
+
+  /* The player is fed in pieces of any size. Playable alone are only whole ones: the header (MP4: ftyp and moov,
+   * WebM: everything before the first cluster) and after it the media segments (moof and mdat, or a cluster). */
+  function Splitter(webm, onUnit) {
+    this.webm = webm;
+    this.onUnit = onUnit;
+    this.reset();
+  }
+  Splitter.prototype.reset = function () {
+    this.chunks = [];     // of the unit that is being filled
+    this.header = null;   // is that unit a header?
+    this.head = [];       // the first bytes of the next box
+    this.left = 0;        // of the box that is being read
+    this.closes = false;  // does this box end its unit?
+    this.broken = false;
+  };
+  Splitter.prototype.flush = function () {
+    if (this.chunks.length) this.onUnit(this.header, join(this.chunks));
+    this.chunks = [];
+    this.header = null;
+  };
+  /** The next box from its first bytes: {size, header, starts, closes}, null if more are needed, false if unknown. */
+  Splitter.prototype.box = function (b) {
+    if (!this.webm) {
+      if (b.length < 8) return null;
+      var size = b[0] * 16777216 + (b[1] << 16) + (b[2] << 8) + b[3];
+      var type = String.fromCharCode(b[4], b[5], b[6], b[7]);
+      if (size === 1) {
+        if (b.length < 16) return null;
+        size = (b[8] * 16777216 + (b[9] << 16) + (b[10] << 8) + b[11]) * 4294967296 + b[12] * 16777216 + (b[13] << 16) + (b[14] << 8) + b[15];
+      }
+      if (size < 8 || !/^[a-z0-9 ]{4}$/i.test(type)) return false;
+      return { size: size, header: MP4_INIT[type] ? true : type === 'moof' || type === 'mdat' ? false : null, starts: type === 'ftyp', closes: type === 'moov' || type === 'mdat' };
+    }
+    if (!b.length) return null;
+    var idLength = Math.clz32(b[0]) - 23;
+    if (idLength > 4) return false;
+    if (b.length <= idLength) return null;
+    var sizeLength = Math.clz32(b[idLength]) - 23;
+    if (sizeLength > 8) return false;
+    if (b.length < idLength + sizeLength) return null;
+    var id = 0, value = b[idLength] & (0xFF >> sizeLength), unknown = value === (0xFF >> sizeLength);
+    for (var i = 0; i < idLength; i++) id = id * 256 + b[i];
+    for (i = 1; i < sizeLength; i++) { value = value * 256 + b[idLength + i]; unknown = unknown && b[idLength + i] === 255; }
+    // The segment holds all the rest, and a cluster of unknown size ends where the next one starts.
+    var inside = id === SEGMENT || id === CLUSTER && unknown;
+    if (unknown && !inside) return false;
+    return { size: idLength + sizeLength + (inside ? 0 : value), header: id === CLUSTER ? false : id === EBML ? true : null,
+      starts: id === EBML || id === CLUSTER, closes: id === CLUSTER && !unknown };
+  };
+  Splitter.prototype.push = function (data) {
+    var at = 0;
+    while (at < data.length && !this.broken) {
+      if (!this.left) {
+        var box = this.box(this.head);
+        while (box === null && at < data.length) { this.head.push(data[at++]); box = this.box(this.head); }
+        if (box === null) return;
+        if (box === false) { this.broken = true; this.chunks = []; this.head = []; return; }
+        var isHeader = box.header === null ? this.header === true : box.header;
+        if (box.starts || this.header !== null && this.header !== isHeader) this.flush();
+        this.header = isHeader;
+        this.chunks.push(new Uint8Array(this.head));
+        this.left = box.size - this.head.length;
+        this.closes = box.closes;
+        this.head = [];
+        if (this.left < 0) { this.broken = true; this.chunks = []; return; }
+      }
+      var part = data.subarray(at, at + this.left);
+      if (part.length) this.chunks.push(part.slice()); // the player may use its own piece again
+      at += part.length;
+      this.left -= part.length;
+      if (!this.left && this.closes) { this.closes = false; this.flush(); }
+    }
+  };
+
+  /** All whole pieces of one sound track, the oldest dropped first. */
+  function Tape(type) {
+    this.units = [];
+    this.bytes = 0;
+    this.offset = 0;
+    this.retype(type);
+  }
+  Tape.prototype.retype = function (type) {
+    var tape = this;
+    this.type = type;
+    this.init = null;
+    this.splitter = new Splitter(/webm/.test(type), function (header, data) {
+      if (header) { tape.init = { type: tape.type, data: data }; return; }
+      if (!tape.init) return;
+      tape.units.push({ init: tape.init, offset: tape.offset, data: data });
+      tape.bytes += data.length;
+      while (tape.bytes > MAX_BYTES && tape.units.length > 1) tape.bytes -= tape.units.shift().data.length;
+    });
+  };
+  Tape.prototype.push = function (data, offset) {
+    if (offset !== this.offset) this.offset = offset;
+    this.splitter.push(data);
+  };
+  /** The newest pieces that one sound track can play, in the order they came. */
+  Tape.prototype.playable = function () {
+    var last = this.units[this.units.length - 1];
+    if (!last || this.splitter.broken) return [];
+    for (var i = this.units.length; i > 0 && this.units[i - 1].init.type === last.init.type;) i--;
+    return this.units.slice(i);
+  };
+
+  var tapes = new WeakMap(), urls = new WeakMap(), bySrc = new Map();
+  var MS = window.MediaSource, SB = window.SourceBuffer;
+  function guarded(fn) { try { fn(); } catch (e) {} }
+  if (MS && SB) try {
+    var addSourceBuffer = MS.prototype.addSourceBuffer, append = SB.prototype.appendBuffer;
+    var createUrl = URL.createObjectURL;
+    URL.createObjectURL = function (o) {
+      var url = createUrl.apply(URL, arguments);
+      if (o instanceof MS) urls.set(o, url);
+      return url;
+    };
+    var forget = function (source) {
+      bySrc.forEach(function (tape, src) { if (tape.source === source) bySrc.delete(src); });
+    };
+    MS.prototype.addSourceBuffer = function (type) {
+      var buffer = addSourceBuffer.apply(this, arguments), source = this;
+      guarded(function () {
+        if (!/^audio\//i.test(type)) return;
+        var tape = new Tape(String(type));
+        tape.source = source;
+        tapes.set(buffer, tape);
+        bySrc.set(urls.get(source), tape);
+        source.addEventListener('sourceclose', function () { forget(source); });
+      });
+      return buffer;
+    };
+    SB.prototype.appendBuffer = function (data) {
+      var result = append.apply(this, arguments), tape = tapes.get(this), offset = this.timestampOffset;
+      if (tape) guarded(function () {
+        tape.push(data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data.buffer, data.byteOffset, data.byteLength), offset);
+      });
+      return result;
+    };
+    ['abort', 'changeType'].forEach(function (name) {
+      var orig = SB.prototype[name];
+      if (typeof orig !== 'function') return;
+      SB.prototype[name] = function (type) {
+        var result = orig.apply(this, arguments), tape = tapes.get(this);
+        if (tape) guarded(function () { if (name === 'abort') tape.splitter.reset(); else tape.retype(String(type)); });
+        return result;
+      };
+    });
+  } catch (e) {}
+
+  /* ---------- the second element ---------- */
+  // Only these are ever called on the player's element here: aay.js and YouTube change the public ones.
+  var play = HTMLMediaElement.prototype.play, pause = HTMLMediaElement.prototype.pause;
+  var prop = function (name) { return Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, name); };
+  var volume = prop('volume'), rate = prop('playbackRate');
+
+  /* While the copy is heard the player's volume is 0, and its speed may differ for a moment to meet the copy.
+   * YouTube and aay.js read what they set themselves, and get that afterwards. The player is not muted: Android's
+   * sound belongs to the page as long as one of the two has it, so it is never given away and asked for again. */
+  function Shield(v) {
+    var s = this;
+    this.v = v;
+    this.volume = volume.get.call(v);
+    this.rate = rate.get.call(v);
+    Object.defineProperty(v, 'volume', { configurable: true, get: function () { return s.volume; }, set: function (x) { s.volume = x; } });
+    Object.defineProperty(v, 'playbackRate', { configurable: true, get: function () { return s.rate; },
+      set: function (x) { s.rate = x; if (!s.moving) rate.set.call(v, x); } });
+    volume.set.call(v, 0);
+  }
+  Shield.prototype.speed = function (x) { this.moving = true; rate.set.call(this.v, x); };
+  Shield.prototype.steady = function () { this.moving = false; if (rate.get.call(this.v) !== this.rate) rate.set.call(this.v, this.rate); };
+  Shield.prototype.end = function () {
+    delete this.v.volume;
+    delete this.v.playbackRate;
+    volume.set.call(this.v, this.volume);
+    if (rate.get.call(this.v) !== this.rate) rate.set.call(this.v, this.rate);
+  };
+
+  var NEAR_S = 0.012, FADE_MS = 40, NUDGE_S = 0.4, SETTLE_MS = 150;
+  /* Brings an element nobody hears to where the other one is: a jump if it is far, then a little faster or slower.
+   * Both clocks are read in the same moment. Answers true once it is there twice in a row. */
+  var losses = {};      // what a change of speed itself costs an element, learned from the last time
+  function Meeting(from, to, speed) {
+    this.from = from;       // the unheard one
+    this.to = to;           // the heard one
+    this.speed = speed;     // sets the unheard one's speed
+    this.jumps = 0;
+    this.lead = 0.15;
+    this.until = 0;
+    this.good = 0;
+    this.nudged = false;
+    this.loss = losses[from.tagName] || 0;
+    this.backAt = 0;    // when its own speed is due again
+  }
+  Meeting.prototype.step = function (now, normal) {
+    var off = this.from.currentTime - this.to.currentTime;
+    if (this.from.seeking || this.from.readyState < 3 || this.from.paused) { this.good = 0; return false; }
+    if (this.backAt && now >= this.backAt) { this.backAt = 0; this.speed(normal); }
+    if (now < this.until) return false;
+    this.off = off;
+    if (Math.abs(off) <= NEAR_S * normal) {
+      this.speed(normal);
+      this.until = now + 60;
+      if (this.nudged) losses[this.from.tagName] = this.loss;
+      return ++this.good >= 2;
+    }
+    this.good = 0;
+    if (off > 2 || off < -0.3) {
+      if (this.jumps >= 4) return false;
+      // Loading takes time there: as long as the last jump took.
+      if (this.jumps++) this.lead = Math.max(0.05, Math.min(5, this.lead - off));
+      this.nudged = false;
+      this.speed(normal);
+      this.from.currentTime = this.to.currentTime + this.lead * normal;
+      this.until = now + 100;
+      return false;
+    }
+    // Standing still is a speed of 0; YouTube notices nothing of it, unlike of a pause. A short change of speed
+    // is lost in what is on its way out, so a small one lasts longer and is softer.
+    if (this.nudged) this.loss += off / normal * 0.6;
+    this.nudged = true;
+    var far = off / normal + this.loss, factor = far > 0.2 ? 0 : 1 - Math.max(-0.5, Math.min(0.5, far / NUDGE_S));
+    var takes = Math.abs(far / (1 - factor)) * 1000;
+    this.speed(normal * factor);
+    // The sound that is on its way out already keeps its speed: read the clocks only once that has settled.
+    this.backAt = now + Math.min(2000, takes);
+    this.until = this.backAt + SETTLE_MS;
+    return false;
+  };
+
+  var READY_MS = 4000, NEED_S = 18, LONGEST_MS = 25000;
+  var c = null; // the change that is going on
+
+  function ahead(v, buffered) {
+    for (var i = 0; i < buffered.length; i++)
+      if (buffered.start(i) <= v.currentTime + 0.1 && buffered.end(i) > v.currentTime) return buffered.end(i) - v.currentTime;
+    return 0;
+  }
+  function log(text) { console.log('[aay] sound cover: ' + text); }
+  function tapeOf(v) { return v && (bySrc.get(v.currentSrc) || bySrc.get(v.src)); }
+
+  function drop(why) {
+    var was = c;
+    if (!was) return;
+    c = null;
+    clearInterval(was.timer);
+    if (was.shield) was.shield.end();
+    guarded(function () { pause.call(was.audio); was.audio.removeAttribute('src'); was.audio.load(); });
+    guarded(function () { URL.revokeObjectURL(was.url); });
+    log(why);
+    guarded(function () { was.done(was.phase === 'done'); });
+  }
+
+  /** The player's element can be replaced by a new one meanwhile, which must not be heard either. */
+  function hold(v) {
+    if (!v || c.shield && c.shield.v === v) return;
+    if (c.shield) c.shield.end();
+    c.shield = new Shield(v);
+    c.meeting = null;
+  }
+
+  function fade(from, to, level, then) {
+    var began = performance.now(), mine = c;
+    var step = function () {
+      if (c !== mine) return;
+      var part = Math.min(1, (performance.now() - began) / FADE_MS);
+      to(level * part);
+      from(level * (1 - part));
+      if (part < 1) setTimeout(step, 8); else then();
+    };
+    step();
+  }
+
+  function tick() {
+    var now = performance.now(), v = c.player(), a = c.audio;
+    if (now - c.began > LONGEST_MS) return drop('took too long');
+    if (c.phase === 'loading') {
+      if (now - c.began > READY_MS) return drop('the copy was not ready, nothing changed');
+      if (v !== c.first || v.paused || v.seeking || v.ended) return drop('the player moved, nothing changed');
+      if (!c.meeting) c.meeting = new Meeting(a, v, function (x) { rate.set.call(a, x); });
+      if (!c.meeting.step(now, rate.get.call(v))) return;
+      c.phase = 'fading';
+      c.off = c.meeting.off;
+      hold(v);
+      c.level = c.shield.volume;
+      volume.set.call(v, c.level);
+      return fade(function (x) { volume.set.call(v, x); }, function (x) { volume.set.call(a, x); }, c.level, function () {
+        c.phase = 'covering';
+        c.meeting = null;
+        c.changedAt = performance.now();
+        c.src = v.currentSrc;
+        log('heard, ' + Math.round(c.off * 1000) + ' ms apart, ' + Math.round(ahead(a, a.buffered)) + ' s of sound');
+        c.change();
+      });
+    }
+    if (c.phase !== 'covering') return;
+    if (a.paused) return drop('stopped with the player'); // another app took the sound, from both
+    var left = ahead(a, a.buffered);
+    if (v) hold(v);
+    if (left < 0.3) {
+      if (v && Math.abs(v.currentTime - a.currentTime) > 0.5) v.currentTime = a.currentTime;
+      return drop('no more sound, the player goes on alone');
+    }
+    if (!v || !c.reloaded) {
+      // The player kept its stream after all: there is nothing to wait for.
+      if (now - c.changedAt > 3500 && v && !v.paused && v.readyState >= 3 && v.currentSrc === c.src) c.reloaded = true;
+      return;
+    }
+    if (v.paused || v.readyState < 1) return;
+    // A little time to play its first pictures, so that its clock is worth being read.
+    if (!c.meeting) c.meeting = new Meeting(v, a, function (x) { if (c.shield.v === v) c.shield.speed(x); });
+    if (!c.meeting.step(now, c.speed)) return;
+    c.phase = 'back';
+    c.off = c.meeting.off;
+    c.shield.steady();
+    fade(function (x) { volume.set.call(a, x); }, function (x) { if (c.shield) volume.set.call(c.shield.v, x); }, c.shield.volume, function () {
+      c.phase = 'done';
+      drop('the player is heard again after ' + ((performance.now() - c.changedAt) / 1000).toFixed(1) + ' s, ' +
+        Math.round(c.off * 1000) + ' ms apart, ' + (c.meeting ? c.meeting.jumps : 0) + ' jumps');
+    });
+  }
+
+  // These come before every listener of aay.js and YouTube.
+  ['volumechange', 'ratechange'].forEach(function (type) {
+    window.addEventListener(type, function (e) {
+      if (c && c.shield && c.shield.v === e.target) e.stopImmediatePropagation();
+    }, true);
+  });
+  window.addEventListener('loadstart', function (e) {
+    if (!c || c.phase === 'loading' || !e.target || e.target.tagName !== 'VIDEO') return;
+    c.reloaded = true;
+    if (e.target === c.player()) { hold(e.target); volume.set.call(e.target, 0); c.meeting = null; }
+  }, true);
+
+  window.__aayCover = {
+    /** Can the sound of this video be covered now? '' or why not. */
+    ready: function (v) {
+      if (c) return 'busy';
+      if (!v || v.paused || v.ended || v.seeking || v.readyState < 3) return 'not playing';
+      var tape = tapeOf(v);
+      if (!tape) return 'no copy';
+      if (!tape.playable().length) return 'copy empty';
+      if (ahead(v, v.buffered) < NEED_S) return 'little loaded';
+      return '';
+    },
+    /** Plays the copy, then calls [change], which makes the player load another stream. [done] hears how it ended. */
+    start: function (player, change, done) {
+      var v = player(), why = this.ready(v);
+      if (why) return why;
+      var units = tapeOf(v).playable(), source = new MS(), audio = document.createElement('audio');
+      c = { player: player, first: v, change: change, done: done || function () {}, audio: audio, phase: 'loading',
+        began: performance.now(), speed: rate.get.call(v), url: createUrl.call(URL, source) };
+      var mine = c;
+      audio.preservesPitch = true;
+      volume.set.call(audio, 0);
+      source.addEventListener('sourceopen', function () {
+        if (c !== mine) return;
+        try {
+          var buffer = addSourceBuffer.call(source, units[0].init.type), i = 0, init = null;
+          var next = function () {
+            if (c !== mine || source.readyState !== 'open') return;
+            if (i >= units.length) {
+              if (ahead(v, buffer.buffered) < NEED_S / 2) return drop('the copy is too short, nothing changed');
+              audio.currentTime = v.currentTime + 0.15;
+              rate.set.call(audio, mine.speed);
+              var p = play.call(audio);
+              if (p && p.catch) p.catch(function (e) { if (c === mine && mine.phase === 'loading') drop('the copy may not play (' + e.name + '), nothing changed'); });
+              return;
+            }
+            var unit = units[i];
+            if (init !== unit.init) { init = unit.init; append.call(buffer, init.data); return; }
+            i++;
+            if (buffer.timestampOffset !== unit.offset) buffer.timestampOffset = unit.offset;
+            append.call(buffer, unit.data);
+          };
+          buffer.addEventListener('updateend', next);
+          buffer.addEventListener('error', function () { if (c === mine) drop('the copy could not be read, nothing changed'); });
+          next();
+        } catch (e) { if (c === mine) drop('failed: ' + e.name); }
+      }, { once: true });
+      audio.src = mine.url;
+      mine.timer = setInterval(function () { try { tick(); } catch (e) { drop('failed: ' + e); } }, 25);
+      return '';
+    },
+    /** The user, the app or another app acts: the player alone counts, at once. */
+    stop: function (why) {
+      if (!c) return;
+      var v = c.player(), at = c.audio.currentTime;
+      if (c.phase === 'covering' && v && !v.seeking && Math.abs(v.currentTime - at) > 0.5) v.currentTime = at;
+      drop(why);
+    },
+    /** Where the sound is that is heard, in seconds, while the player loads; null otherwise. */
+    heardAt: function () { return c && c.phase === 'covering' && !c.audio.paused ? c.audio.currentTime : null; },
+    get busy() { return !!c; },
+    /** For tests. */
+    Splitter: Splitter, Tape: Tape, Meeting: Meeting
+  };
+})();
