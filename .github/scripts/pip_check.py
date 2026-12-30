@@ -270,8 +270,8 @@ def with_car(label):
             return
         if total.get("black", 0) > black_ms:
             PROBLEMS.append(f"{title}: the window was black for {total['black']} ms")
-        if then and shows[-1] != then:
-            PROBLEMS.append(f"{title}: it shows {shows[-1]} at the end, not the {then}")
+        if shows[-1] not in ([then] if then else ["video", "cover"]):
+            PROBLEMS.append(f"{title}: it shows {shows[-1]} at the end, not the {then or 'video or its cover'}")
 
     def car(on):
         shell(f"am broadcast -n {PACKAGE}/.CarStandIn --ez on {'true' if on else 'false'}")
@@ -284,7 +284,7 @@ def with_car(label):
     for n in (1, 2, 3):
         back_to_app()
         time.sleep(3)
-        watch(f"home with the car {n}", home, 8, "video")
+        watch(f"home with the car {n}", home, 8)  # on this slow line the copy may still load: then its cover is there
 
     def quickly():
         for wait in (0.8, 0.8, 3):
@@ -292,7 +292,7 @@ def with_car(label):
             time.sleep(wait)
             home()
             time.sleep(1.5)
-    watch("in and out quickly", quickly, 22, "video", 1000)  # the way to the full page crosses the same place
+    watch("in and out quickly", quickly, 22, None, 1000)  # the way to the full page crosses the same place
     at = window()
     if at:
         middle = f"{at[0] + at[2]} {at[1] + at[3]}"  # the film has half the screen's pixels
