@@ -10,4 +10,4 @@ for name in sys.argv[1:]:
     for i in range(first, last):
         if l[i] < loud * .5: st = i if st is None else st
         elif st is not None: out.append((round(st * S / 48000, 2), (i - st) * S // 48)); st = None
-    print("weakest:", sorted((round(l[i] / loud, 2), round(i * S / 48000, 2)) for i in range(first, last))[:10]); print(f"{name}: level {loud:.0f}, weaker than half (second, ms): {out}; louder than 1.3 times: {[(round(i * S / 48000, 2), round(l[i] / loud, 2)) for i in range(first, last) if l[i] > loud * 1.3][:12]}")
+    print("weakest:", sorted((round(l[i] / loud, 2), round(i * S / 48000, 2)) for i in range(first + 200, last))[:6]); print(f"{name}: level {loud:.0f}, weaker than half (second, ms): {out}; louder than 1.3 times: {[(round(i * S / 48000, 2), round(l[i] / loud, 2)) for i in range(first, last) if l[i] > loud * (1.9 if 'webm' in name else 1.3)][:20]}")

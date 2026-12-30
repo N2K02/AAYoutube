@@ -185,7 +185,7 @@
   /* While the copy is heard the player's volume is 0, and its speed may differ for a moment to meet the copy.
    * YouTube and aay.js read what they set themselves, and get that afterwards. The player is not muted: Android's
    * sound belongs to the page as long as one of the two has it, so it is never given away and asked for again. */
-  function Shield(v) {
+  function Shield(v, level) {
     var s = this;
     this.v = v;
     this.volume = volume.get.call(v);
@@ -193,7 +193,7 @@
     Object.defineProperty(v, 'volume', { configurable: true, get: function () { return s.volume; }, set: function (x) { s.volume = x; } });
     Object.defineProperty(v, 'playbackRate', { configurable: true, get: function () { return s.rate; },
       set: function (x) { s.rate = x; if (!s.moving) rate.set.call(v, x); } });
-    volume.set.call(v, 0);
+    if (level === 0) volume.set.call(v, 0);
   }
   Shield.prototype.speed = function (x) { this.moving = true; rate.set.call(this.v, x); };
   Shield.prototype.steady = function () { this.moving = false; if (rate.get.call(this.v) !== this.rate) rate.set.call(this.v, this.rate); };
@@ -204,7 +204,7 @@
     if (rate.get.call(this.v) !== this.rate) rate.set.call(this.v, this.rate);
   };
 
-  var NEAR_S = 0.012, FADE_MS = 40, NUDGE_S = 0.4, SETTLE_MS = 150;
+  var NEAR_S = 0.012, FADE_MS = 30, RISE_MS = 70, NUDGE_S = 0.4, SETTLE_MS = 150;
   /* Brings an element nobody hears to where the other one is: a jump if it is far, then a little faster or slower.
    * Both clocks are read in the same moment. Answers true once it is there twice in a row. */
   var losses = {};      // what a change of speed itself costs an element, learned from the last time
@@ -280,21 +280,23 @@
   }
 
   /** The player's element can be replaced by a new one meanwhile, which must not be heard either. */
-  function hold(v) {
+  function hold(v, level) {
     if (!v || c.shield && c.shield.v === v) return;
     if (c.shield) c.shield.end();
-    c.shield = new Shield(v);
+    c.shield = new Shield(v, level);
     c.meeting = null;
   }
 
+  /* A volume that rises is heard some 60 ms later than one that falls, measured in Chromium. So the new one
+   * rises first and the old one falls after that: for a moment both are heard, at the same place. */
   function fade(from, to, level, then) {
     var began = performance.now(), mine = c;
     var step = function () {
       if (c !== mine) return;
-      var part = Math.min(1, (performance.now() - began) / FADE_MS);
-      to(level * part);
-      from(level * (1 - part));
-      if (part < 1) setTimeout(step, 8); else then();
+      var t = performance.now() - began, down = (t - RISE_MS) / FADE_MS;
+      to(level * Math.min(1, t / FADE_MS));
+      from(level * (1 - Math.max(0, Math.min(1, down))));
+      if (down < 1) setTimeout(step, 8); else then();
     };
     step();
   }
@@ -311,7 +313,6 @@
       c.off = c.meeting.off;
       hold(v);
       c.level = c.shield.volume;
-      volume.set.call(v, c.level);
       return fade(function (x) { volume.set.call(v, x); }, function (x) { volume.set.call(a, x); }, c.level, function () {
         c.phase = 'covering';
         c.meeting = null;
@@ -324,7 +325,7 @@
     if (c.phase !== 'covering') return;
     if (a.paused) return drop('stopped with the player'); // another app took the sound, from both
     var left = ahead(a, a.buffered);
-    if (v) hold(v);
+    if (v) hold(v, 0);
     if (left < 0.3) {
       if (v && Math.abs(v.currentTime - a.currentTime) > 0.5) v.currentTime = a.currentTime;
       return drop('no more sound, the player goes on alone');
@@ -357,7 +358,7 @@
   window.addEventListener('loadstart', function (e) {
     if (!c || c.phase === 'loading' || !e.target || e.target.tagName !== 'VIDEO') return;
     c.reloaded = true;
-    if (e.target === c.player()) { hold(e.target); volume.set.call(e.target, 0); c.meeting = null; }
+    if (e.target === c.player()) { hold(e.target, 0); volume.set.call(e.target, 0); c.meeting = null; }
   }, true);
 
   window.__aayCover = {
