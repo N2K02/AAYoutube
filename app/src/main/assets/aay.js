@@ -3539,15 +3539,35 @@
    * 144p is as small as it gets. YouTube's web player offers nothing below it and always loads a picture; a page
    * that says it is hidden is stopped, not played as sound alone (read on m.youtube.com, Dec 30, 2026). At 144p the
    * picture was about 57 kbit/s and the sound 127: some 25 of 82 MB an hour. */
-  var SONG_LEAST_S = 60, SONG_RETRY_MS = 30000, SONG_RETRY_BACK_MS = 5000, SONG_WAIT_MS = 24000;
+  var SONG_LEAST_S = 60, SONG_RETRY_MS = 30000, SONG_RETRY_BACK_MS = 5000, SONG_WAIT_MS = 24000, SONG_MOST_H = 240;
   A.songModeActive = startsSmall;
-  var song = { since: 0, screenOff: false, stored: startsSmall, key: '', fails: 0, retryAt: 0, retryBackAt: 0, why: '' };
+  var song = { since: 0, screenOff: false, stored: startsSmall, key: '', fails: 0, retryAt: 0, retryBackAt: 0, why: '',
+    made: startsSmall ? urlId() : '', // the video that song mode made small, until somebody has seen it in its own quality
+    before: '', lifted: '', tries: 0, triedAt: 0 };
   function songWanted() {
     if (!songModeOn() || !A.songModeActive || !pageHidden() || isAd()) return false;
     var v = getVideo();
     return !(v && v.duration === Infinity); // a live stream
   }
   function isSmall() { return !!song.key && qualityApply.last === song.key && song.key.indexOf(qualityVideoId() + ':') === 0; }
+  function qualityNow(p) { try { return p.getPlaybackQuality() || ''; } catch (e) { return ''; } }
+  /** The quality to ask for by name, as the video is seen and still as small as song mode makes it; '' if all is well.
+   *  Asked what is on now and not how it came: over the small window, the mini player, the car's screen or straight.
+   *  Auto alone brings nothing back: YouTube stays at 144p as long as that is allowed (seen on a phone). */
+  function pictureOwed(p, id) {
+    if (!p || !id || pageHidden() || songWanted()) return '';
+    // The smallest was asked for last: that is what comes, whatever is still there.
+    var asked = isSmall(), now = asked ? 0 : qualityHeight[qualityNow(p)] || 0, auto = savedQuality() === 'auto', made = song.made === id;
+    if (now > SONG_MOST_H) { if (made) song.made = ''; return ''; }
+    if (!now && !asked || auto && !made) return '';
+    var want = desiredQuality();
+    if (auto) {
+      var usual = qualityHeight[song.before] > SONG_MOST_H ? song.before : CFG.metered ? 'large' : 'hd720';
+      if (want === 'auto' || qualityHeight[usual] < qualityHeight[want]) want = usual;
+    }
+    want = availableQuality(p, want);
+    return qualityHeight[want] > (now || SONG_MOST_H) ? want : '';
+  }
   function stopCover(why, stay) { if (window.__aayCover && window.__aayCover.busy) window.__aayCover.stop(why, stay); }
   // The page is often seen again a moment before the app says so.
   function seenChanged() {
@@ -3555,6 +3575,7 @@
     var hidden = pageHidden();
     if (hidden === !!song.since) return;
     song.since = hidden ? Date.now() : 0;
+    if (!hidden && song.stored && !song.made) song.made = qualityVideoId(); // it began small, and was asked nothing yet
     songStore();
     if (!hidden) applyPreferredQuality();
   }
@@ -3585,9 +3606,11 @@
     if (small && !(v.duration - v.currentTime >= SONG_LEAST_S)) return false;
     var actual = '', sound = cover.soundRate(v);
     try { actual = p.getPlaybackQuality(); } catch (e) {}
+    if (small && qualityHeight[actual] > SONG_MOST_H) song.before = actual;
     if (small && !isSmall() && qualityHeight[actual] <= qualityHeight[chosen]) {
       qualityApply.player = p;
       qualityApply.key = qualityApply.last = song.key = key; // it started like this
+      song.made = id;
       return true;
     }
     var transitionStart = Date.now();
@@ -3834,34 +3857,41 @@
   function blackInSmallWindow(p) {
     try { return (A.inPip || A.isMini) && !A.isCar && qualityHeight[p.getPlaybackQuality()] > 1080; } catch (e) { return false; }
   }
+  /** Back from song mode it waits only until enough is loaded, and asks again for as long as somebody looks. */
+  function askAgain() {
+    if (!songRetry) songRetry = setInterval(function () {
+      if (pictureOwed(ytPlayer(), qualityVideoId())) return applyPreferredQuality();
+      clearInterval(songRetry); songRetry = 0;
+    }, 2000);
+  }
   function applyPreferredQuality(now) {
     if (BROWSE) return;
     var p = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
     if (!p) return;
     // Preserve the already buffered stream while the renderer is detached. Only a video that was
     // asked nothing yet gets the limit of Auto, as it loads.
-    var small = songWanted(), wasSmall = isSmall();
-    if (carSound() && !small && !wasSmall && (savedQuality() !== 'auto' || qualityApply.last.indexOf(qualityVideoId() + ':') === 0)) return;
-    var chosen = availableQuality(p, desiredQuality());
+    var small = songWanted(), qualityId = qualityVideoId(), owed = pictureOwed(p, qualityId);
+    if (carSound() && !small && !owed && (savedQuality() !== 'auto' || qualityApply.last.indexOf(qualityVideoId() + ':') === 0)) return;
+    var chosen = owed || availableQuality(p, desiredQuality());
     // Each video uses its highest available tier at or below the saved
     // maximum. Only Auto is adaptive, including under temporary device/PiP
     // ceilings. A lower-res video must never change the persisted maximum.
-    var adaptive = savedQuality() === 'auto' && !bgSaverActive() && !small;
+    var adaptive = savedQuality() === 'auto' && !bgSaverActive() && !small && !owed;
     var low = adaptive ? 'tiny' : chosen;
     var high = adaptive ? (chosen === 'auto' ? 'highres' : chosen) : chosen;
-    var qualityId = qualityVideoId();
     var key = qualityId + ':' + low + '-' + high;
+    if (owed) askAgain();
+    // Asked for by name already, and still small: YouTube did not take it. Not without end, a video may have no more.
+    if (owed && qualityApply.key === key && Date.now() - song.triedAt > 8000 && song.tries < 4) { song.tries++; song.triedAt = Date.now(); qualityApply.key = ''; }
     if (qualityApply.player === p && qualityApply.key === key) return;
     var activeVideo = getVideo();
-    if (now !== true && heard(activeVideo, qualityId) && !blackInSmallWindow(p)) {
-      if ((small || wasSmall) && changeCovered(key, chosen)) return;
-      // Back from song mode it waits only until enough is loaded, and asks again for as long as somebody looks.
-      if (wasSmall && !small && songModeOn() && !songRetry) songRetry = setInterval(function () {
-        if (isSmall() && !pageHidden()) return applyPreferredQuality();
-        clearInterval(songRetry); songRetry = 0;
-      }, 2000);
+    // Back in its own quality, Auto may choose again. That loads nothing anew: what plays is within the range.
+    var eased = adaptive && qualityId && song.lifted === qualityId && qualityHeight[qualityNow(p)] > SONG_MOST_H &&
+      (chosen === 'auto' || qualityHeight[qualityNow(p)] <= qualityHeight[chosen]);
+    if (now !== true && !eased && heard(activeVideo, qualityId) && !blackInSmallWindow(p)) {
+      if ((small || owed) && changeCovered(key, chosen)) return;
       if (qualityWaits !== key) console.log('[aay] quality ' + chosen + ' waits for ' +
-        (wasSmall && !small && songModeOn() ? 'enough sound to carry over, a pause or the next video' : 'a pause or the next video'));
+        (owed ? 'enough sound to carry over, a pause or the next video' : 'a pause or the next video'));
       qualityWaits = key;
       return;
     }
@@ -3883,7 +3913,9 @@
       qualityApply.player = p;
       qualityApply.key = key;
       qualityApply.at = Date.now();
-      if (small) song.key = key;
+      if (small) { song.key = key; song.made = qualityId; song.tries = 0; }
+      if (small || eased) song.lifted = '';
+      if (owed) { song.lifted = qualityId; song.triedAt = Date.now(); }
       var appliedAt = qualityApply.at;
       // Record actual vs requested quality for diagnosis, without forcing more
       // source changes when the server/device cannot serve the requested tier.

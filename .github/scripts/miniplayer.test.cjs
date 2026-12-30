@@ -3704,7 +3704,9 @@ test('Smart Song Mode: the car\'s music mode has it too, and the way to the pict
   cover.slow = true; // the copy needs a second, and the car's screen is there by then
   p.window.__aay.audioMode(false, false); p.window.__aay.songMode(false); p.window.__aay.car(true); cover.go(); p.flush();
   assert.equal(cover.starts, 2);
-  assert.deepEqual(p.qualityCalls.at(-1), ['tiny', 'hd720'], 'Auto up to what the car\'s screen shows');
+  assert.deepEqual(p.qualityCalls.at(-1), FULL, 'by name: Auto alone would stay small');
+  p.player.setCurrentQuality('hd720'); cover.end(); p.flush();
+  assert.deepEqual(p.qualityCalls.at(-1), ['tiny', 'hd720'], 'then Auto up to what the car\'s screen shows');
 });
 
 test('Smart Song Mode: a page that starts unseen starts small', () => {
@@ -3731,12 +3733,79 @@ test('Smart Song Mode: a video that YouTube started small already is left alone'
 test('Smart Song Mode: after two changes that could not be hidden the sound is not risked again', () => {
   const { p, cover } = songPage();
   leave(p);
-  cover.end('covering'); p.flush();
+  p.player.setCurrentQuality('tiny'); cover.end('covering'); p.flush();
   comeBack(p);
   assert.equal(cover.starts, 2);
   cover.end('covering'); p.flush();
   leave(p);
   assert.equal(cover.starts, 2);
+});
+
+/** YouTube as it is: a range that allows what plays changes nothing. */
+function likeYouTube(p, start = 'hd720') {
+  const order = ['tiny', 'small', 'medium', 'large', 'hd720', 'hd1080'], set = p.player.setPlaybackQualityRange;
+  let now = start;
+  p.player.getPlaybackQuality = () => now;
+  p.player.setPlaybackQualityRange = (from, to) => {
+    set.call(p.player, from, to);
+    const at = order.indexOf(now), low = order.indexOf(from), high = to === 'highres' ? 5 : order.indexOf(to);
+    now = order[Math.max(low, Math.min(high, at))];
+  };
+  return () => now;
+}
+const pass = (p, seconds) => { for (let i = 0; i < seconds; i += 2) { p.advance(2000); p.runIntervals(); p.flush(); } };
+const BACK = {
+  'straight': p => comeBack(p),
+  'over the small window': p => { p.window.__aay.pip(true); p.window.__aay.songMode(false); pass(p, 10); p.window.__aay.pip(false); comeBack(p); },
+  'to the small window': p => { p.window.__aay.pip(true); p.window.__aay.songMode(false); },
+  'to the mini player': p => { comeBack(p); p.window.__aay.mini && p.window.__aay.mini(true); },
+  'to the car\'s screen': p => { p.window.innerWidth = 1280; p.window.innerHeight = 613; p.window.__aay.car(true); p.window.__aay.songMode(false); },
+};
+for (const [way, back] of Object.entries(BACK)) for (const preferredQuality of ['auto', 'hd720']) for (const screenOff of [false, true]) {
+  test(`Smart Song Mode: the picture comes back ${way}, with ${preferredQuality}${screenOff ? ' and the screen off before' : ''}`, () => {
+    for (const next of [false, true]) {
+      const { p, cover } = songPage({ cfg: { preferredQuality } }), now = likeYouTube(p);
+      const start = cover.start;
+      cover.start = function (...a) { const why = start.apply(this, a); if (!why) setTimeoutLike(() => this.end()); return why; };
+      const ends = []; function setTimeoutLike(fn) { ends.push(fn); }
+      const settle = () => { while (ends.length) { ends.shift()(); p.flush(); } };
+      leave(p, screenOff); settle();
+      if (next) { nextVideo(p); settle(); }
+      assert.equal(now(), 'tiny');
+      back(p); settle(); pass(p, 6); settle(); pass(p, 4); settle();
+      assert.equal(now(), 'hd720', `${next ? 'the next video' : 'the same video'}: ${JSON.stringify(p.qualityCalls)}`);
+      if (preferredQuality === 'auto') assert.equal(p.qualityCalls.at(-1)[0], 'tiny', 'and Auto is Auto again');
+      const calls = p.qualityCalls.length;
+      pass(p, 60);
+      assert.equal(p.qualityCalls.length, calls, 'nothing is asked for again');
+    }
+  });
+}
+
+test('Smart Song Mode: what the user picked is never overwritten, and a small picture of YouTube\'s own Auto stays', () => {
+  const own = songPage({ cfg: { preferredQuality: 'tiny' } }), small = likeYouTube(own.p, 'tiny');
+  leave(own.p); comeBack(own.p); pass(own.p, 20);
+  assert.equal(small(), 'tiny');
+  const auto = songPage({ cfg: { preferredQuality: 'auto' } }), now = likeYouTube(auto.p, 'tiny');
+  pass(auto.p, 20);
+  assert.equal(now(), 'tiny', 'a slow network: song mode had no part in it');
+});
+
+test('Smart Song Mode: back while the change to the small picture is still going on', () => {
+  const { p, cover } = songPage({ cfg: { preferredQuality: 'auto' } });
+  cover.slow = true;
+  leave(p); cover.go(); // asked for, and not there yet
+  comeBack(p); cover.end(); p.flush(); pass(p, 4);
+  cover.go(); p.flush();
+  assert.deepEqual(p.qualityCalls.at(-1), FULL);
+});
+
+test('Smart Song Mode: a video that has no more than a small picture is not asked for more without end', () => {
+  const { p, cover } = songPage(); // the player answers nothing
+  leave(p); p.player.setCurrentQuality('tiny'); cover.end(); p.flush();
+  comeBack(p); cover.end(); p.flush();
+  for (let i = 0; i < 40; i++) { pass(p, 10); if (cover.busy) cover.end(); p.flush(); }
+  assert.ok(cover.starts <= 6, String(cover.starts));
 });
 
 test('Smart Song Mode: the picture comes back as soon as enough is loaded, without a pause or the next video', () => {
