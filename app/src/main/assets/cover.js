@@ -451,14 +451,20 @@
    * the page would be taken for the player's by YouTube and by aay.js. */
   var SOFT_MS = 400, STILL_MS = 10000, LATE_S = 0.35, THERE_S = 0.15, IMAGE_MS = 6000;
   function Picture(player, film, image, clock, same, reloaded) {
-    var p = this, units = film ? film.playable() : [];
+    var units = film ? film.playable() : [];
     this.player = player;
     this.image = image;
     this.clock = clock;
     this.same = same;
     this.reloaded = reloaded; // the player has the new stream
     this.canvas = document.createElement('canvas');
-    if (!units.length) return;
+    if (units.length) this.units = units;
+  }
+  /** A second video to decode would delay the page's own while a window opens: only when it is needed soon. */
+  Picture.prototype.prepare = function () {
+    var p = this, units = this.units;
+    this.units = null;
+    if (!units) return;
     var copy = document.createElement('video');
     copy.muted = true;
     copy.playsInline = true;
@@ -549,7 +555,7 @@
     this.shown = 0;
     clearInterval(this.timer);
     var k = this.canvas, copy = this.copy;
-    this.copy = this.image = null;
+    this.copy = this.image = this.units = null;
     if (k.parentNode) k.parentNode.removeChild(k);
     calmly(false);
     k.width = k.height = 0;
@@ -695,6 +701,7 @@
       c.phase = 'fading';
       c.off = off;
       c.trace = traced(c.meeting);
+      if (c.picture) guarded(function () { c.picture.prepare(); });
       hold(v);
       c.level = c.shield.volume;
       return fade(function (x) { volume.set.call(v, x); }, function (x) { volume.set.call(a, x); }, c.level, function () {

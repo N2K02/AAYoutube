@@ -1730,8 +1730,13 @@
           sb.segs = list[i].segments.map(function (s) { return { a: s.segment[0], b: s.segment[1] }; });
         }
       }
+      var v = getVideo();
+      if (v) sbTick(v); // at once: the next look may be seconds away, and the beginning was heard until then
     }).catch(function () {});
   }
+  // Asked for as the video begins to load, so that a part at its start is left out before anything of it is heard.
+  window.addEventListener('loadstart', function (e) { if (e.target === getVideo() && /^\/watch/.test(location.pathname)) sbLoad(urlId()); }, true);
+  window.addEventListener('loadedmetadata', function (e) { if (e.target === getVideo() && sb.id === urlId()) sbTick(e.target); }, true);
   function sbTick(v) {
     if (!CFG.sponsorBlock || !sb.segs.length || isAd()) return;
     var t = v.currentTime;
