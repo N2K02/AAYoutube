@@ -1172,7 +1172,7 @@ test('saved quality missing on a video: nearest lower tier, preference kept', ()
   p.flush();
   assert.deepEqual(p.qualityCalls.at(-1), ['hd1080', 'hd1080'], 'best available at or below the choice');
   p.player.getAvailableQualityLevels = () => ['medium', 'small'];
-  p.location.search = '?v=anotherOne1'; // another video
+  p.location.search = '?v=anotherOne1'; p.location.href = 'https://m.youtube.com/watch?v=anotherOne1'; // another video
   p.window.__aay.cmd('pause'); // what waits is applied while nobody listens
   p.window.__aay.setBg(true); p.window.__aay.setBg(false); // force re-apply
   assert.deepEqual(p.qualityCalls.at(-1), ['medium', 'medium']);
