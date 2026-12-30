@@ -676,7 +676,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
                 private fun soundOnAgain(caller: String): Boolean {
                     if (!CarMute.fromCar(WebHost.inCar(), caller)) { carMute.over(); return false }
                     val audio = getSystemService(android.media.AudioManager::class.java)
-                    val free = audio == null || audio.mode == android.media.AudioManager.MODE_NORMAL && !audio.isMusicActive
+                    val free = !WebHost.carSoundTaken && (audio == null || audio.mode == android.media.AudioManager.MODE_NORMAL)
                     return when (carMute.pressed(snapshot.userPaused && !snapshot.playing, free, android.os.SystemClock.elapsedRealtime())) {
                         CarMute.Press.PAUSE -> false
                         CarMute.Press.SAME -> true

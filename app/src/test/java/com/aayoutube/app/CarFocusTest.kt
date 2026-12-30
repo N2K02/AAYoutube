@@ -47,6 +47,12 @@ class CarFocusTest {
         assertFalse("a page that opens paused takes nothing", CarFocusPolicy.waits(true, playing.copy(playing = false), false))
         assertFalse(CarFocusPolicy.waits(true, playing.copy(userPaused = true), false))
         assertFalse("another app has the sound", CarFocusPolicy.waits(true, playing, held = true))
+        assertTrue(CarFocusPolicy.taken(android.media.AudioManager.AUDIOFOCUS_LOSS))
+        assertTrue(CarFocusPolicy.taken(android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT))
+        assertFalse("a direction", CarFocusPolicy.taken(android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK))
+        assertFalse("it is ours again", CarFocusPolicy.taken(android.media.AudioManager.AUDIOFOCUS_GAIN))
+        assertFalse("seen on an emulator: it counts our own player eight seconds after the pause",
+            read("PlaybackService.kt").substringAfter("fun soundOnAgain").substringBefore("override fun onPlay").contains("isMusicActive"))
         val focus = read("CarFocus.kt")
         assertTrue(focus.contains("if (!waiting) main.postDelayed(limit"))
         assertTrue(read("WebHost.kt").contains("carFocus.release(\"the car is gone\")"))
