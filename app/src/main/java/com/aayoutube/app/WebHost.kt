@@ -74,6 +74,8 @@ object WebHost {
     private var webGeneration = 0
     internal val rendererGeneration: Int get() = webGeneration
     private var scriptHandler: ScriptHandler? = null
+    /** What the installed script tells the next page: in the car, and music mode there. */
+    private var scriptPlace = false to false
     private var link: Messenger? = null
     private var linkEpoch = -1
     private var frozen = false
@@ -579,9 +581,12 @@ object WebHost {
             ";window.__AAY_QUIET_UNTIL=" + handover.until + ";\n" + source
     }
 
+    private fun scriptPlace() = (carDisplay || carShown) to carAudioRetained.value
+
     private fun installScript(w: WebView) {
         runCatching { scriptHandler?.remove() }
         scriptHandler = null
+        scriptPlace = scriptPlace()
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             scriptHandler = WebViewCompat.addDocumentStartJavaScript(w, script(), setOf("https://*.youtube.com"))
         }
@@ -1295,6 +1300,8 @@ object WebHost {
         shown, inPip.value, carDisplay || carProjectionActive(), Features.current.backgroundPlay)
 
     private fun syncWebAudioMode(pipEntering: Boolean = false) {
+        // The next page has to know from its start whether it is in the car, and whether anybody sees it.
+        web?.takeIf { scriptPlace != scriptPlace() }?.let(::installScript)
         js("window.__aay&&window.__aay.audioMode&&window.__aay.audioMode(${carAudioRetained.value},${!pipEntering && backgroundWebAudio()})")
     }
 

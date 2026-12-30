@@ -121,6 +121,7 @@ function playerPage(options = {}) {
     __AAY_CFG: Object.assign({ backgroundPlay: true, blockAds: false, sponsorBlock: false, returnDislike: false }, options.cfg || {}),
     __AAY_BROWSE: !!options.browse,
     __AAY_CAR: !!options.car,
+    __AAY_AUDIO_ONLY: !!options.carSound,
     ytcfg: options.signedIn === undefined ? null : {
       get(name) { return name === 'LOGGED_IN' ? options.signedIn : undefined; },
     },
@@ -1724,6 +1725,38 @@ test('Auto retains adaptive quality under thermal and mini or PiP ceilings', () 
   assert.deepEqual(p.qualityCalls.at(-1), ['tiny', 'hd720']);
   p.window.__aay.pip(false);
   assert.deepEqual(p.qualityCalls.at(-1), ['tiny', 'highres']);
+});
+
+test('Auto ends in the car at what its screen can show, and nowhere else', () => {
+  const inCar = (width, height, cfg) => {
+    const p = playerPage({ quality: true, noVideo: true, car: true, cfg: { preferredQuality: 'auto', ...cfg } });
+    p.window.innerWidth = width; p.window.innerHeight = height;
+    p.window.__aay.applyQuality();
+    return p.qualityCalls.at(-1);
+  };
+  assert.deepEqual(inCar(1280, 613), ['tiny', 'hd720']);
+  assert.deepEqual(inCar(800, 480), ['tiny', 'hd720'], '720p at least');
+  assert.deepEqual(inCar(1920, 1080), ['tiny', 'hd1080']);
+  assert.deepEqual(inCar(2560, 1440), ['tiny', 'hd1440']);
+  assert.deepEqual(inCar(2560, 1440, { thermal: 3 }), ['tiny', 'hd1080'], 'a hot phone goes lower');
+  assert.deepEqual(inCar(1280, 613, { preferredQuality: 'hd1080' }), ['hd1080', 'hd1080'], 'a chosen quality stays');
+  const phone = playerPage({ quality: true, noVideo: true, cfg: { preferredQuality: 'auto' } });
+  phone.window.__aay.applyQuality();
+  assert.deepEqual(phone.qualityCalls.at(-1), ['tiny', 'highres']);
+});
+
+test('a song opened in the car\'s music mode is limited once, and never loaded again for it', () => {
+  const p = playerPage({ quality: true, carSound: true, cfg: { preferredQuality: 'auto' } });
+  p.window.innerWidth = 1280; p.window.innerHeight = 613;
+  p.video.trigger('loadedmetadata');
+  p.flush();
+  assert.deepEqual(p.qualityCalls, [['tiny', 'hd720']]);
+  p.window.__aay.cmd('pause');
+  p.window.__aay.applyQuality();
+  p.runIntervals();
+  assert.equal(p.qualityCalls.length, 1);
+  p.window.__aay.car(true); p.window.__aay.audioMode(false, false); p.flush();
+  assert.equal(p.qualityCalls.length, 1, 'the way back to the picture keeps the stream');
 });
 
 test('captured media loadstart binds a new video immediately without DOM ticks', () => {

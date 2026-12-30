@@ -3599,9 +3599,22 @@
       ' limit=' + (effectiveCap() || 'none') + (thermalHot ? ' hot' : ''));
   }
   A.logPlayingFormat = logPlayingFormat;
+  /* Auto asks YouTube for every tier, and then YouTube no longer looks at the size of the picture: on a car
+   * screen 613 pixels high, and for a song nobody watches, it went up to 4K. So Auto ends in the car at the
+   * first tier that fills the screen, 720p at least. Music mode keeps the same limit, because another one
+   * would load the stream again on the way there and back. */
+  function carSound() { return A.audioOnly && !A.backgroundAudioMode; }
+  function carCeiling() {
+    if (!A.isCar && !carSound()) return '';
+    var side = Math.min(window.innerWidth || 0, window.innerHeight || 0) * (window.devicePixelRatio || 1);
+    for (var i = qualityOrder.indexOf('hd720'); i < qualityOrder.length; i++)
+      if (qualityHeight[qualityOrder[i]] >= side) return qualityOrder[i];
+    return '';
+  }
   function desiredQuality() {
     if (bgSaverActive()) return BG_SAVER_QUALITY;
-    var q = capForDevice(savedQuality());
+    var q = capForDevice(savedQuality()), car = savedQuality() === 'auto' ? carCeiling() : '';
+    if (car && (q === 'auto' || qualityOrder.indexOf(q) > qualityOrder.indexOf(car))) q = car;
     if ((A.inPip || A.isMini) && (q === 'auto' || qualityOrder.indexOf(q) > qualityOrder.indexOf(PIP_MAX_QUALITY)))
       return PIP_MAX_QUALITY;
     return q;
@@ -3642,11 +3655,12 @@
     try { return (A.inPip || A.isMini) && !A.isCar && qualityHeight[p.getPlaybackQuality()] > 1080; } catch (e) { return false; }
   }
   function applyPreferredQuality(now) {
-    // Preserve the already buffered stream while the renderer is detached.
-    if (A.audioOnly && !A.backgroundAudioMode) return;
     if (BROWSE) return;
     var p = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
     if (!p) return;
+    // Preserve the already buffered stream while the renderer is detached. Only a new page's player,
+    // which was asked nothing yet, gets the limit of Auto.
+    if (carSound() && (savedQuality() !== 'auto' || qualityApply.player === p)) return;
     var chosen = availableQuality(p, desiredQuality());
     // Each video uses its highest available tier at or below the saved
     // maximum. Only Auto is adaptive, including under temporary device/PiP
