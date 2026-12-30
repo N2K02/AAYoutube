@@ -974,7 +974,7 @@ def use(label, apk):
                 # Behind the clock by the silence is no loss: the video waited. The rest was skipped or heard twice.
                 off = (round(then - at + sum(g[1] for g in gaps)) - (30_000 if step is forward_after_move else 0) + 5_000_000) % 10_000_000 - 5_000_000  # that clock starts anew
                 print(f"  {label:8} {title:32} {'skipped' if off > 0 else 'repeated'} {abs(off)} ms", flush=True)
-                if label == "after" and abs(off) > 500:
+                if label == "after" and abs(off) > (2000 if step is tap_after_pause else 500):  # five new pages, each from a whole second
                     PROBLEMS.append(f"{title}: {'skipped' if off > 0 else 'repeated'} {abs(off)} ms")
             if gaps is None:
                 screenshot(f"{label}-silent-{step.__name__}")

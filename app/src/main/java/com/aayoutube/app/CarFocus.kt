@@ -20,6 +20,9 @@ internal object CarFocusPolicy {
      */
     fun waits(inCar: Boolean, before: Snap, held: Boolean): Boolean = inCar && before.playing && !before.userPaused && !held
 
+    /** Lowered for a moment, as for a direction, is not taken. */
+    fun taken(change: Int): Boolean = change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
+
     fun bridges(inCar: Boolean, userPaused: Boolean, held: Boolean): Boolean = inCar && !userPaused && !held
 }
 
@@ -38,12 +41,17 @@ internal class CarFocus(
 ) {
     private var request: AudioFocusRequest? = null
     private var waiting = false
+
+    /** Another app wanted the sound after the pause. Android's isMusicActive counts our own player for ten seconds more. */
+    var taken = false
+        private set
     private val take = Runnable { ask() }
     private val limit = Runnable { release("no next video") }
 
     /** Until it plays again, another app wants the sound, or the car goes away. */
     fun keep() {
         waiting = true
+        taken = false
         main.removeCallbacks(limit)
         if (request != null) return
         main.removeCallbacks(take)
@@ -64,6 +72,7 @@ internal class CarFocus(
             .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
             .setOnAudioFocusChangeListener({ change ->
+                taken = CarFocusPolicy.taken(change)
                 // For good: the next video has it, or another app.
                 if (change == AudioManager.AUDIOFOCUS_LOSS) release("handed over")
             }, main)

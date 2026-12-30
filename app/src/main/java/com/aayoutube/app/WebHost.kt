@@ -895,6 +895,7 @@ object WebHost {
         { snapshot.value.let { CarFocusPolicy.heard(it.playing, it.buffering) } })
     private fun stopKeepingCarSound() = carFocus.release("none came")
     internal fun inCar(): Boolean = carDisplay || carProjectionActive() || carConnectionType > CarConnectionPolicy.NOT_CONNECTED
+    internal val carSoundTaken: Boolean get() = carFocus.taken
     private fun keepCarSound() {
         if (CarFocusPolicy.bridges(inCar(), snapshot.value.userPaused, otherMediaHeldSince != 0L)) carFocus.bridge()
     }
