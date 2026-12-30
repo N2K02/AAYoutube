@@ -3917,7 +3917,7 @@ test('Smart Song Mode: a pause, a jump, another video or another app\'s sound en
 
 /* A stream that runs dry: YouTube's player "plays", nothing arrives, and it does not ask again. [comes] says for
  * which request (a quality or a load, counted from 1) the network answers; 0: for none. */
-function dryPage(options = {}, comes = 0) {
+function dryPage(options = {}, comes = 0, wanted = 'tiny') {
   const { p, cover } = songPage({ cfg: { preferredQuality: 'auto' }, cover: fakeCover('little loaded'), ...options });
   const loads = [], logs = [], answered = p.player.setPlaybackQualityRange;
   let now = 'hd2160', asked = 0, dry = false;
@@ -3929,14 +3929,22 @@ function dryPage(options = {}, comes = 0) {
     p.emitWindow('playing', { target: p.video });
   };
   p.player.getPlaybackQuality = () => now;
-  p.player.setPlaybackQualityRange = (from, to) => { answered.call(p.player, from, to); if (from === to) { now = to; answer(); } };
+  // Another size is another stream, asked for at once. Two in one go are one: the first never arrives.
+  let other = '';
+  p.player.setPlaybackQualityRange = (from, to) => {
+    answered.call(p.player, from, to);
+    if (dry && from === to && to !== wanted) { other = to; return; }
+    if (from === to) now = to;
+    if (other) { loads.push([other, from, to]); other = ''; }
+    answer();
+  };
   p.player.loadVideoById = (o) => { loads.push([o.videoId, o.startSeconds]); answer(); };
   return { p, cover, loads, logs,
     runDry() { dry = true; p.video.readyState = 2; p.emitWindow('waiting', { target: p.video }); },
     wait(seconds, each) { for (let i = 0; i < seconds; i++) { p.advance(1000); if (each) each(i); p.runIntervals(); p.flush(); } },
     get state() { return p.stateReports.at(-1); } };
 }
-const HERE = ['86p7SP34qSc', 35.9];
+const HERE = ['86p7SP34qSc', 35.9], ANEW = ['small', 'tiny', 'tiny'];
 
 test('Auto on the phone never asks for more than the screen shows, for no video and no small window', () => {
   for (const [w, h, dpr, most] of [[448, 998, 3, 'hd1080'], [336, 748, 3, 'hd1080'], [360, 780, 2, 'hd720'], [800, 1280, 2, 'hd1080']]) {
@@ -3976,9 +3984,9 @@ test('a stream that ran dry is loaded again at the same place until sound comes'
   d.wait(5);
   assert.deepEqual([d.state.playing, d.state.buffering, d.state.stuck], [true, true, true], 'the app shows that it loads');
   d.wait(6);
-  assert.deepEqual(d.loads, [HERE], 'within ten seconds of silence');
+  assert.deepEqual(d.loads, [ANEW], 'within ten seconds of silence');
   d.wait(20);
-  assert.deepEqual(d.loads, [HERE, HERE]);
+  assert.deepEqual(d.loads, [ANEW, ANEW]);
   assert.equal(d.state.stuck, false);
   d.wait(120);
   assert.equal(d.loads.length, 2);
@@ -3988,13 +3996,13 @@ test('a cut network: a few tries, each later, then the app shows that it stands 
   const d = dryPage(), { p } = d, at = [];
   leave(p); d.runDry();
   d.wait(1800, i => { if (d.loads.length > at.length) at.push(i); });
-  assert.equal(d.loads.length, 8);
+  assert.deepEqual(d.loads, [ANEW, ANEW, ANEW, ANEW, HERE, HERE, HERE, HERE], 'the video itself, which may bring an advertisement, comes last');
   assert.ok(at[3] < 130, 'four of them while the phone is still awake: ' + at);
   assert.ok(at.every((t, i) => i < 2 || t - at[i - 1] >= at[i - 1] - at[i - 2]), 'never faster: ' + at);
   assert.deepEqual([d.state.playing, d.state.buffering, d.state.userPaused], [false, false, false]);
   p.window.__aay.cmd('play', 'user'); p.flush();
   assert.equal(d.loads.length, 9, 'at once');
-  assert.deepEqual(d.loads.at(-1), HERE);
+  assert.deepEqual(d.loads.at(-1), ANEW);
   assert.deepEqual([d.state.playing, d.state.stuck], [true, true]);
 });
 
@@ -4019,8 +4027,8 @@ test('nothing is loaded again after Pause, for another app, offline, during a co
     leave(p); d.runDry(); act(p, d.cover);
     d.wait(120);
     assert.equal(d.loads.length, 0, why);
-    if (why === 'offline') { p.window.__aay.network(true); d.wait(12); assert.deepEqual(d.loads, [HERE], 'the connection is back'); }
-    if (why === 'another app') { p.window.__aay.mediaHold(false); p.video.paused = false; d.wait(9); assert.deepEqual(d.loads, [HERE], 'the other app is done'); }
+    if (why === 'offline') { p.window.__aay.network(true); d.wait(12); assert.deepEqual(d.loads, [ANEW], 'the connection is back'); }
+    if (why === 'another app') { p.window.__aay.mediaHold(false); p.video.paused = false; d.wait(9); assert.deepEqual(d.loads, [ANEW], 'the other app is done'); }
   }
   const d = dryPage(), { p } = d;
   leave(p); d.runDry(); d.wait(20);
@@ -4029,26 +4037,35 @@ test('nothing is loaded again after Pause, for another app, offline, during a co
   assert.equal(d.loads.length, 1);
 });
 
-test('on the screen a stream that waits gets twelve seconds, and its quality stays', () => {
-  const d = dryPage({ cfg: { preferredQuality: 'hd720' } }), { p } = d, calls = p.qualityCalls.length;
+test('on the screen a stream that waits gets twelve seconds, and the quality that was picked stays', () => {
+  const d = dryPage({ cfg: { preferredQuality: 'hd720' } }, 0, 'hd720');
   d.runDry(); d.wait(11);
   assert.equal(d.loads.length, 0);
   d.wait(4);
-  assert.deepEqual(d.loads, [HERE]);
-  assert.equal(p.qualityCalls.length, calls);
+  assert.deepEqual(d.loads, [['tiny', 'hd720', 'hd720']]);
+  const auto = dryPage({}, 0, '');
+  auto.runDry(); auto.wait(15);
+  assert.deepEqual(auto.loads, [['large', 'tiny', 'hd1080']], 'Auto goes on at a middle size');
 });
 
-test('nothing arrives right after a covered change: it is loaded again while the copy is heard, a little ahead of it', () => {
+test('a player that has given up gets the video again', () => {
+  const d = dryPage(), { p } = d;
+  leave(p); d.runDry(); p.video.error = { code: 2 };
+  d.wait(12);
+  assert.deepEqual(d.loads, [HERE]);
+});
+
+test('nothing arrives right after a covered change: it is loaded again while the copy is heard', () => {
   const d = dryPage({ cover: fakeCover() }), { p, cover } = d;
   leave(p);
   assert.equal(cover.busy, true);
-  cover.at = 40; p.video.readyState = 0; p.video.currentTime = 0;
+  cover.at = 40; p.video.readyState = 0; p.video.currentTime = 0; p.video.src = 'blob:new';
   p.emitWindow('loadstart', { target: p.video });
   d.wait(10, () => { cover.at += 1; });
   assert.equal(d.loads.length, 1);
-  assert.ok(Math.abs(d.loads[0][1] - cover.at) < 3, `${d.loads[0][1]}, heard ${cover.at}`);
+  assert.deepEqual(d.loads, [ANEW]);
   assert.deepEqual([d.state.playing, d.state.stuck], [true, false], 'nothing has stopped');
   cover.end('covering', 70); p.flush();
-  d.wait(20);
+  p.video.error = { code: 2 }; d.wait(30);
   assert.equal(Math.round(d.loads.at(-1)[1]), 70, 'nothing is heard twice');
 });
