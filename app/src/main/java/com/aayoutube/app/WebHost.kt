@@ -405,6 +405,7 @@ object WebHost {
                 AppLog.add("CAR", "Car connection type=$type previous=$previous")
                 if (type != CarConnectionPolicy.NOT_CONNECTED) parking.prepare()
                 if (CarConnectionPolicy.disconnected(previous, type)) {
+                    carFocus.release("the car is gone")
                     pauseForCarDisconnect()
                     onCarDisconnected()
                 }
@@ -893,9 +894,9 @@ object WebHost {
     private val carFocus = CarFocus(main, { app.getSystemService(android.media.AudioManager::class.java) },
         { snapshot.value.let { CarFocusPolicy.heard(it.playing, it.buffering) } })
     private fun stopKeepingCarSound() = carFocus.release("none came")
+    internal fun inCar(): Boolean = carDisplay || carProjectionActive() || carConnectionType > CarConnectionPolicy.NOT_CONNECTED
     private fun keepCarSound() {
-        val inCar = carDisplay || carProjectionActive() || carConnectionType > CarConnectionPolicy.NOT_CONNECTED
-        if (CarFocusPolicy.bridges(inCar, snapshot.value.userPaused, otherMediaHeldSince != 0L)) carFocus.bridge()
+        if (CarFocusPolicy.bridges(inCar(), snapshot.value.userPaused, otherMediaHeldSince != 0L)) carFocus.bridge()
     }
     private val parking = ParkingWindow { app }
     private val handover = RendererHandover(main, parking) {
@@ -2638,7 +2639,10 @@ object WebHost {
             nextVideo.begin(incoming.follow)
             keepCarSound()
         }
-        if (incoming.userPaused) carFocus.release("paused by the user")
+        if (incoming.userPaused && !incoming.playing) {
+            if (CarFocusPolicy.waits(inCar(), previous, otherMediaHeldSince != 0L)) carFocus.wait()
+            else carFocus.release("paused by the user", unlessWaiting = true)
+        }
         if (nextVideo.active) playbackWanted = true
         else if (incoming.ended || incoming.id.isBlank()) playbackWanted = false
         if (incoming.playing || incoming.buffering || incoming.id != previous.id || !playbackWanted) {
