@@ -213,9 +213,9 @@
    * element that fell silent plays on unheard for EMPTY_MS before it goes or loads something else. */
   // Nobody hears QUIET. At 0 Chromium takes an element for muted, stops filling its sound and may give Android's away.
   var QUIET = 0.0002;
-  var NEAR_S = 0.012, FADE_MS = 30, RISE_MS = 70, EMPTY_MS = 300, NUDGE_S = 0.4, STEADY_MS = 300, SHOWN_MS = 1200;
+  var NEAR_S = 0.012, FADE_MS = 30, RISE_MS = 35, EMPTY_MS = 300, NUDGE_S = 0.4, STEADY_MS = 300, SHOWN_MS = 1200;
   /* Brings an element nobody hears to where the other one is: a jump if it is far, then a little faster or slower.
-   * Both clocks are read in the same moment. Answers true once it is there twice in a row. */
+   * Both clocks are read in the same moment. Answers true once it is there and stays there. */
   var losses = {};      // what a change of speed itself costs an element, learned from the last time
   function Meeting(from, to, speed) {
     this.from = from;       // the unheard one
@@ -339,8 +339,9 @@
     c.meeting = null;
   }
 
-  /* A volume that rises is heard some 60 ms later than one that falls, measured in Chromium. So the new one
-   * rises first and the old one falls after that: for a moment both are heard, at the same place. */
+  /* A volume that rises is heard later than one that falls: some 60 ms in Chromium on a computer, about nothing on
+   * Android, where 70 ms made the sound twice as loud for a tenth of a second. So the new one rises a little
+   * before the old one falls: for a moment both are heard, at the same place. */
   function fade(from, to, level, then) {
     var began = performance.now(), mine = c;
     var step = function () {
