@@ -18,7 +18,7 @@ internal object CarFocusPolicy {
      * Paused in the car: like every music app, this one keeps the sound until another app wants it. Android Auto closes
      * the car's channel a few seconds after nobody has it, and the car's buttons (sound on again) reach no app any more.
      */
-    fun waits(inCar: Boolean, before: Snap, held: Boolean): Boolean = 
+    fun waits(inCar: Boolean, before: Snap, held: Boolean): Boolean =
         inCar && (before.playing || before.betweenVideos) && !before.userPaused && !held
 
     /** Lowered for a moment, as for a direction, is not taken. */

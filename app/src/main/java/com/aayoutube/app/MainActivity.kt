@@ -255,13 +255,15 @@ class MainActivity : ComponentActivity() {
         }
         if (Build.VERSION.SDK_INT >= 31) {
             builder.setAutoEnterEnabled(
-                Features.current.autoPip && watchTabVisible && WebHost.snapshot.value.playing &&
-                    WebHost.isOnWatchPage() && onPhoneScreen() && !isInPictureInPictureMode
+                opensSmallWindow() && !isInPictureInPictureMode
             )
             builder.setSeamlessResizeEnabled(false)
         }
         return builder.build()
     }
+
+    private fun opensSmallWindow(): Boolean = StandardPipPolicy.opens(Features.current.autoPip, watchTabVisible,
+        WebHost.snapshot.value.playing, WebHost.isOnWatchPage(), onPhoneScreen(), WebHost.phonePreviewOnly)
 
     fun updatePip(isWatchTab: Boolean = watchTabVisible) {
         if (Build.VERSION.SDK_INT < 26 || !onPhoneScreen()) return
@@ -276,12 +278,10 @@ class MainActivity : ComponentActivity() {
         super.onUserLeaveHint()
         // Android 12+ auto-enter is driven by PiP params; do NOT switch CSS
         // into PiP early if the launcher ultimately declines the transition.
-        if (Build.VERSION.SDK_INT in 26..30 && Features.current.autoPip &&
-            watchTabVisible && WebHost.snapshot.value.playing &&
-            WebHost.isOnWatchPage() && onPhoneScreen()) {
+        if (Build.VERSION.SDK_INT in 26..30 && opensSmallWindow()) {
             // The page keeps its layout: Android cuts the video out of it, from the place it is told here.
             // The small window's own layout comes with its size (SMALL_VIEW in aay.js).
-            if (!WebHost.phonePreviewOnly) WebHost.leavingToPip()
+            WebHost.leavingToPip()
             runCatching { enterPictureInPictureMode(pipParams()) }
         }
     }
@@ -315,6 +315,7 @@ class MainActivity : ComponentActivity() {
             PhoneMirror.waitForFirstPicture(window, isInPictureInPictureMode, lastHint)
             AppLog.add("VIEW", "Phone-only projected preview PiP=$isInPictureInPictureMode")
             MemoryCheckpoint.record(if (isInPictureInPictureMode) "pip-enter" else "pip-exit")
+            closeForCar()
             return
         }
         WebHost.noteVisibilityChange()
@@ -328,11 +329,30 @@ class MainActivity : ComponentActivity() {
         WebHost.refreshBackgroundQuality()
     }
 
+    /** The car plays: the small window goes. The app itself stays open behind, as after Home without that window. */
+    private fun closeForCar(waitedMs: Long = 0L) {
+        window.decorView.removeCallbacks(closeLook)
+        if (Build.VERSION.SDK_INT < 26 || !isInPictureInPictureMode || !WebHost.phonePreviewOnly) return
+        closeWaitedMs = waitedMs
+        if (!StandardPipPolicy.closes(true, true, WebHost.pageLeftPhone, waitedMs)) {
+            window.decorView.postDelayed(closeLook, StandardPipPolicy.CLOSE_LOOK_MS)
+            return
+        }
+        AppLog.add("VIEW", "Floating window closed: the car plays")
+        moveTaskToBack(true)
+        // Android may leave the request out while the window is still on its way.
+        if (waitedMs < 2 * StandardPipPolicy.CLOSE_LIMIT_MS) window.decorView.postDelayed(closeLook, 4 * StandardPipPolicy.CLOSE_LOOK_MS)
+    }
+    private var closeWaitedMs = 0L
+    private val closeLook = Runnable { closeForCar(closeWaitedMs + StandardPipPolicy.CLOSE_LOOK_MS) }
+
     /**
      * The car can come and go while the floating window is open. Android does not call the function above then:
      * the window went on waiting for a page that the car had taken, and stayed black.
      */
     fun carCameOrWent() {
+        updatePip()
+        closeForCar()
         if (!floating.value || previewPip == WebHost.phonePreviewOnly) return
         previewPip = WebHost.phonePreviewOnly
         AppLog.add("VIEW", "Floating window shows the ${if (previewPip) "phone's copy" else "player"}")

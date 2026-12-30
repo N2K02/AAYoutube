@@ -7,6 +7,20 @@ internal object StandardPipPolicy {
     private const val MIN_SOURCE_WIDTH_DP = 240f
     private const val MIN_SOURCE_HEIGHT_DP = 135f
 
+    /**
+     * Whether leaving the app opens the small window. Not while Android Auto has the player, as video or as music: the
+     * window would show a silent copy, which has to load and follow the car all the time.
+     */
+    fun opens(wanted: Boolean, watchTab: Boolean, playing: Boolean, watchPage: Boolean, onPhone: Boolean, carPlays: Boolean): Boolean =
+        wanted && watchTab && playing && watchPage && onPhone && !carPlays
+
+    /** An open window goes once the car has the page: before that, Chromium would take the player for hidden. */
+    fun closes(floating: Boolean, carPlays: Boolean, pageInCar: Boolean, waitedMs: Long): Boolean =
+        floating && carPlays && (pageInCar || waitedMs >= CLOSE_LIMIT_MS)
+
+    const val CLOSE_LOOK_MS = 250L
+    const val CLOSE_LIMIT_MS = 6_000L
+
     fun isValidSource(widthPx: Int, heightPx: Int, density: Float): Boolean {
         if (widthPx <= 0 || heightPx <= 0 || !density.isFinite() || density <= 0f) return false
         return widthPx / density >= MIN_SOURCE_WIDTH_DP &&

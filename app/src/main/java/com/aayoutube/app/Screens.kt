@@ -408,7 +408,7 @@ fun AppRoot(activity: MainActivity) {
     }
 
     // Respond to PiP setting changes and avoid entering PiP from a settings screen.
-    LaunchedEffect(snap.playing, flags.autoPip, playerMode, tab, inPip) {
+    LaunchedEffect(snap.playing, flags.autoPip, playerMode, tab, inPip, projectedToCar, audioRetained) {
         activity.updatePip(tab == Tab.Watch.ordinal)
     }
     // The video took another place on the page, or its page another size.
@@ -1145,7 +1145,7 @@ fun FeaturesPage() {
                 listOf("") + VideoQualityPolicy.choices, f.mobileQuality, VideoQualityPolicy::label) { v ->
                 Features.update { it.copy(mobileQuality = v) }
             }
-            Toggle("Picture in picture", "Shrink to a floating player when you leave the app.", f.autoPip) { s, v -> s.copy(autoPip = v) }
+            Toggle("Picture in picture", "Shrink to a floating player when you leave the app. Not while Android Auto plays.", f.autoPip) { s, v -> s.copy(autoPip = v) }
             Toggle("Keep watching", "Attempts to dismiss YouTube's inactivity prompts.", f.autoContinue) { s, v -> s.copy(autoContinue = v) }
         }
         Card() {
