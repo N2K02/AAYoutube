@@ -103,6 +103,24 @@ internal object PhoneMirror {
     val failed = MutableStateFlow(false)
     /** Thermal or sustained-buffering suspension: the phone shows the lightweight fallback meanwhile. */
     val suspended = MutableStateFlow(false)
+    /** The copy shows a picture of the engine's video. Until then the small window shows the video's cover. */
+    val hasPicture = MutableStateFlow(false)
+    private var videoPlace: StandardPipPolicy.VideoPlace? = null
+
+    /** The video's place in the window, for the move into the small one. */
+    fun pipSourceRect(out: android.graphics.Rect): Boolean {
+        val w = web?.takeIf { it.isAttachedToWindow && visible } ?: return false
+        val density = w.resources.displayMetrics.density
+        val at = IntArray(2).also(w::getLocationInWindow)
+        val hint = (if (videoOnly) StandardPipPolicy.miniHint(at[0], at[1], w.width, w.height, w.rootView.width, w.rootView.height, density)
+            else videoPlace?.let { StandardPipPolicy.fullHint(it, at[0], at[1], w.width, w.height, density) }) ?: return false
+        out.set(hint.left, hint.top, hint.left + hint.width, hint.top + hint.height)
+        return true
+    }
+
+    fun waitForFirstPicture(window: android.view.Window, floating: Boolean, video: android.graphics.Rect?) {
+        web?.takeIf { it.isAttachedToWindow && visible && hasPicture.value }?.let { FirstPicture.waitFor(window, it, floating, video) }
+    }
 
     fun init(application: Application) { app = application }
 
@@ -160,6 +178,7 @@ internal object PhoneMirror {
             scheduleSync(0L)
         } else {
             stats.pauses++
+            hasPicture.value = false
             generation++            // late callbacks of the visible period are now stale
             syncInFlight = false
             hideCustomView()
@@ -355,6 +374,8 @@ internal object PhoneMirror {
     /** Release decoder without losing thermal history or visibility intent. */
     private fun disposeRenderer() {
         hideCustomView()
+        hasPicture.value = false
+        videoPlace = null
         val w = web
         web = null
         fullscreen.reset()
@@ -477,6 +498,7 @@ internal object PhoneMirror {
                     val result = SyncResult.parse(raw)
                     stats.record(result)
                     lastPhase = result.phase
+                    result.showsVideo?.let { hasPicture.value = it }
                     scheduleSync(PhoneMirrorPolicy.nextSyncMs(result.driftMs, result.phase))
                     if (result.seekReported || result.action == "seek") logSeek(clock.posMs, result)
                     if (result.action == "seekfail") {
@@ -554,6 +576,7 @@ internal object PhoneMirror {
     private fun holdForAd(w: WebView) {
         if (adHeld) return
         adHeld = true
+        hasPicture.value = false
         nav.reset()
         transport.reset()
         generation++
@@ -565,6 +588,7 @@ internal object PhoneMirror {
 
     private fun enterSuspension(thermal: Int, buffering: Boolean, now: Long) {
         suspended.value = true
+        hasPicture.value = false
         suspendedAt = now
         stats.suspensions++
         refreshHidden()
@@ -634,6 +658,7 @@ internal object PhoneMirror {
         val url = PhoneMirrorPolicy.watchUrl(WebHost.home(), s.id, WebHost.currentPlaylist(), s.posMs)
         if (url == null || !WebHost.isSafePageUrl(url)) return
         stats.reloads++
+        hasPicture.value = false
         generation++               // sync state of the previous page is void
         syncSeq++
         syncInFlight = false
@@ -799,6 +824,7 @@ internal object PhoneMirror {
                     "window.__aayMirror&&window.__aayMirror.navigationResult($doc,${JSONObject.quote(request)},$accepted)", null)
             },
             isVideoOnly = { videoOnly },
+            onPlace = { if (web === w && token == t) { videoPlace = it; WebHost.noteVideoMoved() } },
         ), "AAYMirror")
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             handler = WebViewCompat.addDocumentStartJavaScript(w, script(), setOf("https://*.youtube.com"))
@@ -883,6 +909,9 @@ internal object PhoneMirror {
                 return true
             }
         }
+        w.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
+            if (l != ol || t != ot || r != or || b != ob) main.postDelayed({ if (web === w) WebHost.noteVideoMoved() }, 300L)
+        }
         web = w
         loadedId = ""
         pageId = null
@@ -943,7 +972,7 @@ internal class MirrorLoadGate(
 /** The page script's answer to one sync: "<driftMs>|<action>[|<decodedHeightPx>]" or a bare reason. */
 /**
  * The page script's answer to one sync:
- * "<driftMs>|<action>|<heightPx>|<phase>|<phoneMs>|<seekTargetMs>|<seekLandedMs>" or a bare reason.
+ * "<driftMs>|<action>|<heightPx>|<phase>|<phoneMs>|<seekTargetMs>|<seekLandedMs>|<seen>" or a bare reason.
  * Older/shorter answers stay readable. phase: align (just loaded/resumed), seeking, stable.
  */
 internal data class SyncResult(
@@ -954,6 +983,8 @@ internal data class SyncResult(
     val phoneMs: Long? = null,
     val seekTargetMs: Long? = null,
     val seekLandedMs: Long? = null,
+    /** Is a picture of the video on the page? Null: this answer does not say, so nothing changed. */
+    val showsVideo: Boolean? = null,
 ) {
     /** A finished correction was reported (target and landing known; landing -1 = never completed). */
     val seekReported: Boolean get() = seekTargetMs != null && seekTargetMs >= 0
@@ -964,13 +995,15 @@ internal data class SyncResult(
     companion object {
         fun parse(raw: String?): SyncResult {
             val text = raw?.trim()?.trim('"').orEmpty()
-            if (text.isEmpty() || text == "null") return SyncResult(null, "none")
+            if (text.isEmpty() || text == "null") return SyncResult(null, "none", showsVideo = false)
             val parts = text.split('|')
             val drift = parts[0].toLongOrNull()
-            if (drift == null || parts.size < 2) return SyncResult(null, text)
+            if (drift == null || parts.size < 2)
+                return SyncResult(null, text, showsVideo = if (PhoneMirrorPolicy.mediaMissing(text)) false else null)
             return SyncResult(drift, parts[1], parts.getOrNull(2)?.toIntOrNull(),
                 parts.getOrNull(3)?.takeIf { it.isNotBlank() } ?: "stable",
-                parts.getOrNull(4)?.toLongOrNull(), parts.getOrNull(5)?.toLongOrNull(), parts.getOrNull(6)?.toLongOrNull())
+                parts.getOrNull(4)?.toLongOrNull(), parts.getOrNull(5)?.toLongOrNull(), parts.getOrNull(6)?.toLongOrNull(),
+                parts.getOrNull(7)?.let { it == "1" })
         }
     }
 }
@@ -1268,6 +1301,18 @@ internal object PhoneMirrorPolicy {
     }
 
     fun canRetry(f: Fallback) = f == Fallback.FAILED
+
+    enum class SmallWindow { VIDEO, COVER }
+
+    /** The small windows never show a black player, and no card or button of ours: Android has its own there. */
+    fun smallWindow(fallback: Fallback, hasPicture: Boolean): SmallWindow =
+        if (fallback == Fallback.NONE && hasPicture) SmallWindow.VIDEO else SmallWindow.COVER
+
+    /**
+     * The copy runs while its video is on the screen. A window that is on its way into the floating one or back is
+     * paused for a moment but never stopped: the copy goes on through it, or it would load anew at every move.
+     */
+    fun wanted(started: Boolean, watchTab: Boolean, floating: Boolean): Boolean = started && (floating || watchTab)
 
     private val MISSING_MEDIA_ACTIONS = setOf("novideo", "mismatch", "none")
 

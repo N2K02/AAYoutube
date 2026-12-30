@@ -215,6 +215,104 @@ def swipes(label, times=8):
     return opened
 
 
+def window():
+    """The floating window in the film's pixels: left, top, right, bottom."""
+    said = shell("dumpsys activity activities | grep mWindowingMode=pinned", check=False)
+    for found in re.findall(r"mBounds=Rect\((-?\d+), (-?\d+) - (-?\d+), (-?\d+)\)[^{}]*?mWindowingMode=pinned", said):
+        left, top, right, bottom = (int(n) * FILM[0] // WIDTH for n in found)
+        if 40 < right - left < 0.95 * FILM[0]:
+            return left, top, right, bottom
+    return None
+
+
+def inside(p):
+    """What the floating window shows: the whole video, its cover (orange), nothing (black) or something else."""
+    r, g, b = (p[..., i].astype(int) for i in range(3))
+    if where(p)[0]:
+        return "video"
+    if ((r > 190) & (abs(g - 128) < 45) & (b < 70)).mean() > 0.85:
+        return "cover"
+    return "black" if ((r < 40) & (g < 40) & (b < 40)).mean() > 0.8 else "other"
+
+
+def with_car(label):
+    """The car takes the page, and the phone's window goes on with a silent copy of its own."""
+    result = {}
+
+    def watch(title, act, seconds, then=None):
+        """The window's content for as long as it stands where it stands at the end."""
+        shell("logcat -c", check=False)
+        times, frames = film(act, seconds)
+        at = window()
+        if not at:
+            print(f"  {label:8} {title:34} NO WINDOW", flush=True)
+            result[title] = {"window": False}
+            if label == "after":
+                PROBLEMS.append(f"{title}: no floating window")
+            return
+        left, top, right, bottom = at
+        edge = 6  # its round corners, and the film's own blur
+        cuts = [p[top + edge:bottom - edge, left + edge:right - edge] for p in frames]
+        shows = [inside(c) for c in cuts]
+        # It is there once it shows the video or the cover, or stands still in black.
+        first = next((i for i, s in enumerate(shows) if s != "other"), 0)
+        total = {}
+        for i in range(first, len(shows)):
+            end = times[i + 1] if i + 1 < len(shows) else max(times[i], float(seconds) - 1)
+            total[shows[i]] = total.get(shows[i], 0) + round(1000 * (end - times[i]))
+        line = [f"{round(times[i] * 1000)}:{s}" for i, s in enumerate(shows) if i == 0 or shows[i - 1] != s]
+        result[title] = {"window": [2 * n for n in at], "ends": shows[-1], **{k: total.get(k, 0) for k in ("video", "cover", "black", "other")}}
+        print(f"  {label:8} {title:34} {result[title]}\n    " + " ".join(line[:60]), flush=True)
+        change = [0] + [i for i in range(1, len(shows)) if shows[i] != shows[i - 1]]
+        sheet(f"{label}-car-{title}".replace(" ", "-"), [n / 10 for n in range(len(change[:30]))], frames[change[:30]], 0, span=9)
+        print("    " + shell("logcat -d | grep -E 'AAYouTube-(MIRROR|VIEW|CAR|VIDEO|CRASH)' | cut -c20-230 | tail -22", check=False).strip().replace("\n", "\n    "), flush=True)
+        if label != "after":
+            return
+        if total.get("black", 0) > 200:
+            PROBLEMS.append(f"{title}: the window was black for {total['black']} ms")
+        if then and shows[-1] != then:
+            PROBLEMS.append(f"{title}: it shows {shows[-1]} at the end, not the {then}")
+
+    def car(on):
+        shell(f"am broadcast -n {PACKAGE}/.CarStandIn --ez on {'true' if on else 'false'}")
+
+    home()
+    time.sleep(4)
+    print("in a window:", in_window(), flush=True)
+    watch("the car connects", lambda: car(True), 25, "video")
+    standin.Handler.slow = 2.5
+    for n in (1, 2, 3):
+        back_to_app()
+        time.sleep(3)
+        watch(f"home with the car {n}", home, 8, "video")
+
+    def quickly():
+        for _ in range(3):
+            back_to_app()
+            time.sleep(0.8)
+            home()
+            time.sleep(1.5)
+    watch("in and out quickly", quickly, 20, "video")
+    at = window()
+    if at:
+        middle = f"{at[0] + at[2]} {at[1] + at[3]}"  # the film has half the screen's pixels
+        watch("bigger window", lambda: shell(f"input tap {middle}; sleep 0.1; input tap {middle}"), 9, "video")
+    watch("the phone is hot", lambda: shell("cmd thermalservice override-status 3"), 14, "cover")
+    back_to_app()
+    time.sleep(3)
+    watch("home while it is hot", home, 7, "cover")
+    watch("cool again", lambda: shell("cmd thermalservice override-status 0"), 40, "video")
+    print(shell("logcat -d | grep -E 'AAYouTube-(MIRROR|CRASH)' | tail -30", check=False), flush=True)
+    back_to_app()
+    time.sleep(2)
+    home()
+    time.sleep(3)
+    watch("the car leaves", lambda: car(False), 12)
+    standin.Handler.slow = 0
+    shell("cmd thermalservice reset", check=False)
+    return result
+
+
 def use(label, apk):
     print(f"===== {label}", flush=True)
     install(apk, PACKAGE)
@@ -227,6 +325,8 @@ def use(label, apk):
     if os.environ.get("ONLY") == "swipes":
         gestures()
         return {"swipes": swipes(label)}
+    if os.environ.get("ONLY") == "car":
+        return with_car(label)
 
     def step(title, act, seconds=6):
         shell("logcat -c", check=False)
@@ -289,9 +389,11 @@ if __name__ == "__main__":
             print(f"{name}: {error}")
             print(shell("logcat -d | grep -E 'AAYouTube|chromium' | tail -80", check=False, timeout=60))
     print("RESULT " + json.dumps(results))
-    if os.environ.get("ONLY"):
+    if os.environ.get("ONLY") == "swipes":
         sys.exit()
     for title in max(results.values(), key=len, default={}):
+        if os.environ.get("ONLY"):
+            break
         print(f"{title:34}" + "".join(f"{label}: right after {r.get(title, {}).get('right_after_ms')} ms, not whole {r.get(title, {}).get('not_whole_ms')} ms   "
                                       for label, r in results.items()))
     for problem in PROBLEMS:

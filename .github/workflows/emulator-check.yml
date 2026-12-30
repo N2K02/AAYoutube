@@ -19,7 +19,7 @@ on:
         required: false
         default: 'android-35'
       sound:
-        description: 'fast, apps, display, moves, screen, home, next, ends, call, others, icon, floating, car, song or all: records the sound instead and measures its gaps on every way to and from the background. pip films the small window instead'
+        description: 'fast, apps, display, moves, screen, home, next, ends, call, others, icon, floating, car, song or all: records the sound instead and measures its gaps on every way to and from the background. pip films the small window instead, pip-car the one with a stand-in for Android Auto'
         required: false
         default: 'false'
       quick:
@@ -48,10 +48,13 @@ jobs:
         if: github.event.inputs.power == '' || github.event.inputs.build != 'false'
         env:
           N2K02_PACKAGES_TOKEN: ${{ secrets.N2K02_PACKAGES_TOKEN }}
+          SOUND: ${{ github.event.inputs.sound }}
         run: |
           SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
           chmod +x gradlew
+          # Only in this throwaway build: something that takes the video away as Android Auto does.
+          [ "$SOUND" != pip-car ] || cp -r .github/emulator-app app/src/release
           ./gradlew --no-daemon assembleRelease -PuseN2K02Libraries=true
           keytool -genkeypair -keystore "$RUNNER_TEMP/check.p12" -storetype PKCS12 -storepass android -alias check \
             -keyalg RSA -keysize 2048 -validity 30 -dname "CN=Emulator check"
@@ -112,6 +115,10 @@ jobs:
             echo "8588238c9a5a00aa542906b6ec7e6d5541d9ffb9b5d0f6e1bc0e365e2303079e  $RUNNER_TEMP/scrcpy-server" | sha256sum -c
           fi
           if [ "$SOUND" = pip ]; then CHECK=pip_check; sudo apt-get install -yq python3-numpy python3-scipy >/dev/null; fi
+          if [ "$SOUND" = pip-car ]; then
+            sudo apt-get install -yq python3-numpy python3-scipy >/dev/null
+            ONLY=car /usr/bin/python3 .github/scripts/pip_check.py "${AFTER[@]}"; exit
+          fi
           if [ "$SOUND" = others ] || [ "$SOUND" = icon ]; then
             SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"; mkdir -p "$RUNNER_TEMP/other"
             JAR=$(ls "$SDK"/platforms/android-3[5-9]*/android.jar | sort -V | tail -1)

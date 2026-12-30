@@ -281,10 +281,11 @@ fun AppRoot(activity: MainActivity) {
     val providerVersion by LyricsPrefs.providersVersion.collectAsState()
     val fullscreenView by WebHost.fullscreenView.collectAsState()
     val rendererPip by WebHost.inPip.collectAsState()
-    val inPip = rendererPip || activity.previewPip.value
+    val inPip = rendererPip || activity.floating.value
     val onCar by WebHost.carScreen.collectAsState()
     val projectedToCar by WebHost.carProjectionActive.collectAsState()
     val audioRetained by WebHost.carAudioRetained.collectAsState()
+    LaunchedEffect(projectedToCar, audioRetained) { activity.carCameOrWent() }
     // While Android Auto projects the video, YouTube's fullscreen view belongs
     // to the car window. A still-composed phone screen must not reparent it
     // (car turns black) or rotate the phone for it.
@@ -1406,7 +1407,7 @@ private fun ProjectedPhonePane(snap: Snap, visible: Boolean, modifier: Modifier)
     val fallback = PhoneMirrorPolicy.fallback(mirrorSupported, mirrorCrashed, mirrorSuspended)
     val mirrorBlocked = fallback != PhoneMirrorPolicy.Fallback.NONE
     val activity = LocalContext.current.findActivity()
-    val pip = activity?.previewPip?.value == true
+    val pip = activity?.floating?.value == true
     val lifecycle = activity?.lifecycle?.currentStateFlow?.collectAsState()?.value
     val started = lifecycle?.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) == true
     val resumed = lifecycle == androidx.lifecycle.Lifecycle.State.RESUMED
@@ -1415,8 +1416,18 @@ private fun ProjectedPhonePane(snap: Snap, visible: Boolean, modifier: Modifier)
     val browsing = (phoneMode != WebHost.PlayerMode.FULL || mirrorBlocked) && !pip
     val mirrorShown = hasVideo && !mirrorBlocked && (pip || phoneMode != WebHost.PlayerMode.HIDDEN)
     // Allocation follows visibility: nothing is composed (and so nothing is recreated) while hidden.
-    val mirrorWanted = (pip && started) || (resumed && visible)
+    val mirrorWanted = PhoneMirrorPolicy.wanted(started, visible, pip)
     val small = phoneMode == WebHost.PlayerMode.MINI && !pip
+    // Loaded before anybody needs it: the small window opens with it.
+    var coverTick by remember { mutableIntStateOf(0) }
+    val coverLoader = remember { MediaArtworkLoader(width = 480) { coverTick++ } }
+    DisposableEffect(coverLoader) { onDispose { coverLoader.shutdown() } }
+    val coverUrl = MediaArtworkLoader.urlFor(snap.art, snap.id)
+    LaunchedEffect(coverUrl) { coverLoader.request(coverUrl) }
+    // A better cover can follow the first one: that one stays until it is loaded.
+    val covers = remember(snap.id) { arrayOfNulls<android.graphics.Bitmap>(1) }
+    if (coverTick >= 0) coverLoader.bitmapFor(coverUrl)?.let { covers[0] = it }
+    val cover = covers[0]
     LaunchedEffect(hasVideo) {
         val next = ProjectedPhoneNav.onVideoChanged(BrowseHost.phoneMode.value, hasVideo)
         if (next != BrowseHost.phoneMode.value) {
@@ -1427,7 +1438,7 @@ private fun ProjectedPhonePane(snap: Snap, visible: Boolean, modifier: Modifier)
         if (browsing && visible && resumed) BrowseHost.phone.resume() else BrowseHost.phone.pause()
     }
     // Decode on the phone only while its video is actually on screen (PiP counts).
-    LaunchedEffect(hasVideo, mirrorCrashed, phoneMode, visible, started, resumed, pip, mirrorRevision, mirrorSupported) {
+    LaunchedEffect(hasVideo, mirrorCrashed, phoneMode, visible, started, pip, mirrorRevision, mirrorSupported) {
         PhoneMirror.setVisible(hasVideo && !mirrorCrashed && mirrorSupported &&
             (pip || phoneMode != WebHost.PlayerMode.HIDDEN) && mirrorWanted)
     }
@@ -1456,17 +1467,36 @@ private fun ProjectedPhonePane(snap: Snap, visible: Boolean, modifier: Modifier)
                 )
             }
         }
-        val showFallback = mirrorBlocked && hasVideo && (pip || phoneMode != WebHost.PlayerMode.HIDDEN)
-        if (showFallback) MirrorFallback(snap, fallback, large = pip, Modifier.align(
-            if (pip) Alignment.Center else Alignment.BottomCenter))
+        val showFallback = mirrorBlocked && hasVideo && !pip && phoneMode != WebHost.PlayerMode.HIDDEN
+        if (showFallback) MirrorFallback(snap, fallback, Modifier.align(Alignment.BottomCenter))
         if (mirrorShown && mirrorWanted) ProjectedMirrorPlayer(snap, small = small, pip = pip, visible = mirrorWanted,
-            revision = mirrorRevision)
+            revision = mirrorRevision, cover = cover)
+        if (pip && mirrorBlocked) VideoCover(cover, snap.title, shown = true, Modifier.fillMaxSize().zIndex(12f))
+    }
+}
+
+/**
+ * The video's cover, edge to edge: a 4:3 cover loses only its own black bars that way. It is there at once
+ * and fades away once the video itself has a picture.
+ */
+@Composable
+private fun VideoCover(cover: android.graphics.Bitmap?, title: String, shown: Boolean, modifier: Modifier) {
+    val alpha by androidx.compose.animation.core.animateFloatAsState(if (shown) 1f else 0f,
+        if (shown) androidx.compose.animation.core.snap() else androidx.compose.animation.core.tween(250), label = "cover")
+    if (alpha == 0f) return
+    Box(modifier.graphicsLayer { this.alpha = alpha }.background(Color(0xFF303030)), contentAlignment = Alignment.Center) {
+        if (cover != null) androidx.compose.foundation.Image(cover.asImageBitmap(), contentDescription = null,
+            modifier = Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+        else Text(title.ifBlank { "Playing on Android Auto" }, Modifier.padding(16.dp), color = Color.White, maxLines = 2,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
     }
 }
 
 /** The mirror WebView, resized (never re-parented) between full and mini. */
 @Composable
-private fun ProjectedMirrorPlayer(snap: Snap, small: Boolean, pip: Boolean, visible: Boolean, revision: Int) {
+private fun ProjectedMirrorPlayer(snap: Snap, small: Boolean, pip: Boolean, visible: Boolean, revision: Int,
+    cover: android.graphics.Bitmap?) {
+    val hasPicture by PhoneMirror.hasPicture.collectAsState()
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("aay_ui", Context.MODE_PRIVATE) }
     val density = LocalDensity.current
@@ -1499,6 +1529,10 @@ private fun ProjectedMirrorPlayer(snap: Snap, small: Boolean, pip: Boolean, visi
                 onRelease = { PhoneMirror.detach(it) },
             )
         }
+        // Loading, or an advertisement in the car: the video's cover instead of a black player.
+        if (small || pip) VideoCover(cover, snap.title,
+            shown = PhoneMirrorPolicy.smallWindow(PhoneMirrorPolicy.Fallback.NONE, hasPicture) == PhoneMirrorPolicy.SmallWindow.COVER,
+            frameMod)
         if (small) {
             // Touch layer like the YouTube app's mini-player: drag to move, tap to expand.
             Box(
@@ -1541,7 +1575,7 @@ private fun ProjectedMirrorPlayer(snap: Snap, small: Boolean, pip: Boolean, visi
  * artwork, title and the transport controls of the one engine. Android Auto is untouched.
  */
 @Composable
-private fun MirrorFallback(snap: Snap, reason: PhoneMirrorPolicy.Fallback, large: Boolean, modifier: Modifier) {
+private fun MirrorFallback(snap: Snap, reason: PhoneMirrorPolicy.Fallback, modifier: Modifier) {
     var tick by remember { mutableStateOf(0) }
     val loader = remember { MediaArtworkLoader { tick++ } }
     DisposableEffect(loader) { onDispose { loader.shutdown() } }
@@ -1562,7 +1596,7 @@ private fun MirrorFallback(snap: Snap, reason: PhoneMirrorPolicy.Fallback, large
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             if (art != null) {
                 androidx.compose.foundation.Image(art.asImageBitmap(), contentDescription = null,
-                    modifier = Modifier.size(if (large) 96.dp else 48.dp)
+                    modifier = Modifier.size(48.dp)
                         .clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp)),
                     contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                 Spacer(Modifier.width(12.dp))

@@ -347,6 +347,32 @@ class PhoneMirrorPolicyTest {
         assertTrue(read("Screens.kt").contains("if (mirrorShown && mirrorWanted) ProjectedMirrorPlayer("))
     }
 
+    @Test fun theSmallWindowIsNeverBlack() {
+        val video = PhoneMirrorPolicy.SmallWindow.VIDEO
+        for (fallback in PhoneMirrorPolicy.Fallback.entries) for (picture in listOf(true, false))
+            assertEquals(fallback == PhoneMirrorPolicy.Fallback.NONE && picture,
+                PhoneMirrorPolicy.smallWindow(fallback, picture) == video)
+        assertEquals(true, SyncResult.parse("\"-120|ok|240|stable|1000|-1|-1|1\"").showsVideo)
+        assertEquals(false, SyncResult.parse("\"-9000|wait|0|align|1000|-1|-1|0\"").showsVideo)
+        for (none in listOf("novideo", "mismatch", "null", null)) assertEquals(false, SyncResult.parse(none).showsVideo)
+        for (says in listOf("user", "ad", "seekfail", "5|ok")) assertNull(SyncResult.parse(says).showsVideo)
+    }
+
+    @Test fun theCopyGoesOnThroughAMoveOfTheWindow() {
+        // Going home: paused, then small. Coming back: full size, then resumed. Started all the time.
+        for (floating in listOf(false, true, false)) assertTrue(PhoneMirrorPolicy.wanted(started = true, watchTab = true, floating))
+        assertFalse("behind another app", PhoneMirrorPolicy.wanted(started = false, watchTab = true, floating = false))
+        assertFalse("behind Settings", PhoneMirrorPolicy.wanted(started = true, watchTab = false, floating = false))
+        assertTrue(PhoneMirrorPolicy.wanted(started = true, watchTab = false, floating = true))
+    }
+
+    @Test fun coversAreDecodedSharpEnoughForTheSmallWindow() {
+        assertEquals(1, MediaArtworkLoader.sampleFor(480, 480))
+        assertEquals(2, MediaArtworkLoader.sampleFor(1280, 480))
+        assertEquals(1, MediaArtworkLoader.sampleFor(120, 480))
+        assertEquals("as before for the notification", 2, MediaArtworkLoader.sampleFor(480, 0))
+    }
+
     @Test fun rejectedReloadsDoNotExtendTheCooldown() {
         val g = RateGuard(2, 1000)
         assertTrue(g.record(10))

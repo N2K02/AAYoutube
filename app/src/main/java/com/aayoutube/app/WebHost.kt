@@ -1310,6 +1310,8 @@ object WebHost {
     val videoMoved = MutableStateFlow(0)
     private val tellVideoMoved = Runnable { videoMoved.update { it + 1 } }
 
+    internal fun noteVideoMoved() { main.post(tellVideoMoved) }
+
     internal fun onJsVideoPlace(place: StandardPipPolicy.VideoPlace, generation: Int) {
         main.post {
             if (generation != webGeneration || !place.usable) return@post

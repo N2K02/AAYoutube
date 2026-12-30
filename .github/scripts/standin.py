@@ -44,6 +44,7 @@ class Handler(BaseHTTPRequestHandler):
     files = {}
     seen = {}
     refused = []
+    slow = 0  # seconds that every piece of a video takes longer, as on a bad mobile connection
 
     def log_message(self, *args):
         pass
@@ -70,7 +71,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         host, path = self.headers.get("Host", ""), self.path.split("?")[0]
         Handler.seen[host + path] = Handler.seen.get(host + path, 0) + 1
-        if path in self.files:
+        if "ytimg.com" in host:
+            self.answer(self.files["cover"], "image/jpeg")
+        elif path in self.files:
+            time.sleep(self.slow)
             self.answer(self.files[path], "video/mp4")
         elif host.startswith("lrclib.net"):
             hit = {"id": 1, "trackName": "Stand-in song", "artistName": "Test artist", "albumName": "Test",
@@ -116,6 +120,11 @@ def start():
             if part.endswith(".m4s"):
                 with open(os.path.join(at(name), part), "rb") as f:
                     Handler.files[f"/{name}/{part}"] = f.read()
+    # A video's cover as YouTube has it: 16:9 with black bars above and below, orange here.
+    run("ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=0xff8000:size=480x270", "-vf", "pad=480:360:0:45",
+        "-frames:v", "1", "-q:v", "2", at("cover.jpg"))
+    with open(at("cover.jpg"), "rb") as f:
+        Handler.files["cover"] = f.read()
     run("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "30", "-subj", "/CN=Emulator check only",
         "-addext", "basicConstraints=critical,CA:TRUE", "-keyout", at("ca.key"), "-out", at("ca.pem"))
     run("openssl", "req", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=standin", "-keyout", at("key.pem"), "-out", at("csr.pem"))
