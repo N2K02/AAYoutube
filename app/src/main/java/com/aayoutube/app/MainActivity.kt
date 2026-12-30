@@ -307,6 +307,8 @@ class MainActivity : ComponentActivity() {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         shrinking.value = false
         floating.value = isInPictureInPictureMode
+        floatingSince = android.os.SystemClock.elapsedRealtime()
+        closeRepeated = false
         // Car projection or audio retention: the phone PiP shows only a preview/artwork.
         // It must never switch the detached shared page into PiP layout.
         if (WebHost.phonePreviewOnly || previewPip) {
@@ -334,16 +336,22 @@ class MainActivity : ComponentActivity() {
         window.decorView.removeCallbacks(closeLook)
         if (Build.VERSION.SDK_INT < 26 || !isInPictureInPictureMode || !WebHost.phonePreviewOnly) return
         closeWaitedMs = waitedMs
-        if (!StandardPipPolicy.closes(true, true, WebHost.pageLeftPhone, waitedMs)) {
+        val openMs = android.os.SystemClock.elapsedRealtime() - floatingSince
+        if (!StandardPipPolicy.closes(true, true, WebHost.pageLeftPhone, openMs, waitedMs)) {
             window.decorView.postDelayed(closeLook, StandardPipPolicy.CLOSE_LOOK_MS)
             return
         }
         AppLog.add("VIEW", "Floating window closed: the car plays")
         moveTaskToBack(true)
-        // Android may leave the request out while the window is still on its way.
-        if (waitedMs < 2 * StandardPipPolicy.CLOSE_LIMIT_MS) window.decorView.postDelayed(closeLook, 4 * StandardPipPolicy.CLOSE_LOOK_MS)
+        // Once more, should Android leave the request out. Then it stays, with the phone's own copy.
+        if (!closeRepeated) {
+            closeRepeated = true
+            window.decorView.postDelayed(closeLook, StandardPipPolicy.CLOSE_AGAIN_MS)
+        }
     }
     private var closeWaitedMs = 0L
+    private var closeRepeated = false
+    private var floatingSince = 0L
     private val closeLook = Runnable { closeForCar(closeWaitedMs + StandardPipPolicy.CLOSE_LOOK_MS) }
 
     /**
