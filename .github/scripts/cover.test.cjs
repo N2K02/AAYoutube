@@ -78,7 +78,12 @@ function page(options = {}) {
     async advance(ms, each) {
       for (const end = clock.t + ms; clock.t < end;) {
         clock.t += 5;
-        for (const e of elements) if (!e.paused && !e.seeking && e.readyState >= 3) e.currentTime += 0.005 * e.rate_;
+        for (const e of elements) if (!e.paused && !e.seeking && e.readyState >= 3) {
+          // A new speed is heard, and shown by the clock, only once the sound that is on its way out is through.
+          (e.rates = e.rates || []).push(e.rate_);
+          if (e.rates.length > (options.delay || 0) / 5 + 1) e.rates.shift();
+          e.currentTime += 0.005 * e.rates[0];
+        }
         for (const t of timers.filter(t => t.at <= clock.t)) { if (!timers.includes(t)) continue; if (t.every) t.at = clock.t + t.every; else clear(t.id); t.fn(); }
         if (each) each();
         await null;
@@ -201,6 +206,22 @@ test('a change of stream is never silent, and the player ends where the sound wa
     assert.equal(Object.getOwnPropertyDescriptor(p.video, 'volume'), undefined, 'nothing is left on the player');
     assert.equal(p.audio().paused, true);
     assert.equal(p.heard.filter(([type, tag]) => tag === 'VIDEO' && /change/.test(type)).length, 0, 'YouTube notices no volume or speed');
+  }
+});
+
+test('on a phone, where a new speed is heard only later, the two still meet', async () => {
+  for (const delay of [100, 300, 500]) for (const late of [0.12, 0.6]) {
+    const p = page({ delay }), seen = await change(p, { late });
+    let apart = 0, was = false;
+    await p.advance(15000, () => {
+      seen.step();
+      const both = !!p.audio() && p.video.volume_ > 0.5 && p.audio().volume_ > 0.5 && p.cover.busy;
+      if (both) apart = Math.max(apart, Math.abs(p.video.currentTime - p.audio().currentTime));
+      was = was || both;
+    });
+    assert.equal(seen.how, 'done', p.logs.join('; '));
+    assert.ok(was && apart < 0.03, `delay ${delay}, late ${late}: ${apart} s apart when heard together`);
+    assert.ok(Math.abs(p.video.currentTime - 55) < 0.05, `delay ${delay}, late ${late}: ${p.video.currentTime} instead of 55; ${p.logs.join('; ')}`);
   }
 });
 
