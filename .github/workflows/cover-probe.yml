@@ -26,7 +26,7 @@ jobs:
           make_media mp4 audio sine=frequency=330 -c:a aac -b:a 128k
           make_media webm hd720 testsrc2=size=640x360:rate=25 -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -g 125 -b:v 600k
           make_media webm tiny testsrc2=size=256x144:rate=25 -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -g 125 -b:v 90k
-          make_media webm audio sine=frequency=330 -c:a libopus -b:a 128k
+          make_media webm audio anoisesrc=color=pink:seed=7:amplitude=0.6 -c:a libopus -b:a 128k
           wait
           cp .github/probe/cover.mjs probe.mjs
           xvfb-run -a node probe.mjs plain mp4 & xvfb-run -a node probe.mjs cover mp4 & xvfb-run -a node probe.mjs cover webm & wait
