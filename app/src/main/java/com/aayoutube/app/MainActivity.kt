@@ -285,9 +285,12 @@ class MainActivity : ComponentActivity() {
     /** Android 15 and newer say when the move begins. */
     override fun onPictureInPictureUiStateChanged(pipState: android.app.PictureInPictureUiState) {
         super.onPictureInPictureUiStateChanged(pipState)
-        if (Build.VERSION.SDK_INT < 35) return
-        shrinking.value = pipState.isTransitioningToPip
-        if (pipState.isTransitioningToPip && !WebHost.phonePreviewOnly) WebHost.leavingToPip()
+        if (Build.VERSION.SDK_INT < 35 || !pipState.isTransitioningToPip) return
+        // Android says that the move is over before the window has its new size: the buttons stay away until
+        // onPictureInPictureModeChanged, or until it is clear that the move was given up.
+        shrinking.value = true
+        window.decorView.postDelayed({ shrinking.value = false }, 3_000L)
+        if (!WebHost.phonePreviewOnly) WebHost.leavingToPip()
     }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
