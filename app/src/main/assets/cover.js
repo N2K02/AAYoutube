@@ -213,7 +213,7 @@
    * element that fell silent plays on unheard for EMPTY_MS before it goes or loads something else. */
   // Nobody hears QUIET. At 0 Chromium takes an element for muted, stops filling its sound and may give Android's away.
   var QUIET = 0.0002;
-  var NEAR_S = 0.012, FADE_MS = 40, EMPTY_MS = 300, NUDGE_S = 0.4, STEADY_MS = 300, SHOWN_MS = 1200;
+  var NEAR_S = 0.012, FADE_MS = 500, SHARE = 0.7, EMPTY_MS = 300, NUDGE_S = 0.4, STEADY_MS = 300, SHOWN_MS = 1200;
   /* Brings an element nobody hears to where the other one is: a jump if it is far, then a little faster or slower.
    * Both clocks are read in the same moment. Answers true once it is there and stays there. */
   var losses = {};      // what a change of speed itself costs an element, learned from the last time
@@ -340,16 +340,19 @@
     c.meeting = null;
   }
 
-  /* The two play the same sound, so their volumes add up to the player's own in every step, and both are set in one
-   * go: however late a step comes, the sum is never louder or quieter than the song. */
+  /* Android applies a volume only with the next piece of sound, every 93 ms on an emulator, and at another moment for
+   * each of the two. In a short change-over both were heard in full until then, twice as loud, or neither was. So it
+   * takes several pieces, and one of them more or less is not noticed. The two are some milliseconds apart: at the
+   * same volume their sum is between 1 and 1.4 times one of them. SHARE keeps the middle near the song's own
+   * loudness for both. Both volumes are set in one go, however late a step comes. */
   function fade(from, to, level, then) {
     var began = performance.now(), mine = c;
     var step = function () {
       if (c !== mine) return;
       var part = Math.min(1, (performance.now() - began) / FADE_MS);
-      to(level * Math.max(QUIET, part));
-      from(level * Math.max(QUIET, 1 - part));
-      if (part < 1) setTimeout(step, 4); else then();
+      to(level * Math.max(QUIET, Math.pow(part, SHARE)));
+      from(level * Math.max(QUIET, Math.pow(1 - part, SHARE)));
+      if (part < 1) setTimeout(step, 16); else then();
     };
     step();
   }
