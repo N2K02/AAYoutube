@@ -15,7 +15,7 @@ class LandscapeTransitionContractTest {
         assertTrue(js.contains("function holding() { return !bgWatch.held && (inTransit() ||"))
         assertTrue(js.contains("A.transit = function (ms)"))
         // A real Pause tap during the window is still honoured.
-        assertTrue(js.contains("var manual = !allowPause && Date.now() <= userPauseEligibleUntil;"))
+        assertTrue(js.contains("var manual = !allowPause && Date.now() <= userPauseEligibleUntil && !atEnd(this);"))
         assertTrue(js.contains("if (!allowPause && !manual && holding() && !this.ended)"))
     }
 

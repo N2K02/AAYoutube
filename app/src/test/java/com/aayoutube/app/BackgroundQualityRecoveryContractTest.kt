@@ -36,7 +36,7 @@ class BackgroundQualityRecoveryContractTest {
         assertTrue(js.contains("var manual = !allowPause && Date.now() <= userPauseEligibleUntil"))
         assertTrue(js.contains("if (!allowPause && !manual && holding() && !this.ended)"))
         assertTrue(js.contains("if (manual) noteManualPause()"))
-        assertTrue(js.contains("if (ev === 'pause' && Date.now() <= userPauseEligibleUntil) noteManualPause()"))
+        assertTrue(js.contains("if (ev === 'pause' && Date.now() <= userPauseEligibleUntil && !atEnd(v)) noteManualPause()"))
         assertTrue(js.contains("N.userPause(BRIDGE_TOKEN)"))
         assertTrue(js.contains("case 'pause': AUTO = false; selectedWatch.at = 0; PAUSED = true; userPauseEligibleUntil = 0; bgWatch.explicitPause = true"))
         assertTrue(web.contains("fun onJsUserPause(generation: Int)"))
