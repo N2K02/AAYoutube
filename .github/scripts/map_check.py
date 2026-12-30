@@ -62,6 +62,8 @@ def box(picture, colour=GREEN):
 
 def share():
     """Android's question, answered for one app. Its words differ from version to version."""
+    shell(f"am start -W -n {MAP}/.MapActivity")  # it already runs, as a map that guides somebody does
+    time.sleep(2)
     shell(f"am start -n {PACKAGE}/.MapShareActivity")
     time.sleep(4)
     screenshot("question")
@@ -76,7 +78,7 @@ def share():
                     time.sleep(2.5)
                     return True
             return False
-        if press("Stand-in map"):
+        if press("A map"):
             return
         if "Share entire screen" in words or "Entire screen" in words:
             if not press("Share one app", "A single app"):
