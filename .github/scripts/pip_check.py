@@ -129,7 +129,7 @@ def look(label, title, times, frames):
     seen = [where(p) for p in frames]
     first = seen[0]
     close = lambda a, b: a and b and all(abs(x - y) <= 5 for x, y in zip(a, b))
-    start = next((i for i, s in enumerate(seen) if not close(s[0], first[0]) or abs(s[1] - first[1]) > 3), None)
+    start = next((i for i, s in enumerate(seen) if not close(s[0], first[0]) or abs(s[1] - first[1]) > 5), None)
     if start is None:
         return {"moved": False}
     end = seen[-1][0]
@@ -182,7 +182,7 @@ def use(label, apk):
         print(shell(f"am compat disable DEFAULT_ENABLE_CERTIFICATE_TRANSPARENCY {PACKAGE}; am compat disable 407952621 {PACKAGE}", check=False))
     standin.send_here(PACKAGE)
     shell(f"pm grant {PACKAGE} android.permission.POST_NOTIFICATIONS; settings put global hide_error_dialogs 1; svc power stayon true", check=False)
-    begin(autoPip=True)
+    begin(autoPip=True, topMenuTimeoutSeconds=3)
     result = {}
 
     def step(title, act, seconds=6):

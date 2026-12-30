@@ -36,6 +36,8 @@ class MainActivity : ComponentActivity() {
 
     private var compatConnection: CompatMediaConnection? = null
     private var watchTabVisible = true
+    /** On the way into the floating window: the app's own buttons are not part of the picture. */
+    internal val shrinking = mutableStateOf(false)
     internal val previewPip = mutableStateOf(false)
     internal val sharedLinkOpened = mutableStateOf(false)
     private val relinkPhone: () -> Unit = { runOnUiThread { sayHello() } }
@@ -127,6 +129,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         resumed += this
         if (!isInPictureInPictureMode) {
+            shrinking.value = false // the move was given up
             WebHost.setHold(false)
             if (!WebHost.phonePreviewOnly) WebHost.pip(false) // Clear an interrupted PiP entry without reloading.
         }
@@ -282,11 +285,14 @@ class MainActivity : ComponentActivity() {
     /** Android 15 and newer say when the move begins. */
     override fun onPictureInPictureUiStateChanged(pipState: android.app.PictureInPictureUiState) {
         super.onPictureInPictureUiStateChanged(pipState)
-        if (Build.VERSION.SDK_INT >= 35 && pipState.isTransitioningToPip && !WebHost.phonePreviewOnly) WebHost.leavingToPip()
+        if (Build.VERSION.SDK_INT < 35) return
+        shrinking.value = pipState.isTransitioningToPip
+        if (pipState.isTransitioningToPip && !WebHost.phonePreviewOnly) WebHost.leavingToPip()
     }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        shrinking.value = false
         // Car projection or audio retention: the phone PiP shows only a preview/artwork.
         // It must never switch the detached shared page into PiP layout.
         if (WebHost.phonePreviewOnly || previewPip.value) {
