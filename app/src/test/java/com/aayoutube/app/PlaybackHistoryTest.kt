@@ -35,6 +35,16 @@ class PlaybackHistoryTest {
             assertEquals(line, PlaybackHistory.shorten("JS", "LOG [aay] $line (script:320)"))
     }
 
+    @Test fun aChangeToTheCarsScreenCanBeReadFromThePressToThePicture() {
+        for (line in listOf("Video called for: the picture is prepared", "Mode handoff start direction=Music->Video positionMs=1",
+            "Recreate Chromium display 0 -> 78 playing=true position=104s", "Car WebView bind display=78 created=78"))
+            assertEquals("CAR $line", PlaybackHistory.shorten("CAR", line))
+        assertNull(PlaybackHistory.shorten("CAR", "WebView geometry=1280x720"))
+        assertEquals("VIEW Car start: still picture up, loaded=true", PlaybackHistory.shorten("VIEW", "Car start: still picture up, loaded=true"))
+        assertEquals("sound cover: the new picture shows 1.2 s after it was called for",
+            PlaybackHistory.shorten("JS", "LOG [aay] sound cover: the new picture shows 1.2 s after it was called for (script:1)"))
+    }
+
     @Test fun itStaysSmall() {
         val h = PlaybackHistory(size = 48)
         repeat(500) { h.add(it * 1000L, "PLAY", "playing=${it % 2 == 0} " + "x".repeat(300)) }
