@@ -894,7 +894,7 @@ object WebHost {
 
     fun isActiveCarHost(token: String): Boolean = carHosts.isActive(token)
 
-    private val nextVideo = NextVideo(main, { shown || carShown || inPip.value }, ::otherMediaActive,
+    private val nextVideo = NextVideo(main, { shown || carShown || inPip.value }, { otherMediaActive(true) },
         { js("window.__aay&&window.__aay.goOn&&window.__aay.goOn()") },
         { stopKeepingCarSound(); publish(snapshot.value.copy(advancing = false)) })
     private val carFocus = CarFocus(main, { app.getSystemService(android.media.AudioManager::class.java) },
@@ -2450,9 +2450,14 @@ object WebHost {
     private var otherMediaCallbackPending = false
     private var otherMediaQuietFromCallback = false
 
-    internal fun otherMediaActive(): Boolean = !handover.active && runCatching {
+    /**
+     * [ownStop]: our player stopped for a reason of our own, a change between Video and Music or the end of a video. Then
+     * what is left of its sound is no other app. After any other stop it counts as one, because another app may have
+     * taken the sound already and still be loading its own: it needs that time.
+     */
+    internal fun otherMediaActive(ownStop: Boolean = modeHandoffStartedAt != 0L): Boolean = !handover.active && runCatching {
         val am = app.getSystemService(android.media.AudioManager::class.java)
-        OtherMediaHoldPolicy.othersActive(am.isMusicActive && !ownSound.onlyOurs(outputs(am), SystemClock.elapsedRealtime()), am.mode)
+        OtherMediaHoldPolicy.othersActive(am.isMusicActive && !(ownStop && ownSound.onlyOurs(outputs(am), SystemClock.elapsedRealtime())), am.mode)
     }.getOrDefault(false)
 
     private val ownSound = OwnSound()

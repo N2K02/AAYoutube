@@ -698,7 +698,8 @@ def others(label):
     result = {}
     for title, how, seconds in (("eight short sounds", "transient 8 1300 900", 17.6),
                                 ("one long sound", "transient 1 12000 0", 12),
-                                ("three sounds for good", "for-good 3 2500 800", 9.9)):
+                                ("three sounds for good", "for-good 3 2500 800", 9.9),
+                                ("one that loads for 6 s first", "for-good 1 4000 800 6000", 10.8)):
         shell(f"log -t CHECK 'step {title}'")
         recording = Recording()
         said = shell(f"su 2000 sh -c 'CLASSPATH=/data/local/tmp/other-app.jar app_process / OtherApp {how}' 2>&1", check=False, timeout=60)
@@ -711,6 +712,8 @@ def others(label):
         print(f"  {label:8} {title} ({seconds} s in all): longest silence {longest} ms  {gaps}", flush=True)
         if label == "after" and (longest is None or longest > seconds * 1000 + 6000):
             PROBLEMS.append(f"the sound does not come back after {title}")
+        if label == "after" and "loads" in title and longest is not None and longest < 9000:
+            PROBLEMS.append(f"it plays over {title}")
         states = re.findall(r"Unseen video: (.*)", shell("logcat -d -s AAYouTube-POWER", check=False))
         if label == "after" and any("given up" in state for state in states):
             PROBLEMS.append(f"the saving was given up after {title}")
