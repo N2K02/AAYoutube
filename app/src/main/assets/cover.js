@@ -14,7 +14,8 @@
 
   /* ---------- the copy of the sound ---------- */
   // At 130 kbit/s this is five minutes; YouTube loads one or two ahead.
-  var MAX_BYTES = 5e6;
+  var MAX_BYTES = 5e6;    // Bound for completed segments in the tape
+  var MAX_PENDING = 2e6; // Bound for in-progress segment data in the splitter
   var MP4_INIT = { ftyp: 1, moov: 1 };
   var EBML = 0x1A45DFA3, SEGMENT = 0x18538067, CLUSTER = 0x1F43B675;
 
@@ -99,6 +100,13 @@
       this.left -= part.length;
       if (!this.left && this.closes) { this.closes = false; this.flush(); }
     }
+    // Bound in-progress segment memory: drop oversized partial segments.
+    if (this.pendingBytes() > MAX_PENDING) { this.chunks = []; this.header = null; }
+  };
+  Splitter.prototype.pendingBytes = function () {
+    var total = 0;
+    for (var i = 0; i < this.chunks.length; i++) total += this.chunks[i].length;
+    return total;
   };
 
   /** All whole pieces of one sound track, the oldest dropped first. */
@@ -133,6 +141,12 @@
     for (var i = this.units.length; i > 0 && this.units[i - 1].init.type === last.init.type;) i--;
     return this.units.slice(i);
   };
+  /** Bytes of media segments still held (not evicted). */
+  Tape.prototype.heldBytes = function () {
+    var total = 0;
+    for (var i = 0; i < this.units.length; i++) total += this.units[i].data.length;
+    return total;
+  };
 
   var tapes = new WeakMap(), urls = new WeakMap(), bySrc = new Map();
   var MS = window.MediaSource, SB = window.SourceBuffer;
@@ -147,6 +161,17 @@
     };
     var forget = function (source) {
       bySrc.forEach(function (tape, src) { if (tape.source === source) bySrc.delete(src); });
+    };
+    /** Clear incompatible audio when the video element changes src (new video, seek to new range, player replaced). */
+    var clearStale = function (src) {
+      var tape = bySrc.get(src);
+      if (tape) {
+        tape.units = [];
+        tape.bytes = 0;
+        tape.fed = 0;
+        tape.splitter.reset();
+        tape.init = null;
+      }
     };
     MS.prototype.addSourceBuffer = function (type) {
       var buffer = addSourceBuffer.apply(this, arguments), source = this;
@@ -306,12 +331,16 @@
   function log(text) { console.log('[aay] sound cover: ' + text); }
   function tapeOf(v) { return v && (bySrc.get(v.currentSrc) || bySrc.get(v.src)); }
 
-  /** The sound's kbit/s as it was loaded: it tells a good sound from a small one. 0: unknown. */
+  /** The sound's kbit/s as it was loaded: it tells a good sound from a small one. 0: unknown.
+   *  Uses only bytes still held in the tape (not evicted) matched against the SourceBuffer's
+   *  actual buffered duration, so seeks and buffer eviction don't distort the estimate. */
   function soundRate(v) {
     var tape = tapeOf(v), seconds = 0;
-    if (!tape || !tape.fed) return 0;
+    if (!tape) return 0;
+    var held = tape.heldBytes();
+    if (!held) return 0;
     try { for (var i = 0; i < tape.buffer.buffered.length; i++) seconds += tape.buffer.buffered.end(i) - tape.buffer.buffered.start(i); } catch (e) { return 0; }
-    return seconds < 5 ? 0 : Math.round(tape.fed * 8 / seconds / 1000);
+    return seconds < 5 ? 0 : Math.round(held * 8 / seconds / 1000);
   }
 
   function drop(why, how) {
@@ -425,6 +454,14 @@
     if (e.target === c.player()) { hold(e.target, true); volume.set.call(e.target, QUIET); c.meeting = null; }
   }, true);
 
+  // When a video element loads a new source, clear the tape so stale audio from a previous
+  // video/track is never played. Covers rapid next/previous and player replacement.
+  window.addEventListener('emptied', function (e) {
+    if (!e.target || e.target.tagName !== 'VIDEO') return;
+    var src = e.target.currentSrc || e.target.src;
+    if (src) clearStale(src);
+  }, true);
+
   window.__aayCover = {
     /** Can the sound of this video be covered now? '' or why not. */
     ready: function (v) {
@@ -489,6 +526,14 @@
     /** Where the sound is that is heard, in seconds, while the player loads; null otherwise. */
     heardAt: function () { return c && c.phase === 'covering' && !c.audio.paused ? c.audio.currentTime : null; },
     soundRate: soundRate,
+    /** Clear buffered audio for a video element (call on video/track change). */
+    clearFor: function (v) { if (v) { var t = tapeOf(v); if (t) { t.units = []; t.bytes = 0; t.fed = 0; t.splitter.reset(); t.init = null; } } },
+    /** Diagnostics: bytes held, units count, total fed. No personal media details. */
+    stats: function (v) {
+      var tape = tapeOf(v);
+      if (!tape) return { held: 0, units: 0, fed: 0, rate: 0 };
+      return { held: tape.heldBytes(), units: tape.units.length, fed: tape.fed, rate: soundRate(v) };
+    },
     get busy() { return !!c; },
     /** For tests. */
     Splitter: Splitter, Tape: Tape, Meeting: Meeting

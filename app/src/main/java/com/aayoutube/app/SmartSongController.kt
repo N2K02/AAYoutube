@@ -110,4 +110,15 @@ internal class SmartSongController(
         AppLog.add("SONG", "Smart Song Mode: exiting")
         onSongMode(false)
     }
+
+    /** Cancel all pending transitions and exit song mode. Call on playback stop, renderer
+     *  destroy, or when Smart Song Mode is disabled. */
+    fun destroy() {
+        cancelEntry()
+        exitSongMode()
+        leftAt = 0L
+        currentTitle = null
+        currentChannel = null
+        currentDurationMs = 0L
+    }
 }

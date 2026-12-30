@@ -1836,6 +1836,7 @@ object WebHost {
             PhoneMirror.release()
         }
         // No renderer, no playback session: the performance engine stops with it (any release).
+        smartSong.destroy()
         PerformanceMonitor.reset()
         NetworkMonitor.stop()
         main.removeCallbacks(networkResume)
@@ -2586,7 +2587,12 @@ object WebHost {
         else if (incoming.userPaused) nextVideo.end("paused by the user")
         else if (NextVideoPolicy.begins(previous, incoming, goesOnHere())) {
             nextVideo.begin(incoming.follow)
-            keepCarSound()
+            // Preempt audio focus when the video ended naturally (autoplay), to eliminate the gap.
+            val inCar = carDisplay || carProjectionActive() || carConnectionType > CarConnectionPolicy.NOT_CONNECTED
+            if (previous.ended && CarFocusPolicy.bridges(inCar, incoming.userPaused, otherMediaHeldSince != 0L))
+                carFocus.preempt()
+            else
+                keepCarSound()
         }
         if (incoming.userPaused) carFocus.release("paused by the user")
         if (nextVideo.active) playbackWanted = true
