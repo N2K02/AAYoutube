@@ -38,7 +38,7 @@ class ProjectedPhoneNavigationTest {
             .substringBefore("private fun rememberLivePosition(")
         // No card with buttons in the floating window: it was cut off there.
         assertTrue(pane.contains("val showFallback = mirrorBlocked && hasVideo && !pip &&"))
-        assertTrue(pane.contains("if (pip && mirrorBlocked) VideoCover(cover, snap.title, shown = true, Modifier.fillMaxSize()"))
+        assertTrue(pane.contains("&& mirrorBlocked && hasVideo) VideoCover(cover, snap.title, shown = true, Modifier.fillMaxSize()"))
         assertTrue(pane.contains("if (small || pip) VideoCover("))
         val cover = pane.substringAfter("private fun VideoCover(").substringBefore("/** The mirror WebView")
         assertTrue("edge to edge at every size", cover.contains("Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop"))
