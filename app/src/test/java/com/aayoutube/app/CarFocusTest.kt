@@ -18,9 +18,16 @@ class CarFocusTest {
     }
 
     @Test fun afterChromiumHasLetGoAndLongBeforeTheNextOneIsHeard() {
-        assertTrue(CarFocusPolicy.AFTER_MS in 30L..200L)
+        assertTrue(CarFocusPolicy.AFTER_MS in 60L..200L)
         assertTrue("a slow network", CarFocusPolicy.LIMIT_MS >= 10_000L)
         assertTrue("not for good", CarFocusPolicy.LIMIT_MS <= 30_000L)
+    }
+
+    @Test fun aNextVideoThatOnlyLoadsHasNoFocusYet() {
+        assertTrue(CarFocusPolicy.heard(playing = true, buffering = false))
+        assertFalse("seen on a slow phone: two seconds without anybody", CarFocusPolicy.heard(playing = true, buffering = true))
+        assertFalse(CarFocusPolicy.heard(playing = false, buffering = false))
+        assertTrue(read("WebHost.kt").contains("CarFocusPolicy.heard(it.playing, it.buffering)"))
     }
 
     @Test fun bothWaysToTheNextVideoAreCovered() {
@@ -41,7 +48,7 @@ class CarFocusTest {
     @Test fun chromiumTakesItWithoutAMomentOfNobody() {
         val focus = read("CarFocus.kt")
         val ask = focus.substringAfter("private fun ask() {").substringBefore("\n    }")
-        assertTrue("never from a video that plays", ask.indexOf("if (plays()) return") in 0 until ask.indexOf("requestAudioFocus"))
+        assertTrue("never from a video that is heard", ask.indexOf("if (heard()) return") in 0 until ask.indexOf("requestAudioFocus"))
         assertTrue(ask.contains("AUDIOFOCUS_LOSS) release("))
         assertFalse("a play that is only reported has no focus yet", read("WebHost.kt").contains("carFocus.release(\"it plays"))
     }
