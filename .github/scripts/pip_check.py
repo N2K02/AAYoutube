@@ -7,6 +7,7 @@ something else is in the window.
 Usage: pip_check.py label=app.apk [label=app.apk ...]
 """
 import base64
+import itertools
 import json
 import os
 import re
@@ -15,6 +16,7 @@ import sys
 import time
 
 import numpy as np
+from scipy import ndimage
 
 import standin
 from emulator import OUT, CheckFailed, adb, become_root, install, screenshot, sdk, shell
@@ -63,28 +65,28 @@ def masks(p):
             "header": (r > high) & (b > high) & (g < 80), "page": (g > high) & (b > high) & (r < 80)}
 
 
-def box(mask):
-    ys, xs = np.nonzero(mask)
-    if len(xs) < 12:
-        return None
-    lo = lambda a: int(np.percentile(a, 3))
-    hi = lambda a: int(np.percentile(a, 97)) + 1
-    return lo(xs), lo(ys), hi(xs), hi(ys)
+def boxes(mask):
+    """The few biggest filled patches of a colour. An icon can have it too, so there may be more than one."""
+    label, n = ndimage.label(mask)
+    found = []
+    for i, (ys, xs) in enumerate(ndimage.find_objects(label)[:200]):
+        area = int((label[ys, xs] == i + 1).sum())
+        if area >= 12 and area > 0.6 * (ys.stop - ys.start) * (xs.stop - xs.start):
+            found.append((area, xs.start, ys.start, xs.stop, ys.stop))
+    return [f[1:] for f in sorted(found, reverse=True)[:4]]
 
 
 def where(p):
     """The whole video as (left, top, width, height) in the film's pixels, or None; and the page's share, in percent."""
     m = masks(p)
-    share = round(100 * (m["header"] | m["page"]).mean(), 1)
-    b = {k: box(m[k]) for k in ("red", "green", "blue", "yellow")}
-    if None in b.values():
-        return None, share
-    left, top, right, bottom = b["red"][0], b["red"][1], b["yellow"][2], b["yellow"][3]
-    near = lambda a, c: abs(a - c) <= max(4, 0.04 * (right - left))
-    if right - left < 40 or not (near(b["green"][2], right) and near(b["green"][1], top) and near(b["blue"][0], left)
-                                 and near(b["blue"][3], bottom)):
-        return None, share
-    return (left, top, right - left, bottom - top), share
+    share = round(100 * float((m["header"] | m["page"]).mean()), 1)
+    for red, green, blue, yellow in itertools.product(*(boxes(m[k]) for k in ("red", "green", "blue", "yellow"))):
+        left, top, right, bottom = red[0], red[1], yellow[2], yellow[3]
+        near = lambda a, c: abs(a - c) <= max(3, 0.04 * (right - left))
+        if right - left >= 40 and 1.6 < (right - left) / max(1, bottom - top) < 2 and near(green[2], right) and \
+                near(green[1], top) and near(blue[0], left) and near(blue[3], bottom):
+            return (left, top, right - left, bottom - top), share
+    return None, share
 
 
 def film(act, seconds):
@@ -164,7 +166,7 @@ def shell_says():
 
 
 def swipe_home():
-    shell(f"input swipe {WIDTH // 2} {HEIGHT - 4} {WIDTH // 2} {HEIGHT // 2} 220")
+    shell(f"input swipe {WIDTH // 2} {HEIGHT - 4} {WIDTH // 2} {HEIGHT // 3} 200")
 
 
 def tap_video():
@@ -187,9 +189,12 @@ def use(label, apk):
 
     def step(title, act, seconds=6):
         shell("logcat -c", check=False)
+        known = shell("dumpsys activity activities | grep -oE 'pictureInPictureArgs=.*|sourceRectHint=Rect[^)]*\\)|isAutoPipEnabled=[a-z]*' | sort -u | head -4", check=False)
+        print(f"    before {title}: playing {playing()}, Android knows {' '.join(known.split())[:300]}", flush=True)
         times, frames = film(act, seconds)
         result[title] = look(label, title, times, frames)
         print(f"  {label:8} {title:34} {result[title]}", flush=True)
+        print("    " + shell("logcat -d | grep -E 'First picture|Picture in picture|Hold playback|surface geometry' | cut -c1-150 | tail -8", check=False).strip().replace("\n", "\n    "))
         shell_says()
 
     step("home key", home)

@@ -43,7 +43,8 @@ internal object StandardPipPolicy {
         if (videoWidth > viewWidth * 1.02 || middleX < 0 || middleX > viewWidth || middleY < 0 || middleY > viewHeight) return null
         var width = maxOf(videoWidth, videoHeight * 16 / 9)
         if (width > viewWidth || width * 9 / 16 > viewHeight) width = minOf(videoWidth, videoHeight * 16 / 9)
-        return shaped(middleX, middleY, width, viewLeft, viewTop, viewWidth, viewHeight, density)
+        // A hair inside: rounded outwards, a line of the page would show along the edge.
+        return shaped(middleX, middleY, width - 4, viewLeft, viewTop, viewWidth, viewHeight, density)
     }
 
     /** The app's own small player shows nothing but the video. It can be a little smaller than the floating window. */

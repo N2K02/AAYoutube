@@ -23,8 +23,6 @@ jobs:
         env:
           N2K02_PACKAGES_TOKEN: ${{ secrets.N2K02_PACKAGES_TOKEN }}
         run: |
-          node --check app/src/main/assets/aay.js
-          node --test .github/scripts/miniplayer.test.cjs .github/scripts/cover.test.cjs .github/scripts/mirror.test.cjs | tail -40 || true
           SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
           chmod +x gradlew
@@ -34,13 +32,31 @@ jobs:
           BT=$(ls -d "$SDK"/build-tools/* | sort -V | tail -1)
           "$BT/apksigner" sign --ks "$RUNNER_TEMP/check.p12" --ks-pass pass:android \
             --out "$RUNNER_TEMP/app.apk" app/build/outputs/apk/release/app-release-unsigned.apk
-          ./gradlew --no-daemon testDebugUnitTest -PuseN2K02Libraries=true || echo "::error::unit tests failed"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: probe-apk
           path: ${{ runner.temp }}/app.apk
           retention-days: 3
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - env:
+          N2K02_PACKAGES_TOKEN: ${{ secrets.N2K02_PACKAGES_TOKEN }}
+        run: |
+          node --check app/src/main/assets/aay.js
+          node --test .github/scripts/miniplayer.test.cjs .github/scripts/cover.test.cjs .github/scripts/mirror.test.cjs | tail -12
+          yes | "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          chmod +x gradlew
+          ./gradlew --no-daemon testDebugUnitTest -PuseN2K02Libraries=true
   film:
     needs: apk
     runs-on: ubuntu-latest
@@ -85,6 +101,10 @@ jobs:
           CHECK_OUT: ${{ runner.temp }}/emulator-out
           GH_TOKEN: ${{ github.token }}
         run: |
-          { sudo apt-get update -q; sudo apt-get install -yq ffmpeg python3-numpy; } >/dev/null
-          gh release download experimental-pr-72-run-1195 --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --output "$RUNNER_TEMP/before.apk"
-          /usr/bin/python3 .github/scripts/pip_check.py "before=$RUNNER_TEMP/before.apk" "after=$PWD/apk/app.apk"
+          { sudo apt-get update -q; sudo apt-get install -yq ffmpeg python3-numpy python3-scipy; } >/dev/null
+          FILMS=("after=$PWD/apk/app.apk")
+          if git log -1 --format=%B | grep -q compare; then
+            gh release download experimental-pr-72-run-1195 --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --output "$RUNNER_TEMP/before.apk"
+            FILMS=("before=$RUNNER_TEMP/before.apk" "${FILMS[@]}")
+          fi
+          /usr/bin/python3 .github/scripts/pip_check.py "${FILMS[@]}"

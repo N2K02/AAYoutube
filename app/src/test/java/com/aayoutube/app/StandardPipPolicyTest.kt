@@ -36,17 +36,23 @@ class StandardPipPolicyTest {
         assertEquals("$hint", 16.0 / 9, hint.width.toDouble() / hint.height, 0.01)
     }
 
+    /** Never a line of the page beside the picture, and hardly anything of the picture lost. */
+    private fun assertInside(hint: StandardPipPolicy.Hint, left: Int, top: Int, width: Int, height: Int) {
+        for (edge in listOf(hint.left - left, hint.top - top, left + width - hint.left - hint.width, top + height - hint.top - hint.height))
+            assertTrue("$hint", edge in 0..4)
+    }
+
     @Test fun theHintIsTheVideoAndNotThePage() {
         val hint = full(place)
         assertAndroidTakesIt(hint)
-        assertEquals(StandardPipPolicy.Hint(0, 151 + 144, 1344, 756), hint)
+        assertInside(hint!!, 0, 151 + 144, 1344, 756)
     }
 
     @Test fun aWiderVideoKeepsItsBars() {
         // 1280 x 616: YouTube makes the element 448 x 215.6 in a player of 448 x 252.
         val hint = full(place.copy(top = 66.2, height = 215.6))
         assertAndroidTakesIt(hint)
-        assertEquals(StandardPipPolicy.Hint(0, 295, 1344, 756), hint)
+        assertInside(hint!!, 0, 295, 1344, 756)
     }
 
     @Test fun anUprightVideoIsCutToTheWindowsShape() {
@@ -59,7 +65,7 @@ class StandardPipPolicyTest {
         val hint = StandardPipPolicy.fullHint(
             StandardPipPolicy.VideoPlace(0.0, 0.0, 997.3, 448.0, 997.3, 448.0), 0, 0, 2992, 1344, 3f)
         assertAndroidTakesIt(hint)
-        assertEquals(1344, hint!!.height, 1)
+        assertEquals(1344, hint!!.height, 4)
         assertEquals(2992 / 2, hint.left + hint.width / 2, 2)
     }
 
