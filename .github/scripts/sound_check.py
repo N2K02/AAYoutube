@@ -145,7 +145,7 @@ def nothing():
 
 def screen_off():
     key("SLEEP")
-    time.sleep(32)
+    time.sleep(60)  # song mode comes first, then the page is hidden, and the decoder stops a while after that
 
 
 def screen_on_locked():
@@ -171,20 +171,20 @@ def return_from_home():
 def song_mode_home():
     """Song mode: the smallest picture after 20 s behind the home screen. The stream is loaded again for it, unheard."""
     home()
-    time.sleep(34)
+    time.sleep(45)
     changed("hd720", "tiny")
 
 
 def song_mode_return():
     back_to_app()
-    time.sleep(12)
+    time.sleep(22)
     changed("tiny", "hd720")
 
 
 def song_mode_screen_off():
     """Only a few seconds after the screen went off, before the page is hidden from the browser."""
     key("SLEEP")
-    time.sleep(45)
+    time.sleep(65)
     changed("hd720", "tiny")
 
 
@@ -410,7 +410,7 @@ def use_other_apps():
 def unseen_screen_off():
     """Now nobody sees or touches anything: here the decoding ends."""
     key("SLEEP")
-    time.sleep(50)
+    time.sleep(65)
 
 
 def next_with_screen_off():
@@ -506,7 +506,7 @@ GROUPS = {
     "floating": [nothing, floating, floating_screen_off, floating_back],
 }
 # The unseen video is decoded no more by the end of these.
-STOPS = [screen_off, unseen_screen_off, next_with_screen_off]
+STOPS = [song_mode_screen_off, screen_off, unseen_screen_off, next_with_screen_off]
 # Somebody looks at the phone or uses it: no gap at all, but for what the test machine itself adds.
 SMOOTH = [song_mode_home, song_mode_return, song_mode_quick, fast_windows, long_small, fast_floating, use_other_apps, go_home, return_from_home, return_unlocked, quick_switches, other_app]
 SMOOTH_MS = 120

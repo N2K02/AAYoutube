@@ -14,7 +14,7 @@ internal object UnseenVideoPolicy {
     /** The page plays a copy of the sound first (cover.js), so that nobody hears the video being hidden. */
     const val COVERING = "covering"
     const val COVER_POLL_MS = 150L
-    const val COVER_POLLS = 35
+    const val COVER_POLLS = 65
     const val TAP_MS = 150L
     const val PROOF_MS = 2_500L
     /** Chromium stops the decoder 10 s after the page was hidden. */

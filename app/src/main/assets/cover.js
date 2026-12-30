@@ -221,6 +221,8 @@
     this.lead = 0.15;
     this.until = 0;
     this.good = 0;
+    this.began = 0;
+    this.trace = [];    // for the log: how far apart, each time it was looked at
     this.nudged = false;
     this.loss = losses[from.tagName] || 0;
     this.backAt = 0;    // when its own speed is due again
@@ -231,7 +233,11 @@
     if (this.backAt && now >= this.backAt) { this.backAt = 0; this.speed(normal); }
     if (now < this.until) return false;
     this.off = off;
-    if (Math.abs(off) <= NEAR_S * normal) {
+    if (!this.began) this.began = now;
+    if (this.trace.length < 24) this.trace.push(Math.round(off * 1000));
+    // A slow device may never read its clocks that finely; 40 ms apart is still one sound, not two.
+    var near = now - this.began < 3000 ? NEAR_S : now - this.began < 5000 ? 0.025 : 0.04;
+    if (Math.abs(off) <= near * normal) {
       this.speed(normal);
       this.until = now + 60;
       if (this.nudged) losses[this.from.tagName] = this.loss;
@@ -261,7 +267,7 @@
     return false;
   };
 
-  var READY_MS = 4000, NEED_S = 18, LONGEST_MS = 25000;
+  var READY_MS = 9000, NEED_S = 18, LONGEST_MS = 25000;
   var c = null; // the change that is going on
 
   function ahead(v, buffered) {
@@ -269,6 +275,7 @@
       if (buffered.start(i) <= v.currentTime + 0.1 && buffered.end(i) > v.currentTime) return buffered.end(i) - v.currentTime;
     return 0;
   }
+  function traced(m) { return m && m.trace.length ? ' (' + m.trace.join(' ') + ')' : ''; }
   function log(text) { console.log('[aay] sound cover: ' + text); }
   function tapeOf(v) { return v && (bySrc.get(v.currentSrc) || bySrc.get(v.src)); }
 
@@ -319,7 +326,7 @@
     if (now - c.began > LONGEST_MS) return drop('took too long');
     if (!c.same()) return drop('another video');
     if (c.phase === 'loading') {
-      if (now - c.began > READY_MS) return drop('the copy was not ready, nothing changed');
+      if (now - c.began > READY_MS) return drop('the copy was not ready, nothing changed' + traced(c.meeting));
       if (v !== c.first || v.paused || v.seeking || v.ended) return drop('the player moved, nothing changed');
       if (!c.meeting) c.meeting = new Meeting(a, v, function (x) { rate.set.call(a, x); });
       if (!c.meeting.step(now, rate.get.call(v))) return;
@@ -329,10 +336,11 @@
       c.level = c.shield.volume;
       return fade(function (x) { volume.set.call(v, x); }, function (x) { volume.set.call(a, x); }, c.level, function () {
         c.phase = 'covering';
+        c.trace = traced(c.meeting);
         c.meeting = null;
         c.changedAt = performance.now();
         c.src = v.currentSrc;
-        log('heard, ' + Math.round(c.off * 1000) + ' ms apart, ' + Math.round(ahead(a, a.buffered)) + ' s of sound');
+        log('heard, ' + Math.round(c.off * 1000) + ' ms apart, ' + Math.round(ahead(a, a.buffered)) + ' s of sound' + c.trace);
         c.change();
       });
     }
@@ -361,7 +369,7 @@
     fade(function (x) { volume.set.call(a, x); }, function (x) { if (c.shield) volume.set.call(c.shield.v, x); }, c.shield.volume, function () {
       c.phase = 'done';
       drop('the player is heard again after ' + ((performance.now() - c.changedAt) / 1000).toFixed(1) + ' s, ' +
-        Math.round(c.off * 1000) + ' ms apart, ' + (c.meeting ? c.meeting.jumps : 0) + ' jumps');
+        Math.round(c.off * 1000) + ' ms apart, ' + (c.meeting ? c.meeting.jumps : 0) + ' jumps' + traced(c.meeting));
     });
   }
 
