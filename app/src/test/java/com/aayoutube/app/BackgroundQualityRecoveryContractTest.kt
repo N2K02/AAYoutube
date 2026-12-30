@@ -154,7 +154,8 @@ class BackgroundQualityRecoveryContractTest {
         val main = source("app/src/main/java/com/aayoutube/app/MainActivity.kt")
         val host = source("app/src/main/java/com/aayoutube/app/WebHost.kt")
         val manifest = source("app/src/main/AndroidManifest.xml")
-        assertTrue(main.contains("!isInPictureInPictureMode && WebHost.pipSourceRect(bounds)"))
+        val asked = main.substringAfter("if (!isInPictureInPictureMode) {\n            val known =")
+        assertTrue(asked.substringBefore("\n").endsWith("if (WebHost.phonePreviewOnly) PhoneMirror.pipSourceRect(bounds) else WebHost.pipSourceRect(bounds)"))
         assertTrue(main.contains("if (isInPictureInPictureMode) return"))
         assertTrue(main.contains("setAspectRatio(Rational(16, 9))"))
         // The video's own place, never the page's: StandardPipPolicyTest has the numbers.

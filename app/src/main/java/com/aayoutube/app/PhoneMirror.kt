@@ -498,7 +498,7 @@ internal object PhoneMirror {
                     val result = SyncResult.parse(raw)
                     stats.record(result)
                     lastPhase = result.phase
-                    result.showsVideo?.let { hasPicture.value = it }
+                    result.picture?.let { hasPicture.value = it }
                     scheduleSync(PhoneMirrorPolicy.nextSyncMs(result.driftMs, result.phase))
                     if (result.seekReported || result.action == "seek") logSeek(clock.posMs, result)
                     if (result.action == "seekfail") {
@@ -983,9 +983,10 @@ internal data class SyncResult(
     val phoneMs: Long? = null,
     val seekTargetMs: Long? = null,
     val seekLandedMs: Long? = null,
-    /** Is a picture of the video on the page? Null: this answer does not say, so nothing changed. */
     val showsVideo: Boolean? = null,
 ) {
+    /** Is a picture of the engine's video on the page? Null: this answer does not say, so nothing changed. */
+    val picture: Boolean? get() = showsVideo ?: if (PhoneMirrorPolicy.mediaMissing(action)) false else null
     /** A finished correction was reported (target and landing known; landing -1 = never completed). */
     val seekReported: Boolean get() = seekTargetMs != null && seekTargetMs >= 0
     val seekLanded: Boolean
@@ -995,11 +996,10 @@ internal data class SyncResult(
     companion object {
         fun parse(raw: String?): SyncResult {
             val text = raw?.trim()?.trim('"').orEmpty()
-            if (text.isEmpty() || text == "null") return SyncResult(null, "none", showsVideo = false)
+            if (text.isEmpty() || text == "null") return SyncResult(null, "none")
             val parts = text.split('|')
             val drift = parts[0].toLongOrNull()
-            if (drift == null || parts.size < 2)
-                return SyncResult(null, text, showsVideo = if (PhoneMirrorPolicy.mediaMissing(text)) false else null)
+            if (drift == null || parts.size < 2) return SyncResult(null, text)
             return SyncResult(drift, parts[1], parts.getOrNull(2)?.toIntOrNull(),
                 parts.getOrNull(3)?.takeIf { it.isNotBlank() } ?: "stable",
                 parts.getOrNull(4)?.toLongOrNull(), parts.getOrNull(5)?.toLongOrNull(), parts.getOrNull(6)?.toLongOrNull(),

@@ -352,10 +352,10 @@ class PhoneMirrorPolicyTest {
         for (fallback in PhoneMirrorPolicy.Fallback.entries) for (picture in listOf(true, false))
             assertEquals(fallback == PhoneMirrorPolicy.Fallback.NONE && picture,
                 PhoneMirrorPolicy.smallWindow(fallback, picture) == video)
-        assertEquals(true, SyncResult.parse("\"-120|ok|240|stable|1000|-1|-1|1\"").showsVideo)
-        assertEquals(false, SyncResult.parse("\"-9000|wait|0|align|1000|-1|-1|0\"").showsVideo)
-        for (none in listOf("novideo", "mismatch", "null", null)) assertEquals(false, SyncResult.parse(none).showsVideo)
-        for (says in listOf("user", "ad", "seekfail", "5|ok")) assertNull(SyncResult.parse(says).showsVideo)
+        assertEquals(true, SyncResult.parse("\"-120|ok|240|stable|1000|-1|-1|1\"").picture)
+        assertEquals(false, SyncResult.parse("\"-9000|wait|0|align|1000|-1|-1|0\"").picture)
+        for (none in listOf("novideo", "mismatch", "null", null)) assertEquals(false, SyncResult.parse(none).picture)
+        for (says in listOf("user", "ad", "seekfail", "5|ok")) assertNull(SyncResult.parse(says).picture)
     }
 
     @Test fun theCopyGoesOnThroughAMoveOfTheWindow() {
