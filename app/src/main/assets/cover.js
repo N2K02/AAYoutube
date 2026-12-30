@@ -332,11 +332,11 @@
       if (!c.meeting.step(now, rate.get.call(v))) return;
       c.phase = 'fading';
       c.off = c.meeting.off;
+      c.trace = traced(c.meeting);
       hold(v);
       c.level = c.shield.volume;
       return fade(function (x) { volume.set.call(v, x); }, function (x) { volume.set.call(a, x); }, c.level, function () {
         c.phase = 'covering';
-        c.trace = traced(c.meeting);
         c.meeting = null;
         c.changedAt = performance.now();
         c.src = v.currentSrc;
