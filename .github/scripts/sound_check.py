@@ -852,7 +852,29 @@ def car(label):
                 PROBLEMS.append(f"car, {title}: nobody had the focus for {max(free)} ms")
             if died.strip():
                 PROBLEMS.append(f"{where}, {title}: {died.strip()}")
+    if label == "after":
+        car_mute()
     return result
+
+
+def car_mute():
+    """The car's mute button sends a Pause each time: the first pauses, the next plays. The app keeps the car's sound meanwhile."""
+    shell("logcat -c", check=False)
+    since = today()
+    for wait in (2, 75):
+        shell("cmd media_session dispatch pause")
+        time.sleep(wait)
+        if shown() != 2:
+            PROBLEMS.append(f"mute: it is not paused: {shown()}")
+        shell("cmd media_session dispatch pause")
+        time.sleep(6)
+        if shown() != 3:
+            PROBLEMS.append(f"mute, sound on again after {wait} s: it doesn't play: {shown()}")
+    free = free_stretches(since)
+    print(f"  mute: focus free for {free} ms", flush=True)
+    print(shell("logcat -d -v time | grep -E 'AAYouTube-(PLAY|FOCUS|MEDIA)' | cut -c7-200 | tail -40", check=False))
+    if any(ms > 500 for ms in free):
+        PROBLEMS.append(f"mute: nobody had the focus for {max(free)} ms")
 
 
 def ends(label):

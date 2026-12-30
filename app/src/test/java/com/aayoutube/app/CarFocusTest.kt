@@ -36,8 +36,20 @@ class CarFocusTest {
         assertTrue(byItself.contains("keepCarSound()"))
         val pressed = web.substringAfter("PlaybackRoutePolicy.shouldClearPrevious(route, incomingId, previous.id)").substringBefore("val cleared = Snap(")
         assertTrue("Next opens a page: the old one was still playing", pressed.contains("previous.playing) keepCarSound()"))
-        assertTrue(web.contains("if (incoming.userPaused) carFocus.release("))
+        assertTrue(web.contains("carFocus.release(\"paused by the user\", unlessWaiting = true)"))
         assertTrue(web.substringAfter("fun release(preserveCarOwners").contains("carFocus.release("))
+    }
+
+    @Test fun aPausedVideoKeepsTheCarsSoundUntilAnotherAppWantsIt() {
+        val playing = Snap(id = "a", playing = true)
+        assertTrue(CarFocusPolicy.waits(inCar = true, before = playing, held = false))
+        assertFalse("other apps go on as before on the phone", CarFocusPolicy.waits(false, playing, false))
+        assertFalse("a page that opens paused takes nothing", CarFocusPolicy.waits(true, playing.copy(playing = false), false))
+        assertFalse(CarFocusPolicy.waits(true, playing.copy(userPaused = true), false))
+        assertFalse("another app has the sound", CarFocusPolicy.waits(true, playing, held = true))
+        val focus = read("CarFocus.kt")
+        assertTrue(focus.contains("if (!waiting) main.postDelayed(limit"))
+        assertTrue(read("WebHost.kt").contains("carFocus.release(\"the car is gone\")"))
     }
 
     @Test fun theOldSongFadesOutBeforeItsPageGoes() {
