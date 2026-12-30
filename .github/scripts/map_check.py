@@ -37,8 +37,7 @@ def shot(name):
     """The car's screen. In the log too: the runner's files cannot be fetched from everywhere."""
     shell(f"rm -f {FILE}")
     car(shot=True)
-    wait_for(f"picture of the car: {name}", lambda: "car.png" in shell(f"ls {FILE}", check=False).splitlines()[-1:][0].rsplit("/", 1)[-1] and
-             "No such" not in shell(f"ls {FILE}", check=False), 15, 0.5)
+    wait_for(f"picture of the car: {name}", lambda: "yes" in shell(f"[ -f {FILE} ] && echo yes", check=False), 15, 0.5)
     picture = Image.open(io.BytesIO(adb("exec-out", "cat", FILE, binary=True))).convert("RGB")
     out = io.BytesIO()
     picture.save(out, "JPEG", quality=80)
