@@ -127,7 +127,7 @@ jobs:
             "$BT/aapt2" link --manifest .github/map-app/AndroidManifest.xml -I "$JAR" -o "$M/raw.apk"
             (cd "$M" && zip -q raw.apk classes.dex); "$BT/zipalign" -f 4 "$M/raw.apk" "$M/aligned.apk"
             "$BT/apksigner" sign --ks "$RUNNER_TEMP/check.p12" --ks-pass pass:android --out "$RUNNER_TEMP/map.apk" "$M/aligned.apk"
-            python3 -m pip install -q pillow; python3 .github/scripts/map_check.py "$RUNNER_TEMP/app.apk" "$RUNNER_TEMP/map.apk"; exit
+            python3 -m pip install -q pillow; python3 .github/scripts/split_check.py "$RUNNER_TEMP/app.apk" "$RUNNER_TEMP/map.apk"; exit
           fi
           if [ "$SOUND" = others ] || [ "$SOUND" = icon ]; then
             SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"; mkdir -p "$RUNNER_TEMP/other"
