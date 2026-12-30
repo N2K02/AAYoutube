@@ -157,8 +157,11 @@ class BackgroundQualityRecoveryContractTest {
         assertTrue(main.contains("!isInPictureInPictureMode && WebHost.pipSourceRect(bounds)"))
         assertTrue(main.contains("if (isInPictureInPictureMode) return"))
         assertTrue(main.contains("setAspectRatio(Rational(16, 9))"))
-        assertTrue(host.contains("if (mode.value != PlayerMode.FULL || !isOnWatchPage()) return false"))
-        assertTrue(host.contains("StandardPipPolicy.isValidSource(out.width(), out.height(), density)"))
+        // The video's own place, never the page's: StandardPipPolicyTest has the numbers.
+        assertTrue(host.contains("PlayerMode.FULL -> videoPlace?.let"))
+        assertTrue(host.contains("StandardPipPolicy.fullHint(it, at[0], at[1], view.width, view.height, density)"))
+        assertTrue(host.contains("PlayerMode.MINI -> StandardPipPolicy.miniHint("))
+        assertFalse(host.contains("getGlobalVisibleRect(out)"))
         assertTrue(manifest.contains("android:minWidth=\"240dp\""))
         assertTrue(manifest.contains("android:minHeight=\"135dp\""))
         assertFalse(manifest.contains("android:minWidth=\"1dp\""))
