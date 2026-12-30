@@ -14,8 +14,7 @@
 
   /* ---------- the copy of the sound ---------- */
   // At 130 kbit/s this is five minutes; YouTube loads one or two ahead.
-  var MAX_BYTES = 5e6;    // Bound for completed segments in the tape
-  var MAX_PENDING = 2e6; // Bound for in-progress segment data in the splitter
+  var MAX_BYTES = 5e6;    // for all copies of this page together, with the pieces that are still arriving
   var MP4_INIT = { ftyp: 1, moov: 1 };
   var EBML = 0x1A45DFA3, SEGMENT = 0x18538067, CLUSTER = 0x1F43B675;
 
@@ -100,40 +99,124 @@
       this.left -= part.length;
       if (!this.left && this.closes) { this.closes = false; this.flush(); }
     }
-    // Bound in-progress segment memory: drop oversized partial segments.
-    if (this.pendingBytes() > MAX_PENDING) { this.chunks = []; this.header = null; }
   };
-  Splitter.prototype.pendingBytes = function () {
-    var total = 0;
-    for (var i = 0; i < this.chunks.length; i++) total += this.chunks[i].length;
+  /** Bytes of the piece that is still arriving. */
+  Splitter.prototype.pending = function () {
+    for (var i = 0, total = this.head.length; i < this.chunks.length; i++) total += this.chunks[i].length;
     return total;
   };
+  Splitter.prototype.give = function () { this.broken = true; this.chunks = []; this.head = []; };
+
+  /* How long a piece sounds, from its own data, so that a jump or a piece that was dropped changes nothing. */
+  function u32(d, at) { return d[at] * 16777216 + (d[at + 1] << 16 | d[at + 2] << 8 | d[at + 3]); }
+  /** The content of the MP4 box at [path] as [from, to], or null. */
+  function mp4Box(d, path, from, to) {
+    for (var at = from || 0, end = to || d.length; at + 8 <= end;) {
+      var size = u32(d, at), body = at + 8;
+      if (size === 1) { size = u32(d, at + 8) * 4294967296 + u32(d, at + 12); body += 8; }
+      if (size < 8) return null;
+      if (String.fromCharCode(d[at + 4], d[at + 5], d[at + 6], d[at + 7]) === path[0])
+        return path.length === 1 ? [body, Math.min(end, at + size)] : mp4Box(d, path.slice(1), body, Math.min(end, at + size));
+      at += size;
+    }
+    return null;
+  }
+  function mp4Header(d) {
+    var time = mp4Box(d, ['moov', 'trak', 'mdia', 'mdhd']), usual = mp4Box(d, ['moov', 'mvex', 'trex']);
+    return { scale: time ? u32(d, time[0] + (d[time[0]] ? 20 : 12)) : 0, each: usual ? u32(d, usual[0] + 12) : 0 };
+  }
+  function mp4Seconds(d, header) {
+    var track = mp4Box(d, ['moof', 'traf']);
+    var one = track && mp4Box(d, ['tfhd'], track[0], track[1]), run = track && mp4Box(d, ['trun'], track[0], track[1]);
+    if (!one || !run || !header.scale) return 0;
+    var flags = u32(d, one[0]) & 0xFFFFFF, each = flags & 8 ? u32(d, one[0] + 8 + (flags & 1 ? 8 : 0) + (flags & 2 ? 4 : 0)) : header.each;
+    flags = u32(d, run[0]) & 0xFFFFFF;
+    var count = u32(d, run[0] + 4), total = count * each;
+    if (flags & 0x100) {
+      var step = 4 * (1 + (flags >> 9 & 1) + (flags >> 10 & 1) + (flags >> 11 & 1)), at = run[0] + 8 + (flags & 1 ? 4 : 0) + (flags & 4 ? 4 : 0);
+      for (total = 0; count-- && at + 4 <= run[1]; at += step) total += u32(d, at);
+    }
+    return total / header.scale;
+  }
+  /** Calls [each] with the id, the start and the end of every WebM element from [at] on, inside the open ones too. */
+  function webmWalk(d, at, each) {
+    while (at < d.length) {
+      var idLength = Math.clz32(d[at]) - 23, sizeAt = at + idLength, sizeLength = Math.clz32(d[sizeAt]) - 23, id = 0;
+      if (idLength > 4 || sizeLength > 8 || sizeAt + sizeLength > d.length) return;
+      for (var i = 0; i < idLength; i++) id = id * 256 + d[at + i];
+      var size = d[sizeAt] & (0xFF >> sizeLength);
+      for (i = 1; i < sizeLength; i++) size = size * 256 + d[sizeAt + i];
+      at = sizeAt + sizeLength;
+      if (id === SEGMENT || id === CLUSTER || id === 0x1549A966 || id === 0xA0) continue; // look inside
+      each(id, at, Math.min(d.length, at + size));
+      at += size;
+    }
+  }
+  function webmHeader(d) {
+    var scale = 1000;
+    webmWalk(d, 0, function (id, from, to) {
+      if (id !== 0x2AD7B1) return;
+      for (var value = 0; from < to; from++) value = value * 256 + d[from];
+      if (value) scale = 1e9 / value;
+    });
+    return { scale: scale };
+  }
+  function webmSeconds(d, header) {
+    var first = null, last = 0, count = 0;
+    webmWalk(d, 0, function (id, from) {
+      if (id !== 0xA3 && id !== 0xA1) return;
+      from += Math.clz32(d[from]) - 23; // the track's number
+      last = (d[from] << 8 | d[from + 1]) << 16 >> 16;
+      if (first === null) first = last;
+      count++;
+    });
+    return count < 2 ? 0 : (last - first) * count / (count - 1) / header.scale;
+  }
 
   /** All whole pieces of one sound track, the oldest dropped first. */
   function Tape(type) {
     this.units = [];
     this.bytes = 0;
-    this.fed = 0;      // every byte that came
     this.offset = 0;
     this.retype(type);
+    all.push(this);
   }
+  var all = []; // every tape that is not free yet
   Tape.prototype.retype = function (type) {
-    var tape = this;
+    var tape = this, webm = /webm/.test(type);
     this.type = type;
     this.init = null;
-    this.splitter = new Splitter(/webm/.test(type), function (header, data) {
-      if (header) { tape.init = { type: tape.type, data: data }; return; }
+    this.splitter = new Splitter(webm, function (header, data) {
+      if (header) { tape.init = { type: tape.type, data: data, times: (webm ? webmHeader : mp4Header)(data) }; return; }
       if (!tape.init) return;
-      tape.units.push({ init: tape.init, offset: tape.offset, data: data });
+      tape.units.push({ init: tape.init, offset: tape.offset, data: data, seconds: (webm ? webmSeconds : mp4Seconds)(data, tape.init.times) });
       tape.bytes += data.length;
-      while (tape.bytes > MAX_BYTES && tape.units.length > 1) tape.bytes -= tape.units.shift().data.length;
     });
   };
   Tape.prototype.push = function (data, offset) {
+    if (this.free) return;
     if (offset !== this.offset) this.offset = offset;
-    this.fed += data.length;
     this.splitter.push(data);
+    makeRoom(this);
   };
+  /** The stream is gone. The player may keep its buffer for longer, but not this. */
+  Tape.prototype.release = function () {
+    this.free = true;
+    this.units = [];
+    this.bytes = 0;
+    this.init = null;
+    this.splitter.give();
+    if (all.indexOf(this) >= 0) all.splice(all.indexOf(this), 1);
+  };
+  function held() { return all.reduce(function (sum, tape) { return sum + tape.bytes + tape.splitter.pending(); }, 0); }
+  /** Another stream's pieces go first, then the oldest of this one, and at last a piece that never ends. */
+  function makeRoom(tape) {
+    while (held() > MAX_BYTES) {
+      var from = all.filter(function (t) { return t !== tape && t.units.length; })[0] || tape;
+      if (!from.units.length) { tape.splitter.give(); return; }
+      from.bytes -= from.units.shift().data.length;
+    }
+  }
   /** The newest pieces that one sound track can play, in the order they came. */
   Tape.prototype.playable = function () {
     var last = this.units[this.units.length - 1];
@@ -141,11 +224,11 @@
     for (var i = this.units.length; i > 0 && this.units[i - 1].init.type === last.init.type;) i--;
     return this.units.slice(i);
   };
-  /** Bytes of media segments still held (not evicted). */
-  Tape.prototype.heldBytes = function () {
-    var total = 0;
-    for (var i = 0; i < this.units.length; i++) total += this.units[i].data.length;
-    return total;
+  /** kbit/s of the pieces that are here: their own bytes by their own seconds. 0: too little to tell. */
+  Tape.prototype.rate = function () {
+    var bytes = 0, seconds = 0;
+    this.playable().forEach(function (unit) { if (unit.seconds > 0) { bytes += unit.data.length; seconds += unit.seconds; } });
+    return seconds < 5 ? 0 : Math.round(bytes * 8 / seconds / 1000);
   };
 
   var tapes = new WeakMap(), urls = new WeakMap(), bySrc = new Map();
@@ -161,17 +244,7 @@
     };
     var forget = function (source) {
       bySrc.forEach(function (tape, src) { if (tape.source === source) bySrc.delete(src); });
-    };
-    /** Clear incompatible audio when the video element changes src (new video, seek to new range, player replaced). */
-    var clearStale = function (src) {
-      var tape = bySrc.get(src);
-      if (tape) {
-        tape.units = [];
-        tape.bytes = 0;
-        tape.fed = 0;
-        tape.splitter.reset();
-        tape.init = null;
-      }
+      all.slice().forEach(function (tape) { if (tape.source === source) tape.release(); });
     };
     MS.prototype.addSourceBuffer = function (type) {
       var buffer = addSourceBuffer.apply(this, arguments), source = this;
@@ -238,7 +311,7 @@
    * element that fell silent plays on unheard for EMPTY_MS before it goes or loads something else. */
   // Nobody hears QUIET. At 0 Chromium takes an element for muted, stops filling its sound and may give Android's away.
   var QUIET = 0.0002;
-  var NEAR_S = 0.012, FADE_MS = 30, RISE_MS = 35, EMPTY_MS = 300, NUDGE_S = 0.4, STEADY_MS = 300, SHOWN_MS = 1200;
+  var NEAR_S = 0.012, FADE_MS = 500, SHARE = 0.7, EMPTY_MS = 300, NUDGE_S = 0.4, STEADY_MS = 300, SHOWN_MS = 1200;
   /* Brings an element nobody hears to where the other one is: a jump if it is far, then a little faster or slower.
    * Both clocks are read in the same moment. Answers true once it is there and stays there. */
   var losses = {};      // what a change of speed itself costs an element, learned from the last time
@@ -327,21 +400,18 @@
       if (buffered.start(i) <= v.currentTime + 0.1 && buffered.end(i) > v.currentTime) return buffered.end(i) - v.currentTime;
     return 0;
   }
+  /** The copy needs the sound alone, of which there is often more than of a large picture. */
+  function soundAhead(v, tape) {
+    var most = ahead(v, v.buffered);
+    guarded(function () { most = Math.max(most, ahead(v, tape.buffer.buffered)); }); // throws once the stream is gone
+    return most;
+  }
   function traced(m) { return m && m.trace.length ? ' (' + m.trace.join('/') + ')' : ''; }
   function log(text) { console.log('[aay] sound cover: ' + text); }
   function tapeOf(v) { return v && (bySrc.get(v.currentSrc) || bySrc.get(v.src)); }
 
-  /** The sound's kbit/s as it was loaded: it tells a good sound from a small one. 0: unknown.
-   *  Uses only bytes still held in the tape (not evicted) matched against the SourceBuffer's
-   *  actual buffered duration, so seeks and buffer eviction don't distort the estimate. */
-  function soundRate(v) {
-    var tape = tapeOf(v), seconds = 0;
-    if (!tape) return 0;
-    var held = tape.heldBytes();
-    if (!held) return 0;
-    try { for (var i = 0; i < tape.buffer.buffered.length; i++) seconds += tape.buffer.buffered.end(i) - tape.buffer.buffered.start(i); } catch (e) { return 0; }
-    return seconds < 5 ? 0 : Math.round(held * 8 / seconds / 1000);
-  }
+  /** The sound's kbit/s as it was loaded: it tells a good sound from a small one. 0: unknown. */
+  function soundRate(v) { var tape = tapeOf(v); return tape ? tape.rate() : 0; }
 
   function drop(why, how) {
     var was = c;
@@ -349,15 +419,17 @@
     c = null;
     clearInterval(was.timer);
     if (was.shield) was.shield.end();
+    var heard = was.audio.currentTime;
     var end = function () {
       var v = was.player();
       if (was.phase === 'done' && v) log('a moment later ' + was.held + '/' + Math.round((v.currentTime - was.audio.currentTime) * 1000) + ' ms apart');
       guarded(function () { pause.call(was.audio); was.audio.removeAttribute('src'); was.audio.load(); });
       guarded(function () { URL.revokeObjectURL(was.url); });
     };
-    if (was.phase === 'done') setTimeout(end, EMPTY_MS); else end();
+    // It was heard until now: what is left of it in Android's buffer must not come on top of the player.
+    if (was.phase !== 'loading' && !was.audio.paused) { volume.set.call(was.audio, QUIET); setTimeout(end, EMPTY_MS); } else end();
     log(why);
-    guarded(function () { was.done(how && was.phase !== 'loading' ? how : was.phase); });
+    guarded(function () { was.done(how && was.phase !== 'loading' ? how : was.phase, heard); });
   }
 
   /** The player's element can be replaced by a new one meanwhile, which must not be heard either. */
@@ -368,24 +440,28 @@
     c.meeting = null;
   }
 
-  /* A volume that rises is heard later than one that falls: some 60 ms in Chromium on a computer, about nothing on
-   * Android, where 70 ms made the sound twice as loud for a tenth of a second. So the new one rises a little
-   * before the old one falls: for a moment both are heard, at the same place. */
+  /* Android applies a volume only with the next piece of sound, every 93 ms on an emulator, and at another moment for
+   * each of the two. In a short change-over both were heard in full until then, twice as loud, or neither was. So it
+   * takes several pieces, and one of them more or less is not noticed. The two are some milliseconds apart: at the
+   * same volume their sum is between 1 and 1.4 times one of them. SHARE keeps the middle near the song's own
+   * loudness for both. Both volumes are set in one go, however late a step comes. */
   function fade(from, to, level, then) {
     var began = performance.now(), mine = c;
     var step = function () {
       if (c !== mine) return;
-      var t = performance.now() - began, down = (t - RISE_MS) / FADE_MS;
-      to(level * Math.max(QUIET, Math.min(1, t / FADE_MS)));
-      from(level * Math.max(QUIET, 1 - Math.max(0, down)));
-      if (down < 1) setTimeout(step, 8); else then();
+      var part = Math.min(1, (performance.now() - began) / FADE_MS);
+      to(level * Math.max(QUIET, Math.pow(part, SHARE)));
+      from(level * Math.max(QUIET, Math.pow(1 - part, SHARE)));
+      if (part < 1) setTimeout(step, 16); else then();
     };
     step();
   }
 
   function tick() {
     var now = performance.now(), v = c.player(), a = c.audio;
-    if (now - c.began > LONGEST_MS) return drop('took too long');
+    // While the player has nothing to play yet, the copy is heard for as long as it lasts.
+    if (c.phase === 'covering' && (!v || v.readyState < 3)) c.since = now;
+    if (now - c.since > LONGEST_MS) return drop('took too long');
     if (!c.same()) return drop('another video');
     if (c.phase === 'loading') {
       if (now - c.began > READY_MS) return drop('the copy was not ready, nothing changed' + traced(c.meeting));
@@ -454,35 +530,28 @@
     if (e.target === c.player()) { hold(e.target, true); volume.set.call(e.target, QUIET); c.meeting = null; }
   }, true);
 
-  // When a video element loads a new source, clear the tape so stale audio from a previous
-  // video/track is never played. Covers rapid next/previous and player replacement.
-  window.addEventListener('emptied', function (e) {
-    if (!e.target || e.target.tagName !== 'VIDEO') return;
-    var src = e.target.currentSrc || e.target.src;
-    if (src) clearStale(src);
-  }, true);
-
   window.__aayCover = {
-    /** Can the sound of this video be covered now? '' or why not. */
-    ready: function (v) {
+    /** Can the sound of this video be covered now? '' or why not. [need]: that many seconds loaded are enough. */
+    ready: function (v, need) {
       if (c) return 'busy';
       if (!v || v.paused || v.ended || v.seeking || v.readyState < 3) return 'not playing';
       var tape = tapeOf(v);
       if (!tape) return 'no copy';
       if (!tape.playable().length) return 'copy empty';
-      if (ahead(v, v.buffered) < NEED_S) return 'little loaded';
+      if (soundAhead(v, tape) < (need || NEED_S)) return 'little loaded';
       return '';
     },
     /** Plays the copy, then calls [change], which makes the player load another stream. [done] hears how it ended:
-     *  'done', 'stopped' by stop(), 'covering' if the change was made but not hidden to its end, or 'loading' if nothing changed.
+     *  'done', 'stopped' by stop(), 'covering' if the change was made but not hidden to its end, or 'loading' if nothing changed,
+     *  and how far the copy was heard.
      *  [same] says whether it is still the same video. Where the stream stays and something else interrupts the
      *  player, [wait] is true until that is over. */
-    start: function (player, change, done, same, wait) {
-      var v = player(), why = this.ready(v);
+    start: function (player, change, done, same, wait, need) {
+      var v = player(), why = this.ready(v, need);
       if (why) return why;
       var units = tapeOf(v).playable(), source = new MS(), audio = document.createElement('audio');
       c = { player: player, first: v, change: change, done: done || function () {}, same: same || function () { return true; }, wait: wait, audio: audio, phase: 'loading',
-        began: performance.now(), speed: rate.get.call(v), url: createUrl.call(URL, source) };
+        began: performance.now(), since: performance.now(), speed: rate.get.call(v), url: createUrl.call(URL, source) };
       var mine = c;
       audio.preservesPitch = true;
       volume.set.call(audio, QUIET);
@@ -493,7 +562,8 @@
           var next = function () {
             if (c !== mine || source.readyState !== 'open') return;
             if (i >= units.length) {
-              if (ahead(v, buffer.buffered) < NEED_S / 2) return drop('the copy is too short, nothing changed');
+              if (ahead(v, buffer.buffered) < (need || NEED_S) / 2) return drop('the copy is too short, nothing changed');
+              units = []; // the browser has them now
               audio.currentTime = v.currentTime + 0.15;
               rate.set.call(audio, mine.speed);
               var p = play.call(audio);
@@ -526,13 +596,10 @@
     /** Where the sound is that is heard, in seconds, while the player loads; null otherwise. */
     heardAt: function () { return c && c.phase === 'covering' && !c.audio.paused ? c.audio.currentTime : null; },
     soundRate: soundRate,
-    /** Clear buffered audio for a video element (call on video/track change). */
-    clearFor: function (v) { if (v) { var t = tapeOf(v); if (t) { t.units = []; t.bytes = 0; t.fed = 0; t.splitter.reset(); t.init = null; } } },
-    /** Diagnostics: bytes held, units count, total fed. No personal media details. */
+    /** For the log: bytes and pieces of this video's sound, its kbit/s, and the bytes of all copies. Nothing about the video. */
     stats: function (v) {
       var tape = tapeOf(v);
-      if (!tape) return { held: 0, units: 0, fed: 0, rate: 0 };
-      return { held: tape.heldBytes(), units: tape.units.length, fed: tape.fed, rate: soundRate(v) };
+      return { held: tape ? tape.bytes : 0, units: tape ? tape.units.length : 0, rate: soundRate(v), all: held() };
     },
     get busy() { return !!c; },
     /** For tests. */
