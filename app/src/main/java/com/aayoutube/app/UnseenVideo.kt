@@ -6,6 +6,8 @@ import android.os.SystemClock
 internal object UnseenVideoPolicy {
     /** Longer than any change between phone, picture in picture and car takes. */
     const val SETTLE_MS = 3_000L
+    /** Behind another app: whoever only looks something up is back by then. */
+    const val SETTLE_SCREEN_ON_MS = 10_000L
     /** A pause reported while the video was just hidden may be the browser's own. */
     const val PAUSED_MS = 500L
     /** A new stream (next video, other quality) is hidden again as soon as it plays. */
@@ -38,10 +40,11 @@ internal object UnseenVideoPolicy {
         !unseen && (busySinceMs == 0L || nowMs - busySinceMs > STUCK_MS)
 
     /**
-     * Hiding costs about a tenth of a second of sound. With the screen off, hours of decoding are worth
-     * that once. Somebody who uses other apps hears every gap, so nothing is hidden then.
+     * Hiding costs about a tenth of a second of sound, unless the page plays a copy over it. With the screen off,
+     * hours of decoding are worth that once. Somebody who uses other apps hears every gap, so the page
+     * is told that the screen is on, and then only a covered hiding is made.
      */
-    fun mayBegin(screenOn: Boolean): Boolean = !screenOn
+    fun settleMs(screenOn: Boolean): Long = if (screenOn) SETTLE_SCREEN_ON_MS else SETTLE_MS
 
     /** Decoded pictures counted twice, [DECODER_WATCH_MS] apart. A smaller count is a new stream. */
     fun stillDecoding(before: Long, after: Long): Boolean = before >= 0L && after - before > 8L
@@ -62,7 +65,7 @@ internal object UnseenVideoPolicy {
  * the picture back, silently, and the steps follow once it has played on for a while.
  *
  * Every hiding is a short gap in the sound, unless the page can cover it, and the sound comes first. So it happens only with the screen
- * off, once for each time the video plays unseen, never as another try, and not again for a video that
+ * off or under cover, once for each time the video plays unseen, never as another try, and not again for a video that
  * Chromium decodes anyway. What is hidden stays hidden when the screen goes on, until the app is seen.
  *
  * Every step is logged as "Unseen video: ...", and the PERF lines carry [state].
@@ -97,10 +100,10 @@ internal class UnseenVideo(
             cancel()
             w.unseen = false
             state = "seen"
-        } else if (UnseenVideoPolicy.mayBegin(screenOn()) && mayTry(w) &&
+        } else if (mayTry(w) &&
             UnseenVideoPolicy.mayStart(w.unseen, busySince, SystemClock.elapsedRealtime())) {
             cancel()
-            schedule(UnseenVideoPolicy.SETTLE_MS, 0)
+            schedule(UnseenVideoPolicy.settleMs(screenOn()), 0)
         }
     }
 
@@ -174,12 +177,12 @@ internal class UnseenVideo(
     private fun begin() {
         val w = view() ?: return
         step++
-        if (!UnseenVideoPolicy.mayBegin(screenOn()) || !mayTry(w)) {
-            state = "not hidden: ${if (screenOn()) "screen on" else "no use"}"
+        if (!mayTry(w)) {
+            state = "not hidden: no use"
             busySince = 0L
             return
         }
-        ask("unseenReady") { ready ->
+        ask("unseenReady", if (screenOn()) "true" else "") { ready ->
             if (ready == UnseenVideoPolicy.COVERING && covering++ < UnseenVideoPolicy.COVER_POLLS) {
                 main.postDelayed(start, UnseenVideoPolicy.COVER_POLL_MS)
                 return@ask
@@ -218,10 +221,10 @@ internal class UnseenVideo(
         main.postDelayed({ if (mine == step && view() === w && allowed()) then() }, ms)
     }
 
-    private fun ask(call: String, then: (String) -> Unit) {
+    private fun ask(call: String, with: String = "", then: (String) -> Unit) {
         val w = view() ?: return
         val mine = step
-        w.evaluateJavascript("String(window.__aay&&window.__aay.$call?window.__aay.$call():'no page')") {
+        w.evaluateJavascript("String(window.__aay&&window.__aay.$call?window.__aay.$call($with):'no page')") {
             if (mine == step && view() === w && allowed()) then(it.orEmpty().trim('"'))
         }
     }

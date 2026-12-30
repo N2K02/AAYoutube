@@ -235,6 +235,13 @@ def use(label, apk):
         return small(label)
     out = {}
     out["watching"] = measure("watching, screen on", int(os.environ.get("WATCH_S", "60")))
+    shell("input keyevent KEYCODE_HOME")
+    time.sleep(60)
+    out["other_app"] = measure("behind another app, screen on", 45)
+    print("session:", session(), re.findall(r"Unseen video[^\n]*", shell("logcat -d | grep AAYouTube-POWER", check=False)))
+    shell(f"am start -W -n {PACKAGE}/.MainActivity")
+    time.sleep(20)
+    out["watching_again"] = measure("watching again", 30)
     shell("input keyevent KEYCODE_SLEEP")
     time.sleep(4)
     out["screen_off_start"] = measure("screen off, first minute", 45)
