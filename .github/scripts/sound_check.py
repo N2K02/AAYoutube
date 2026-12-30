@@ -234,9 +234,9 @@ def song_mode_pause():
 
 def changed(before, after):
     """The page said that the quality changed under cover."""
-    said = shell("logcat -d -s AAYouTube-JS | grep -E 'smart song mode|sound cover' | tail -8", check=False)
+    said = shell("logcat -d -s AAYouTube-JS | grep -E 'smart song mode|sound cover' | tail -12", check=False)
     print("\n".join("    " + line[line.find("[aay]"):][:170] for line in said.splitlines()))
-    if f"{before} to {after}" not in said or "the player is heard again" not in said.splitlines()[-1] and "smart song mode:" not in said.splitlines()[-1]:
+    if not re.search(rf"smart song mode (begins|ends): {before} to {after}.*the player is heard again", said, re.S):
         MISSED.append(f"song mode: no change under cover from {before} to {after}")
 
 
