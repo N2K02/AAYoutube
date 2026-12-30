@@ -3744,9 +3744,24 @@
   A.songModeActive = startsSmall;
   var song = { since: 0, screenOff: false, stored: startsSmall, key: '', fails: 0, retryAt: 0, retryBackAt: 0, why: '',
     made: startsSmall ? urlId() : '', // the video that song mode made small, until somebody has seen it in its own quality
-    before: '', lifted: '', wish: '', tries: 0, triedAt: 0, lookUntil: 0, lookedAt: 0, image: null, imageId: '' };
+    before: '', lifted: '', wish: '', tries: 0, triedAt: 0, lookUntil: 0, lookedAt: 0, drawing: 0, drawnFor: 0, image: null, imageId: '' };
   /** When the picture was called for, for the log and its limit in the emulator check. */
   function lookedAt(anew) { if (anew || Date.now() - song.lookedAt > 5000) song.lookedAt = Date.now(); }
+  /* The app's window has just opened: first the page is drawn, then the copies are made. On a slow device they kept
+   * the window empty for up to a second (filmed on an emulator). In the car nothing is drawn yet when it is asked for. */
+  function drawsFirst() {
+    lookedAt(false);
+    if (song.drawnFor === song.lookedAt || A.isCar || carSound() || typeof window.requestAnimationFrame !== 'function') return false;
+    if (song.drawing === song.lookedAt) return true;
+    var asked = song.drawing = song.lookedAt, go = function () {
+      if (song.drawnFor === asked) return;
+      song.drawnFor = asked;
+      applyPreferredQuality();
+    };
+    window.requestAnimationFrame(function () { window.requestAnimationFrame(function () { later(go, 0); }); });
+    later(go, 600);
+    return true;
+  }
   function notLookedAt() { return pageHidden() && Date.now() >= song.lookUntil; }
   /* In the car's music mode the picture may be called for at any moment, and should be there at once. So a copy of the
    * sound already runs next to the player, unheard, and the video's own still picture is loaded: it is shown, sharp,
@@ -3836,7 +3851,7 @@
       song.made = id;
       return true;
     }
-    if (!small) lookedAt(false);
+    if (!small && drawsFirst()) return true;
     var transitionStart = Date.now();
     var why = cover.start(getVideo, function () { applyPreferredQuality(true); }, function (how, heard) {
       var transitionMs = Date.now() - transitionStart;

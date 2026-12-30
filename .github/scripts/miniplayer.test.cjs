@@ -4262,3 +4262,18 @@ test('a video in the list of its formats counts, however few sizes the player na
   p.window.__aay.config && p.window.__aay.config({ preferredQuality: 'large' });
   assert.deepEqual(p.qualityCalls.at(-1), ['large', 'large']);
 });
+
+test('back in the app the page is drawn before the change begins', () => {
+  const { p, cover } = songPage(), frames = [];
+  p.window.requestAnimationFrame = fn => frames.push(fn);
+  leave(p); p.player.setCurrentQuality('tiny'); cover.end(); p.flush();
+  p.advance(20000);
+  comeBack(p);
+  p.window.__aay.applyQuality();
+  assert.equal(cover.starts, 1);
+  frames.shift()(); frames.shift()();
+  p.flush();
+  assert.equal(cover.starts, 2);
+  assert.deepEqual(p.qualityCalls.at(-1), FULL);
+  assert.equal(frames.length, 0);
+});
