@@ -715,6 +715,9 @@ def tones(raw):
 def starts(heard):
     """What is wrong with the way each song begins: a burst before a cut, or the old song once more."""
     wrong, last = [], 0
+    # The moment in which a tone stops or starts holds a little of every tone.
+    heard = [part for i, part in enumerate(heard) if not (part[1] and part[0] <= 10 and any(
+        near[1] and near[1] != part[1] and near[0] > 100 for near in heard[max(0, i - 1):i] + heard[i + 1:i + 2]))]
     songs = [part for part in heard if part[1] == 0 and part[0] >= 100 or part[1]]
     for at, (ms, hz) in enumerate(songs):
         if not hz:

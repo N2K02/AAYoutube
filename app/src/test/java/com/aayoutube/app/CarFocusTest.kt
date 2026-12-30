@@ -18,9 +18,16 @@ class CarFocusTest {
     }
 
     @Test fun afterChromiumHasLetGoAndLongBeforeTheNextOneIsHeard() {
-        assertTrue(CarFocusPolicy.AFTER_MS in 30L..200L)
+        assertTrue(CarFocusPolicy.AFTER_MS in 60L..200L)
         assertTrue("a slow network", CarFocusPolicy.LIMIT_MS >= 10_000L)
         assertTrue("not for good", CarFocusPolicy.LIMIT_MS <= 30_000L)
+    }
+
+    @Test fun aNextVideoThatOnlyLoadsHasNoFocusYet() {
+        assertTrue(CarFocusPolicy.heard(playing = true, buffering = false))
+        assertFalse("seen on a slow phone: two seconds without anybody", CarFocusPolicy.heard(playing = true, buffering = true))
+        assertFalse(CarFocusPolicy.heard(playing = false, buffering = false))
+        assertTrue(read("WebHost.kt").contains("CarFocusPolicy.heard(it.playing, it.buffering)"))
     }
 
     @Test fun bothWaysToTheNextVideoAreCovered() {

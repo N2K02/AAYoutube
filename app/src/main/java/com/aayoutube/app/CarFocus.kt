@@ -7,9 +7,12 @@ import android.os.Handler
 
 internal object CarFocusPolicy {
     /** Chromium gives the focus up as the video ends or its page goes. Taken before that, it would pause Chromium. */
-    const val AFTER_MS = 30L
+    const val AFTER_MS = 60L
     /** No next video by then: other apps may have the sound. */
     const val LIMIT_MS = 15_000L
+
+    /** The next video has the focus only once it is heard. While it loads it "plays" too, and nobody has the focus. */
+    fun heard(playing: Boolean, buffering: Boolean): Boolean = playing && !buffering
 
     fun bridges(inCar: Boolean, userPaused: Boolean, held: Boolean): Boolean = inCar && !userPaused && !held
 }
@@ -24,7 +27,7 @@ internal object CarFocusPolicy {
 internal class CarFocus(
     private val main: Handler,
     private val audio: () -> AudioManager?,
-    private val plays: () -> Boolean,
+    private val heard: () -> Boolean,
 ) {
     private var request: AudioFocusRequest? = null
     private val take = Runnable { ask() }
@@ -37,7 +40,7 @@ internal class CarFocus(
     }
 
     private fun ask() {
-        if (plays()) return // The next one was faster, and has the focus.
+        if (heard()) return // The next one was faster, and has the focus.
         val manager = audio() ?: return
         val mine = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
             .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
