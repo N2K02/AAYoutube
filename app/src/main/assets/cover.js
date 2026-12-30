@@ -213,7 +213,7 @@
    * element that fell silent plays on unheard for EMPTY_MS before it goes or loads something else. */
   // Nobody hears QUIET. At 0 Chromium takes an element for muted, stops filling its sound and may give Android's away.
   var QUIET = 0.0002;
-  var NEAR_S = 0.012, FADE_MS = 500, SHARE = 0.7, EMPTY_MS = 300, NUDGE_S = 0.4, STEADY_MS = 300, SHOWN_MS = 1200;
+  var NEAR_S = 0.012, FADE_MS = 30, RISE_MS = 35, EMPTY_MS = 300, NUDGE_S = 0.4, STEADY_MS = 300, SHOWN_MS = 1200;
   /* Brings an element nobody hears to where the other one is: a jump if it is far, then a little faster or slower.
    * Both clocks are read in the same moment. Answers true once it is there and stays there. */
   var losses = {};      // what a change of speed itself costs an element, learned from the last time
@@ -326,8 +326,7 @@
       guarded(function () { pause.call(was.audio); was.audio.removeAttribute('src'); was.audio.load(); });
       guarded(function () { URL.revokeObjectURL(was.url); });
     };
-    // It was heard until now: what is left of it in Android's buffer must not come on top of the player.
-    if (was.phase !== 'loading' && !was.audio.paused) { volume.set.call(was.audio, QUIET); setTimeout(end, EMPTY_MS); } else end();
+    if (was.phase === 'done') setTimeout(end, EMPTY_MS); else end();
     log(why);
     guarded(function () { was.done(how && was.phase !== 'loading' ? how : was.phase); });
   }
@@ -340,19 +339,17 @@
     c.meeting = null;
   }
 
-  /* Android applies a volume only with the next piece of sound, every 93 ms on an emulator, and at another moment for
-   * each of the two. In a short change-over both were heard in full until then, twice as loud, or neither was. So it
-   * takes several pieces, and one of them more or less is not noticed. The two are some milliseconds apart: at the
-   * same volume their sum is between 1 and 1.4 times one of them. SHARE keeps the middle near the song's own
-   * loudness for both. Both volumes are set in one go, however late a step comes. */
+  /* A volume that rises is heard later than one that falls: some 60 ms in Chromium on a computer, about nothing on
+   * Android, where 70 ms made the sound twice as loud for a tenth of a second. So the new one rises a little
+   * before the old one falls: for a moment both are heard, at the same place. */
   function fade(from, to, level, then) {
     var began = performance.now(), mine = c;
     var step = function () {
       if (c !== mine) return;
-      var part = Math.min(1, (performance.now() - began) / FADE_MS);
-      to(level * Math.max(QUIET, Math.pow(part, SHARE)));
-      from(level * Math.max(QUIET, Math.pow(1 - part, SHARE)));
-      if (part < 1) setTimeout(step, 16); else then();
+      var t = performance.now() - began, down = (t - RISE_MS) / FADE_MS;
+      to(level * Math.max(QUIET, Math.min(1, t / FADE_MS)));
+      from(level * Math.max(QUIET, 1 - Math.max(0, down)));
+      if (down < 1) setTimeout(step, 8); else then();
     };
     step();
   }
