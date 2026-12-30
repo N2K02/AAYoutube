@@ -230,7 +230,7 @@
    * page at a time, so this one starts silent: a video that never had sound does not ask for it. YouTube
    * reads and writes what it wants meanwhile, and gets that with loud(). */
   var loudNow = null;
-  var quietMs = Math.min(10000, (Number(window.__AAY_QUIET_UNTIL) || 0) - Date.now());
+  var quietMs = Math.min(20000, (Number(window.__AAY_QUIET_UNTIL) || 0) - Date.now());
   if (!BROWSE && quietMs > 0) try {
     var mutedProp = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'muted');
     var quietPlay = HTMLMediaElement.prototype.play, wished = new WeakMap(), quieted = new Set();
@@ -1730,8 +1730,13 @@
           sb.segs = list[i].segments.map(function (s) { return { a: s.segment[0], b: s.segment[1] }; });
         }
       }
+      var v = getVideo();
+      if (v) sbTick(v); // at once: the next look may be seconds away, and the beginning was heard until then
     }).catch(function () {});
   }
+  // Asked for as the video begins to load, so that a part at its start is left out before anything of it is heard.
+  window.addEventListener('loadstart', function (e) { if (e.target === getVideo() && /^\/watch/.test(location.pathname)) sbLoad(urlId()); }, true);
+  window.addEventListener('loadedmetadata', function (e) { if (e.target === getVideo() && sb.id === urlId()) sbTick(e.target); }, true);
   function sbTick(v) {
     if (!CFG.sponsorBlock || !sb.segs.length || isAd()) return;
     var t = v.currentTime;

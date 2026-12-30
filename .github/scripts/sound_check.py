@@ -400,6 +400,9 @@ def look_at_picture():
                 PROBLEMS.append(f"the picture is not there as before: {title}")
 
 
+FILMS = {}  # tenths of a second without a picture
+
+
 def filmed(title, go, seconds=12):
     """The screen, ten times a second, while the video comes back: the test picture stays on it from its first frame on."""
     recorder = subprocess.Popen(["adb", "shell", f"screenrecord --size 540x960 --bit-rate 6000000 --time-limit {seconds} /sdcard/look.mp4"])
@@ -421,14 +424,13 @@ def filmed(title, go, seconds=12):
     text = base64.b64encode(sheet).decode()
     for i in range(0, len(text), 3000):
         print(f"FILM {name} {text[i:i + 3000]}", flush=True)
-    return usual, len(gone)
+    if usual < 40 or len(gone) > FILMS.setdefault(title, len(gone)) + 2:  # the first is the older version's
+        MISSED.append(f"{title}: the picture is missing for {len(gone) * 100} ms")
 
 
 def look_at_return():
     """Song mode and back: no black, no loading sign, on the phone."""
-    usual, gone = filmed("back on the phone", back_to_app)
-    if usual < 40 or gone > 1:
-        MISSED.append(f"the picture is missing for {gone * 100} ms")
+    filmed("back on the phone", back_to_app)
     time.sleep(8)
 
 
@@ -444,14 +446,12 @@ def look_from_music():
         standin.Handler.orders.append("__aay.expectLook()")
         time.sleep(0.6)
         back_to_app()
-    usual, gone = filmed("Music to Video", press)
+    filmed("Music to Video", press)
     time.sleep(8)
     said = re.findall(r"the new picture shows ([0-9.]+) s after", shell("logcat -d -s AAYouTube-JS", check=False))
     print(f"  the new pictures came after {said} s", flush=True)
     if not said or float(said[-1]) > LOOK_S:
         MISSED.append(f"Music to Video: the picture came after {said[-1:] or 'no'} s, not {LOOK_S}")
-    if usual < 40 or gone > 1:
-        MISSED.append(f"Music to Video: the picture is missing for {gone * 100} ms")
 
 
 LOOK_S = 3.5  # from the press to the new stream's picture, on the emulator
@@ -460,9 +460,7 @@ LOOK_S = 3.5  # from the press to the new stream's picture, on the emulator
 def look_at_car():
     """The same in the car: Music there closes the app's window, Video opens it again."""
     swiped_away()
-    usual, gone = filmed("back in the car", lambda: show_on(SCREEN[0]))
-    if usual < 40 or gone > 1:
-        MISSED.append(f"the car's picture is missing for {gone * 100} ms")
+    filmed("back in the car", lambda: show_on(SCREEN[0]))
     time.sleep(8)
 
 

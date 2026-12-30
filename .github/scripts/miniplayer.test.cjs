@@ -170,7 +170,7 @@ function playerPage(options = {}) {
     crypto: { subtle: { digest() { return Promise.resolve(new Uint8Array(32).buffer); } } },
     fetch(url) {
       requests.push(url);
-      return Promise.resolve({ ok: true, json: () => Promise.resolve([]) });
+      return Promise.resolve({ ok: true, json: () => Promise.resolve(/skipSegments/.test(url) && options.segments || []) });
     },
     innerWidth: 320, innerHeight: 180,
     getComputedStyle() { return { visibility: 'visible', direction: 'ltr' }; },
@@ -973,6 +973,20 @@ test('SponsorBlock re-queries when extra categories change on the same video', a
   p.window.__aay.config({ sponsorBlock: true });
   await step();
   assert.equal(p.requests.length, 3);
+});
+
+test('a part to skip at the start of a song is left out as soon as it is known, not seconds later', async () => {
+  const step = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
+  const segments = [{ videoID: 'newSong0001', segments: [{ segment: [0, 18] }] }];
+  for (const known of [false, true]) {
+    const p = playerPage({ cfg: { sponsorBlock: true }, segments });
+    await step();
+    p.location.search = '?v=newSong0001'; p.location.href = 'https://m.youtube.com/watch?v=newSong0001';
+    p.video.currentTime = 0;
+    p.emitWindow('loadstart', { target: p.video });
+    if (known) { await step(); assert.equal(p.requests.filter(u => /skipSegments/.test(u)).length, 1, 'asked for as it begins to load'); p.video.currentTime = 0; p.emitWindow('loadedmetadata', { target: p.video }); } else { p.video.currentTime = 0.2; await step(); }
+    assert.equal(p.video.currentTime, 18);
+  }
 });
 
 test('lyrics sync reports the actual video position during playback and seeking', () => {
