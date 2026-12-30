@@ -837,7 +837,7 @@ def use(label, apk):
             shown = "no sound at all" if gaps is None else f"longest {max([g[1] for g in gaps], default=0)} ms, {len(gaps)} gaps, {sum(g[1] for g in gaps)} ms in all  {gaps}"
             shown += f"  arrived late {recording.stalls}, loudest {recording.loudest}, louder {recording.louder}, {recording.missing} ms less than the clock"
             print(f"  {label:8} {title:32} {shown}", flush=True)
-            if None not in (at, then, gaps) and "next" not in step.__name__:
+            if None not in (at, then, gaps) and "next" not in step.__name__ and step is not leave_while_starting:  # another video
                 # Behind the clock by the silence is no loss: the video waited. The rest was skipped or heard twice.
                 off = (round(then - at + sum(g[1] for g in gaps)) - (30_000 if step is forward_after_move else 0) + 5_000_000) % 10_000_000 - 5_000_000  # that clock starts anew
                 print(f"  {label:8} {title:32} {'skipped' if off > 0 else 'repeated'} {abs(off)} ms", flush=True)
