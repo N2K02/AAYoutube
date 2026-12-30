@@ -89,6 +89,14 @@ def share():
     raise CheckFailed("the question was not answered")
 
 
+def noted():
+    return "Show your map" in shell("dumpsys notification --noredact", check=False)
+
+
+def map_in_front():
+    return MAP in shell("dumpsys activity activities | grep -m1 topResumedActivity", check=False)
+
+
 def open_map():
     """As its icon does."""
     print("    " + shell(f"am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n {MAP}/.MapActivity", check=False).strip().replace("\n", " "), flush=True)
@@ -127,11 +135,23 @@ def main(apk, map_apk):
     car(on=False)
     time.sleep(4)
 
-    print("== switched on, the phone asks", flush=True)
+    print("== switched on, but no video in the car", flush=True)
     begin(autoPip=False, topMenuTimeoutSeconds=3, mapCard=True)
     shell("logcat -c")
+    time.sleep(8)
+    expect(not noted(), "a video on the phone alone asks for no map")
+    shell(f"am start -n {PACKAGE}/.MapShareActivity")
+    time.sleep(3)
+    expect(bool(said("sharing not asked")) and not said("sharing asked"), "Android's question stays away")
+
+    print("== a video in the car, the phone asks", flush=True)
     car(on=True)
-    wait_for("a note on the phone", lambda: "Show your map" in shell("dumpsys notification --noredact", check=False), 30)
+    wait_for("a note on the phone", noted, 30)
+    car(on=False)
+    time.sleep(5)
+    expect(not noted(), "the note goes with the car's screen")
+    car(on=True)
+    wait_for("the note is back with the video", noted, 30)
     expect(box(shot("asked")) is None, "no empty card while nothing is shared")
     open_map()  # the phone shows the same as it does later, so that only the card makes the difference
     time.sleep(10)
@@ -197,6 +217,17 @@ def main(apk, map_apk):
     car(on=True)
     time.sleep(12)
     expect(box(shot("again")) is not None, "the same sharing goes on")
+
+    print("== the map app is closed", flush=True)
+    before = len(said("asks on the phone"))
+    shell(f"am force-stop {MAP}")
+    time.sleep(8)
+    print("    " + str(said(r"sharing stopped.*")), flush=True)
+    expect(not map_in_front() and not shell(f"pidof {MAP}", check=False).strip(), "it stays closed")
+    expect(not noted() and len(said("asks on the phone")) == before, "and isn't asked for again")
+    expect(playing(), "the video plays on")
+    share()  # the user's own wish, as with the button in Settings
+    wait_for("shared again", lambda: len(said("sharing started")) > 1, 15)
 
     print("== the phone locks", flush=True)
     shell("locksettings set-pin 1234; svc power stayon false")

@@ -1887,6 +1887,7 @@ object WebHost {
         // The phone's secondary player never outlives the engine it follows (Quit, idle shutdown).
         if (!preserveCarOwners) {
             RunningMap.stop("the player ended")
+            RunningMap.forgetAnswers()
             if (!sessionCookiePending) {
                 main.removeCallbacks(sessionResetTimeout)
                 sessionGate.cancelIfSafe()

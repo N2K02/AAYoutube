@@ -1282,6 +1282,7 @@ fun FeaturesPage() {
 private fun MapCardSetup() {
     val context = LocalContext.current
     val map by RunningMap.state.collectAsState()
+    val carVideo by RunningMap.carVideo.owner.collectAsState()
     val onPhone = DisplayCompat.displayId(context) == android.view.Display.DEFAULT_DISPLAY
     ListItem(
         headlineContent = { Text(if (map.sharing) "Your map is shared" else "Share your map") },
@@ -1290,12 +1291,13 @@ private fun MapCardSetup() {
                 !RunningMap.supported -> "This needs Android 14 or newer."
                 !onPhone -> "Do this on the phone."
                 map.sharing -> "Keep it open on the phone, with the screen on. Locking the phone ends it."
+                carVideo == null -> "Play a video on the car's screen first. No map opens without one."
                 else -> "Pick Google Maps or Waze when Android asks. It asks once for every drive, and the picture only goes to the car's screen."
             })
         },
         trailingContent = {
-            if (RunningMap.supported && onPhone) Button(onClick = {
-                if (map.sharing) RunningMap.stop("Settings") else context.startActivity(MapShare.askIntent(context))
+            if (RunningMap.supported && onPhone) Button(enabled = map.sharing || carVideo != null, onClick = {
+                if (map.sharing) RunningMap.stop("Settings", byUser = true) else context.startActivity(MapShare.askIntent(context))
             }) { Text(if (map.sharing) "Stop" else "Share") }
         },
         colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer),

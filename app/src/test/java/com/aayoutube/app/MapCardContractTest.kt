@@ -17,8 +17,23 @@ class MapCardContractTest {
         // Off: the card's code ends before anything is made, and Android's question isn't asked.
         val card = kotlin("CarMapCard").substringAfter("fun CarMapCard(").substringAfter("{\n")
         assertTrue(card.trimStart().startsWith("val flags by Features.state.collectAsState()\n    if (!flags.mapCard) return"))
-        assertTrue(kotlin("MapShare").contains("if (!Features.current.mapCard || !RunningMap.supported"))
+        assertTrue(kotlin("MapShare").contains("mayOpenQuestion(Features.current.mapCard, "))
         assertTrue(kotlin("WebHost").contains("if (!on) MapShare.off(app)"))
+    }
+
+    @Test fun nothingOpensAMapWithoutAVideoInTheCar() {
+        // Android's question is the only way to a map app, and it is behind the check.
+        val share = kotlin("MapShare")
+        assertEquals(1, Regex("answer\\.launch\\(").findAll(share).count())
+        val opens = share.substringAfter("override fun onCreate(")
+        assertTrue(opens.indexOf("mayOpenQuestion(") in 0 until opens.indexOf("answer.launch("))
+        for (file in listOf("MapShare", "RunningMap", "CarMapCard", "Screens", "WebHost"))
+            for (word in listOf("com.waze", "com.google.android.apps.maps", "getLaunchIntentForPackage", "google.navigation:"))
+                assertFalse("$file: $word", kotlin(file).contains(word))
+        // The note goes with the video, and with the car's screen.
+        val card = kotlin("CarMapCard")
+        assertTrue(card.contains("if (asks) MapShare.ask(it) else MapShare.askNoMore(it)"))
+        assertTrue(card.substringAfter("onDispose {").substringBefore("\n    }\n").contains("MapShare.askNoMore("))
     }
 
     @Test fun bothWaysOntoTheCarsScreenHaveIt() {

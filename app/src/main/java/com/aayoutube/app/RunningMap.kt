@@ -36,6 +36,10 @@ internal object RunningMap {
     val state: StateFlow<State> = _state
     /** Hidden on the car's screen, by the card's own button or the one in the video controls. A new yes shows it again. */
     val closed = MutableStateFlow(false)
+    /** The user has answered the note on the phone, or ended the sharing: no second note for the same drive. */
+    val answered = MutableStateFlow(false)
+    /** Whether a car's screen shows our playing video. Without it nothing leads to a map app. */
+    val carVideo = CarVideoOnScreen()
     private var app: Context? = null
     private var projection: MediaProjection? = null
     private var display: VirtualDisplay? = null
@@ -45,7 +49,7 @@ internal object RunningMap {
     private val forget = Runnable { stop("no video in the car for ${MapCardPolicy.KEEP_MS / 60_000} min") }
 
     private val callback = object : MediaProjection.Callback() {
-        override fun onStop() = ended("Android")
+        override fun onStop() = ended("Android", byAndroid = true)
 
         override fun onCapturedContentResize(width: Int, height: Int) {
             // Android says so again whenever the card's own size changes.
@@ -77,6 +81,7 @@ internal object RunningMap {
         }.onFailure { log("sharing failed: ${it.javaClass.simpleName}") }.getOrNull()
         if (display == null) return stop("no display")
         closed.value = false
+        answered.value = true
         // Until Android says otherwise: the app that was picked has just come to the front.
         _state.value = State(sharing = true, visible = true, width = width, height = height)
         log("sharing started, screen ${width}x$height, card waits=${surface == null}")
@@ -111,16 +116,23 @@ internal object RunningMap {
         }
     }
 
-    fun stop(why: String) {
+    /** The player is gone or the switch is off: the next video in the car may ask again. */
+    fun forgetAnswers() {
+        answered.value = false
+        closed.value = false
+    }
+
+    fun stop(why: String, byUser: Boolean = false) {
         val p = projection ?: return
-        ended(why)
+        ended(why, byUser)
         runCatching { p.stop() }
     }
 
-    private fun ended(why: String) {
+    private fun ended(why: String, byUser: Boolean = false, byAndroid: Boolean = false) {
         val p = projection ?: return
         projection = null
-        log("sharing stopped: $why (${phone()})")
+        answered.value = MapCardPolicy.answeredAfterEnd(byUser, byAndroid, phoneInUse())
+        log("sharing stopped: $why (${phone()}), asks again=${!answered.value}")
         main.removeCallbacks(forget)
         runCatching { p.unregisterCallback(callback) }
         runCatching { display?.release() }
@@ -140,6 +152,12 @@ internal object RunningMap {
         fun close() = reader.close()
 
         companion object { const val WIDTH = 18; const val HEIGHT = 40 }
+    }
+
+    private fun phoneInUse(): Boolean {
+        val c = app ?: return true
+        return c.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked != true &&
+            c.getSystemService(PowerManager::class.java)?.isInteractive == true
     }
 
     /** Android stops the sharing when the phone locks, without saying so. */

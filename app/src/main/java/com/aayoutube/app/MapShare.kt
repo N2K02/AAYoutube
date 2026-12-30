@@ -14,6 +14,7 @@ import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.RequiresApi
@@ -26,6 +27,7 @@ internal object MapShare {
     private const val CHANNEL = "aay_map_card"
     private const val ASK_ID = 105
     const val SHARING_ID = 106
+    private var noted = false
 
     fun askIntent(context: Context): Intent =
         Intent(context, MapShareActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -46,15 +48,25 @@ internal object MapShare {
                 .setContentTitle("Show your map over the video")
                 .setContentText("Tap, then pick Google Maps or Waze")
                 .setContentIntent(open).setAutoCancel(true).build())
+            noted = true
         }.onFailure { RunningMap.log("the phone shows no note: ${it.javaClass.simpleName}") }
     }
 
-    fun askNoMore(context: Context) = context.getSystemService(NotificationManager::class.java).cancel(ASK_ID)
+    /** The note goes with the video: a tap on it later would open a map for nothing. One that was swiped away is a no. */
+    fun askNoMore(context: Context) {
+        if (!noted) return
+        noted = false
+        val manager = context.getSystemService(NotificationManager::class.java)
+        if (manager.activeNotifications.none { it.id == ASK_ID }) RunningMap.answered.value = true
+        manager.cancel(ASK_ID)
+        RunningMap.log("the phone's note is gone, answered=${RunningMap.answered.value}")
+    }
 
     /** The switch is off: nothing of it is left running or asked. */
     fun off(context: Context) {
         RunningMap.stop("switched off")
         askNoMore(context)
+        RunningMap.forgetAnswers()
     }
 
     fun sharing(context: Context): Notification {
@@ -98,7 +110,13 @@ class MapShareActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState != null) return // the question is still open, or its answer is on the way
-        if (!Features.current.mapCard || !RunningMap.supported || Build.VERSION.SDK_INT < 34) return finish()
+        if (Build.VERSION.SDK_INT < 34 ||
+            !MapCardPolicy.mayOpenQuestion(Features.current.mapCard, RunningMap.carVideo.owner.value != null, RunningMap.supported)) {
+            RunningMap.log("sharing not asked: no video on the car's screen")
+            Toast.makeText(this, "Play a video on the car's screen first", Toast.LENGTH_SHORT).show()
+            return finish()
+        }
+        RunningMap.answered.value = true
         RunningMap.log("sharing asked")
         runCatching { answer.launch(MapShare.question(this)) }.onFailure {
             RunningMap.log("Android has no such question: ${it.javaClass.simpleName}")
@@ -114,7 +132,7 @@ class MapShareService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val data = intent?.let { IntentCompat.getParcelableExtra(it, DATA, Intent::class.java) }
         if (intent?.action == STOP || data == null || Build.VERSION.SDK_INT < 34) {
-            RunningMap.stop("asked on the phone")
+            RunningMap.stop("asked on the phone", byUser = true)
             stopSelf()
             return START_NOT_STICKY
         }

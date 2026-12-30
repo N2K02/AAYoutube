@@ -24,11 +24,39 @@ class MapCardPolicyTest {
     }
 
     @Test fun asksOnlyWhenAMapIsMissing() {
-        assertTrue(p.asks(wanted = true, sharing = false, closed = false, supported = true))
-        assertFalse(p.asks(wanted = true, sharing = true, closed = false, supported = true))
-        assertFalse(p.asks(wanted = false, sharing = false, closed = false, supported = true))
-        assertFalse(p.asks(wanted = true, sharing = false, closed = true, supported = true))
-        assertFalse(p.asks(wanted = true, sharing = false, closed = false, supported = false))
+        assertTrue(p.asks(wanted = true, sharing = false, closed = false, answered = false, supported = true))
+        assertFalse(p.asks(wanted = true, sharing = true, closed = false, answered = false, supported = true))
+        assertFalse(p.asks(wanted = false, sharing = false, closed = false, answered = false, supported = true))
+        assertFalse(p.asks(wanted = true, sharing = false, closed = true, answered = false, supported = true))
+        assertFalse(p.asks(wanted = true, sharing = false, closed = false, answered = false, supported = false))
+    }
+
+    @Test fun anAnswerIsTakenOnce() {
+        assertFalse(p.asks(wanted = true, sharing = false, closed = false, answered = true, supported = true))
+        // Stopped by the user, or the map app was closed on a phone in use: not asked again.
+        assertTrue(p.answeredAfterEnd(byUser = true, byAndroid = false, phoneInUse = false))
+        assertTrue(p.answeredAfterEnd(byUser = false, byAndroid = true, phoneInUse = true))
+        // The phone locked, or no video for long: nobody said no.
+        assertFalse(p.answeredAfterEnd(byUser = false, byAndroid = true, phoneInUse = false))
+        assertFalse(p.answeredAfterEnd(byUser = false, byAndroid = false, phoneInUse = true))
+    }
+
+    @Test fun noVideoInTheCarOpensNoMap() {
+        assertTrue(p.mayOpenQuestion(on = true, carVideo = true, supported = true))
+        assertFalse(p.mayOpenQuestion(on = true, carVideo = false, supported = true))
+        assertFalse(p.mayOpenQuestion(on = false, carVideo = true, supported = true))
+        assertFalse(p.mayOpenQuestion(on = true, carVideo = true, supported = false))
+    }
+
+    @Test fun onlyTheScreenThatShowsTheVideoTakesItBack() {
+        val car = CarVideoOnScreen()
+        assertNull(car.owner.value)
+        car.set("old", true)
+        car.set("new", true)
+        car.set("old", false)
+        assertEquals("new", car.owner.value)
+        car.set("new", false)
+        assertNull(car.owner.value)
     }
 
     @Test fun theCardNeverTakesMoreThanHalfOfTheVideo() {

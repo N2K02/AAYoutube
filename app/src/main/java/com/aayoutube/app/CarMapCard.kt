@@ -35,6 +35,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -90,8 +91,17 @@ internal fun CarMapCard(owner: String, modifier: Modifier = Modifier) {
         wanted = playsNow
     }
     val closed by RunningMap.closed.collectAsState()
-    val asks = MapCardPolicy.asks(wanted, map.sharing, closed, RunningMap.supported)
-    LaunchedEffect(asks) { if (asks) MapShare.ask(context.applicationContext) }
+    val answered by RunningMap.answered.collectAsState()
+    val asks = MapCardPolicy.asks(wanted, map.sharing, closed, answered, RunningMap.supported)
+    LaunchedEffect(wanted) { RunningMap.carVideo.set(owner, wanted) }
+    LaunchedEffect(asks) { context.applicationContext.let { if (asks) MapShare.ask(it) else MapShare.askNoMore(it) } }
+    DisposableEffect(owner) {
+        onDispose {
+            RunningMap.carVideo.set(owner, false)
+            // Android Auto made its window anew: the new one has its own say.
+            if (RunningMap.carVideo.owner.value == null) MapShare.askNoMore(context.applicationContext)
+        }
+    }
     val shown = MapCardPolicy.shown(wanted, map.sharing, map.visible, closed)
     LaunchedEffect(shown) {
         RunningMap.log(if (shown) "card shown" else

@@ -1,6 +1,8 @@
 package com.aayoutube.app
 
 import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * Where the map card is and how big it is. The place is a share of the free room, so that it fits every
@@ -39,9 +41,21 @@ internal object MapCardPolicy {
     fun shown(wanted: Boolean, sharing: Boolean, visible: Boolean, closed: Boolean): Boolean =
         wanted && sharing && visible && !closed
 
-    /** Asked on the phone when a video plays in the car and no map is shared, and not again until that changes. */
-    fun asks(wanted: Boolean, sharing: Boolean, closed: Boolean, supported: Boolean): Boolean =
-        wanted && !sharing && !closed && supported
+    /**
+     * The note on the phone is there while a video plays in the car and no map is shared, and goes with the video.
+     * [answered]: the user has said yes, no or stop to it. It isn't asked again then, only from Settings.
+     */
+    fun asks(wanted: Boolean, sharing: Boolean, closed: Boolean, answered: Boolean, supported: Boolean): Boolean =
+        wanted && !sharing && !closed && !answered && supported
+
+    /**
+     * Android's own question, whatever leads to it. The app that is picked there comes to the front, so without
+     * our video on the car's screen nothing may open it.
+     */
+    fun mayOpenQuestion(on: Boolean, carVideo: Boolean, supported: Boolean): Boolean = on && carVideo && supported
+
+    /** A sharing that the user ended stays ended. One that a locked phone or a long break ended may be asked for again. */
+    fun answeredAfterEnd(byUser: Boolean, byAndroid: Boolean, phoneInUse: Boolean): Boolean = byUser || (byAndroid && phoneInUse)
 
     /** Width over height of the card for a window of this size. */
     fun aspect(contentWidth: Int, contentHeight: Int): Float =
@@ -110,6 +124,16 @@ internal object MapCardPolicy {
     }
 
     private fun even(n: Int) = (n + n % 2).coerceAtLeast(2)
+}
+
+/** Which of the car's screens shows our playing video, if one does. A new window isn't cleared by the old one's end. */
+internal class CarVideoOnScreen {
+    private val _owner = MutableStateFlow<String?>(null)
+    val owner: StateFlow<String?> = _owner
+
+    fun set(screen: String, plays: Boolean) {
+        if (plays) _owner.value = screen else _owner.compareAndSet(screen, null)
+    }
 }
 
 /** Pictures of the map a second, for the log. */
