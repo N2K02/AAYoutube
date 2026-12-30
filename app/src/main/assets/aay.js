@@ -2320,11 +2320,12 @@
   /* ---------- A stream that ran dry ----------
    * A video can "play" and only wait: nothing is loaded any more, and YouTube's player does not ask again. On a phone
    * a song stood still like that for four and a half minutes (Dec 30, 2026). Nothing is heard, so there is nothing to
-   * protect: in song mode the smallest picture is asked for at once, and if no sound comes, the video is loaded again
-   * at the same place, a few times, each time later. What still arrives gets its time. The app shows that it loads,
+   * protect: in song mode the smallest picture is asked for at once, and if no sound comes, the stream is loaded anew,
+   * a few times, each time later. Another size and back does that at the same place; loading the video itself brings
+   * an advertisement and is kept for last (tried on m.youtube.com). What still arrives gets its time. The app shows that it loads,
    * and after the last try that it stands still. Play, a connection that returns and the next video begin anew. */
   var DRY_SMALL_MS = 1500, DRY_SAY_MS = 3000, DRY_ALIVE_MS = 5000, DRY_MOST_MS = 30000,
-    DRY_WAITS = [8000, 15000, 30000, 60000, 120000, 120000, 120000, 120000], DRY_START_MS = 12000;
+    DRY_WAITS = [8000, 15000, 30000, 60000, 120000, 120000, 120000, 120000], DRY_START_MS = 12000, DRY_STREAMS = 4;
   var dry = { id: '', pos: 0, since: 0, last: 0, playedAt: 0, tries: 0, small: false, loaded: 0, aliveAt: 0, timer: 0, said: 0 };
   function dryReset(tries) { dry.since = 0; dry.small = false; if (tries) dry.tries = 0; }
   function loadedTo(v) {
@@ -2337,7 +2338,8 @@
   }
   function dryCheck() {
     var v = getVideo(), id = qualityVideoId(), now = Date.now();
-    if (BROWSE || !v || !id || v.ended || isAd() || PAUSED || bgWatch.explicitPause) dryReset(true);
+    if (BROWSE || !v || !id || v.ended || PAUSED || bgWatch.explicitPause) dryReset(true);
+    else if (isAd()) dryReset();
     else if (dry.id && dry.id !== id) dryReset(true);
     else if (!net.online || navigator.onLine === false) dryReset(true); // the connection's return begins anew
     else if (!v.paused && v.readyState >= 3 && !v.seeking) {
@@ -2378,7 +2380,7 @@
   }
   function dryLoad(v, id, now) {
     var p = ytPlayer();
-    if (!p || typeof p.loadVideoById !== 'function') return;
+    if (!p) return;
     // YouTube's player may have gone back to the start.
     var pos = coveredAt() ? coveredAt() + 1 : dry.pos > 1 && v.currentTime < 1 ? dry.pos : v.currentTime;
     dry.tries++; dry.last = dry.aliveAt = now;
@@ -2386,9 +2388,22 @@
       ' at ' + Math.round(pos) + 's ready=' + v.readyState + ' net=' + v.networkState);
     // The short pause is ours, no other app's.
     qualityReload = { id: id, until: now + 12000, observed: false };
-    try { p.loadVideoById(v.duration === Infinity ? { videoId: id } : { videoId: id, startSeconds: Math.max(0, pos) }); }
+    if (dry.tries <= DRY_STREAMS && typeof p.setPlaybackQualityRange === 'function' && !playerErrored(v, p)) anew(p);
+    else try { p.loadVideoById(v.duration === Infinity ? { videoId: id } : { videoId: id, startSeconds: Math.max(0, pos) }); }
     catch (e) { console.log('[aay] loading again failed: ' + (e && e.name)); }
     schedReport(0);
+  }
+  /** Another size loads another stream. It is the wanted one again before anything of it can arrive. */
+  function anew(p) {
+    var chosen = availableQuality(p, desiredQuality()), auto = savedQuality() === 'auto' && !songWanted() && !bgSaverActive();
+    // Within the range of Auto YouTube keeps the size that it has: a middle one, after a stream that did not come.
+    var other = auto ? qualityNow(p) === 'large' ? 'medium' : 'large' : chosen === 'tiny' ? 'small' : 'tiny';
+    try {
+      p.setPlaybackQualityRange(other, other);
+      qualityApply.key = '';
+      applyPreferredQuality(true);
+      if (!qualityApply.key) p.setPlaybackQualityRange(auto ? 'tiny' : chosen, chosen);
+    } catch (e) { console.log('[aay] loading anew failed: ' + (e && e.name)); }
   }
   /** The user presses Play while nothing loads: now, not at the next try. */
   function dryPlay(v) {
