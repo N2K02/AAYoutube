@@ -3511,7 +3511,7 @@
   function isLight() { return !!light.key && qualityApply.last === light.key && light.key.indexOf(qualityVideoId() + ':') === 0; }
   function stopCover(why, stay) { if (window.__aayCover && window.__aayCover.busy) window.__aayCover.stop(why, stay); }
   function seenChanged() {
-    if (BROWSE) return;
+    if (BROWSE || !light) return; // this script may still be starting
     var hidden = pageHidden();
     if (hidden === !!light.since) return;
     light.since = hidden ? Date.now() : 0;
