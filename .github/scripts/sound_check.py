@@ -633,7 +633,8 @@ def starts(heard):
         if not hz:
             continue
         # What the slow machine drops within a song is no cut: only a silence before and after makes a burst.
-        if 0 < at < len(songs) - 1 and not songs[at - 1][1] and not songs[at + 1][1] and ms < 1000:
+        # Bursts were up to 150 ms long. Next may also be pressed a second into a song.
+        if 0 < at < len(songs) - 1 and not songs[at - 1][1] and not songs[at + 1][1] and ms < 400:
             wrong.append(f"{ms} ms of {hz} Hz between two silences")
         elif at and not songs[at - 1][1] and hz == last:
             wrong.append(f"{hz} Hz again")
