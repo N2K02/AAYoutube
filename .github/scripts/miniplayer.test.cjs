@@ -1756,7 +1756,7 @@ test('each song in the car\'s music mode is limited once as it loads, and never 
   p.runIntervals();
   assert.equal(p.qualityCalls.length, 1);
   p.window.__aay.cmd('play');
-  p.location.search = '?v=nextCarSong'; p.video.currentTime = 0;
+  p.location.search = '?v=nextCarSong'; p.location.href = 'https://m.youtube.com/watch?v=nextCarSong'; p.video.currentTime = 0;
   p.emitWindow('loadstart', { target: p.video });
   p.video.trigger('loadedmetadata');
   p.emitWindow('playing', { target: p.video });
