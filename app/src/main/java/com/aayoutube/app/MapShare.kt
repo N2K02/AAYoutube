@@ -33,7 +33,7 @@ internal object MapShare {
     private fun builder(context: Context): NotificationCompat.Builder {
         context.getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL, "Map card in the car", NotificationManager.IMPORTANCE_LOW))
-        return NotificationCompat.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_stat_app)
+        return NotificationCompat.Builder(context, CHANNEL).setSmallIcon(com.aayoutube.app.R.drawable.ic_stat_app)
             .setOnlyAlertOnce(true).setCategory(NotificationCompat.CATEGORY_STATUS)
     }
 

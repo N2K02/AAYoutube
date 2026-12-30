@@ -2452,8 +2452,23 @@ object WebHost {
 
     internal fun otherMediaActive(): Boolean = !handover.active && runCatching {
         val am = app.getSystemService(android.media.AudioManager::class.java)
-        OtherMediaHoldPolicy.othersActive(am.isMusicActive, am.mode)
+        OtherMediaHoldPolicy.othersActive(am.isMusicActive && !ownSound.onlyOurs(outputs(am), SystemClock.elapsedRealtime()), am.mode)
     }.getOrDefault(false)
+
+    private val ownSound = OwnSound()
+    private var ownSoundAt = 0L
+
+    /** The players that sound now, by Android's own numbers. One without a number is nobody's we know. */
+    private fun outputs(am: android.media.AudioManager): Set<String> =
+        am.activePlaybackConfigurations.mapTo(HashSet()) { OwnSound.key(it.toString()) ?: "?" }
+
+    /** Our player is heard: these outputs belong to it. */
+    private fun noteOwnSound() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - ownSoundAt < 1_000L) return
+        ownSoundAt = now
+        runCatching { ownSound.playing(outputs(app.getSystemService(android.media.AudioManager::class.java)), now) }
+    }
 
     // ---------------------------------------------------------------- connection loss
     private var lastGoodId = ""
@@ -2638,6 +2653,8 @@ object WebHost {
         confirmTransport(incoming)
         reportModeHandoff(incoming)
         val previous = snapshot.value
+        if (incoming.playing && !incoming.buffering && otherMediaHeldSince == 0L) noteOwnSound()
+        else if (previous.playing && !incoming.playing) ownSound.stopped(SystemClock.elapsedRealtime())
         if (incoming.id != previous.id) resetResumeBudget()
         if (incoming.id != previous.id && inCar() && !carShown) carStart.prepare(incoming.id)
         if (incoming.userPaused && !incoming.playing) {
