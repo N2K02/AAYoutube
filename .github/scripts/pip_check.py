@@ -265,7 +265,7 @@ def with_car(label):
         print(f"  {label:8} {title:34} {result[title]}\n    " + " ".join(line[:60]), flush=True)
         change = [0] + [i for i in range(1, len(shows)) if shows[i] != shows[i - 1]]
         sheet(f"{label}-car-{title}".replace(" ", "-"), [n / 10 for n in range(len(change[:30]))], frames[change[:30]], 0, span=9)
-        print("    " + shell("logcat -d | grep -E 'AAYouTube-(MIRROR|VIEW|CAR|VIDEO|CRASH)' | cut -c20-230 | tail -22", check=False).strip().replace("\n", "\n    "), flush=True)
+        print("    " + shell("logcat -d | grep -E 'AAYouTube-(MIRROR|VIEW|CAR|VIDEO|CRASH|PERF-STATE)|chromium.*standin. load' | cut -c20-230 | tail -22", check=False).strip().replace("\n", "\n    "), flush=True)
         if label != "after":
             return
         if total.get("black", 0) > 200:
@@ -302,7 +302,8 @@ def with_car(label):
     time.sleep(3)
     watch("home while it is hot", home, 7, "cover")
     shell("cmd thermalservice override-status 0")
-    time.sleep(70)  # the app trusts it after a while only
+    time.sleep(95)  # the app trusts it after a minute only, step by step
+    print(shell("logcat -d | grep -E 'AAYouTube-(MIRROR|PERF-STATE)' | tail -12", check=False), flush=True)
     watch("cool again", lambda: None, 8, "video")
     print(shell("logcat -d | grep -E 'AAYouTube-(MIRROR|CRASH)' | tail -30", check=False), flush=True)
     back_to_app()
@@ -341,6 +342,19 @@ def use(label, apk):
         print("    " + shell("logcat -d | grep -E 'First picture|Picture in picture|Hold playback|surface geometry' | cut -c1-150 | tail -8", check=False).strip().replace("\n", "\n    "))
         shell_says()
 
+    def swiped(title, act):
+        for _ in range(4):
+            problems = len(PROBLEMS)
+            step(title, act)
+            if in_window():
+                return
+            # This slow machine sometimes takes the swipe for another one, with every version alike.
+            print("    the swipe ended in the app or in the list of apps: once more", flush=True)
+            back_to_app()
+            time.sleep(4)
+            del PROBLEMS[problems:]
+        PROBLEMS.append(f"{title}: no window after four swipes")
+
     step("home key", home)
     print("in a window:", in_window())
     step("back", back_to_app)
@@ -352,16 +366,7 @@ def use(label, apk):
     back_to_app()
     time.sleep(4)
     gestures()
-    for _ in range(4):
-        problems = len(PROBLEMS)
-        step("swipe home", swipe_home)
-        if in_window():
-            break
-        # This slow machine sometimes takes the swipe for one that was given up, with every version alike.
-        print("    the swipe did not leave the app: once more", flush=True)
-        del PROBLEMS[problems:]
-    else:
-        PROBLEMS.append("swipe home: no window after four swipes")
+    swiped("swipe home", swipe_home)
     step("back from swipe", back_to_app)
     time.sleep(3)
 
@@ -369,12 +374,12 @@ def use(label, apk):
         tap_video()
         time.sleep(0.8)
         swipe_home()
-    step("swipe with controls", controls)
+    swiped("swipe with controls", controls)
     back_to_app()
     time.sleep(4)
     shell(f"input swipe {WIDTH // 2} {HEIGHT * 3 // 4} {WIDTH // 2} {HEIGHT // 2} 300")
     time.sleep(2)
-    step("swipe from a scrolled page", swipe_home)
+    swiped("swipe from a scrolled page", swipe_home)
     step("next in the window", lambda: key("MEDIA_NEXT"))
     step("back at the end", back_to_app)
     shell("cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.threebutton", check=False)

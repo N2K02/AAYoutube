@@ -883,7 +883,7 @@ fun WebPane(modifier: Modifier = Modifier, bottomInset: androidx.compose.ui.unit
                 Box(Modifier.fillMaxSize().background(Color.Black))
             }
             // The car gave the page back to the floating window: its new page takes a moment to load.
-            if (inPip) {
+            if (inPip || (context.findActivity() as? MainActivity)?.floating?.value == true) {
                 val handingOver by WebHost.handingOver.collectAsState()
                 VideoCover(cover, snap.title, shown = handingOver, Modifier.fillMaxSize())
             }
@@ -1468,7 +1468,8 @@ private fun ProjectedPhonePane(snap: Snap, visible: Boolean, cover: android.grap
         if (showFallback) MirrorFallback(snap, fallback, Modifier.align(Alignment.BottomCenter))
         if (mirrorShown && mirrorWanted) ProjectedMirrorPlayer(snap, small = small, pip = pip, visible = mirrorWanted,
             revision = mirrorRevision, cover = cover)
-        if (pip && mirrorBlocked) VideoCover(cover, snap.title, shown = true, Modifier.fillMaxSize().zIndex(12f))
+        // From the first moment of the move: Android shows what was drawn before the window had its new size.
+        if ((pip || activity?.shrinking?.value == true) && mirrorBlocked && hasVideo) VideoCover(cover, snap.title, shown = true, Modifier.fillMaxSize().zIndex(12f))
     }
 }
 
