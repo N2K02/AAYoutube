@@ -609,11 +609,18 @@ class PlaybackService : MediaBrowserServiceCompat() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (!NoisyAudioPolicy.shouldPause(intent?.action, snapshot.playing, quitRequested,
                     recovering = recoveringPlayback || snapshot.recovering || snapshot.held || snapshot.betweenVideos)) return
-            AppLog.add("MEDIA", "Audio output disconnected (headphones/Bluetooth): pausing")
+            AppLog.add("PLAY", "Audio output disconnected (headphones/Bluetooth): pausing")
             runCatching { session.controller.transportControls.pause() }
         }
     }
     private var noisyRegistered = false
+
+    // Only for the log of test versions: a car's sound button may change the volume instead of asking for a pause.
+    private val volumeReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            PlaybackRequests.volume(intent)?.let { AppLog.add("PLAY", it) }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -622,6 +629,11 @@ class PlaybackService : MediaBrowserServiceCompat() {
                 android.content.IntentFilter(android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY),
                 androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
             noisyRegistered = true
+        }
+        if (BuildConfig.DEBUG) runCatching {
+            androidx.core.content.ContextCompat.registerReceiver(this, volumeReceiver, android.content.IntentFilter().apply {
+                PlaybackRequests.VOLUME_ACTIONS.forEach(::addAction)
+            }, androidx.core.content.ContextCompat.RECEIVER_EXPORTED)
         }
         notifications.createChannel()
         Library.init(this)
@@ -637,7 +649,15 @@ class PlaybackService : MediaBrowserServiceCompat() {
             setFlags(MediaSessionCompat.FLAG_HANDLES_MEDIA_BUTTONS or
                 MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS)
             setCallback(object : MediaSessionCompat.Callback() {
+                // Who asked: a car's button, Android Auto itself, a headset or the notification.
+                private fun asked(what: String) = AppLog.add("PLAY", "$what asked by " +
+                    PlaybackRequests.caller(runCatching { session.currentControllerInfo.packageName }.getOrNull(), packageName))
+                override fun onMediaButtonEvent(mediaButtonEvent: Intent?): Boolean {
+                    PlaybackRequests.key(mediaButtonEvent)?.let(::asked)
+                    return super.onMediaButtonEvent(mediaButtonEvent)
+                }
                 override fun onPlay() {
+                    asked("Play")
                     val target = MediaResumeTarget.select(snapshot, Library.last)
                     if (snapshot.id.isBlank() && target != null) {
                         send(Msg.OPEN, Bundle().apply {
@@ -658,6 +678,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
                     }
                 }
                 override fun onPause() {
+                    asked("Pause")
                     resumePrefs.edit().clear().apply()
                     transportSkips.clear()
                     recovery.cancel()
@@ -713,6 +734,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
                     send(Msg.OPEN, Bundle().apply { putString("id", item) })
                 }
                 override fun onStop() {
+                    asked("Stop")
                     resumePrefs.edit().clear().apply()
                     transportSkips.clear()
                     recovery.cancel()
@@ -910,6 +932,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
 
     override fun onDestroy() {
         if (noisyRegistered) runCatching { unregisterReceiver(noisyReceiver) }
+        runCatching { unregisterReceiver(volumeReceiver) }
         noisyRegistered = false
         AppLog.add("LIFECYCLE", "service destroyed playing=${snapshot.playing} recovering=$recoveringPlayback quit=$quitRequested")
         shuttingDown = true

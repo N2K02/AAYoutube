@@ -439,7 +439,7 @@ def look_from_music():
     home()
     time.sleep(8)
     standin.Handler.orders.append("__aay.audioMode(true, false); __aay.songMode(true)")
-    time.sleep(40)
+    time.sleep(55)  # decoding stops after about 40, and the copy that waits is lined up once more then
 
     def press():
         standin.Handler.orders.append("__aay.expectLook()")
@@ -556,6 +556,30 @@ def pause_after_move():
     time.sleep(8)
 
 
+def tap_after_pause():
+    """Paused in the car, then another window opens the video: it stays paused. The first tap on it plays, and so does the car."""
+    show_on(SCREEN[0])
+    time.sleep(15)
+    shell("cmd media_session dispatch pause")
+    time.sleep(3)
+    for title, ask in (("a tap", "input tap 540 450"), ("Play", "cmd media_session dispatch play")):
+        show_on(0)
+        time.sleep(12)
+        if shown() != 2:
+            PROBLEMS.append(f"The pause is lost in another window: {shown()}")
+        shell(ask)
+        time.sleep(5)
+        if shown() != 3:
+            PROBLEMS.append(f"{title} on the paused video does nothing: {shown()}")
+        shell("cmd media_session dispatch pause")
+        time.sleep(2)
+        show_on(SCREEN[0])
+        time.sleep(12)
+    shell("cmd media_session dispatch play")
+    time.sleep(5)
+    print(shell("logcat -d | grep -E 'asked by|resume gesture|had no effect|Music (volume|muted)' | tail -14", check=False))
+
+
 def forward_after_move():
     """A skip while the player changes over is kept."""
     show_on(0)
@@ -579,7 +603,7 @@ def swiped_away():
 SCREEN = []
 GROUPS = {
     "display": [nothing, to_the_other_screen, back_to_the_phone, swiped_away, return_from_home, nothing],
-    "moves": [nothing, twice_quickly, pause_after_move, forward_after_move],
+    "moves": [nothing, twice_quickly, pause_after_move, forward_after_move, tap_after_pause],
     "fast": [nothing, small_player, look_at_picture, fast_windows, long_small, fast_floating],
     "apps": [nothing, use_other_apps, return_from_home, use_other_apps, unseen_screen_off, return_unlocked],
     "screen": [nothing, screen_off, screen_on_locked, unlock, quick_screen, other_app, off_behind_other_app],
