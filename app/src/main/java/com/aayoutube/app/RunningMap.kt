@@ -67,9 +67,11 @@ internal object RunningMap {
         this.onEnd = onEnd
         granted.registerCallback(callback, main)
         val (width, height) = screen(context)
-        val first = surface ?: Nowhere(main).also { nowhere = it }.surface
+        val card = surface
+        val first = card ?: Nowhere(main).also { nowhere = it }.surface
         display = runCatching {
-            granted.createVirtualDisplay("AAYoutube map card", width, height, context.resources.displayMetrics.densityDpi,
+            granted.createVirtualDisplay("AAYoutube map card",
+                if (card == null) Nowhere.WIDTH else width, if (card == null) Nowhere.HEIGHT else height, context.resources.displayMetrics.densityDpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, first, null, main)
         }.onFailure { log("sharing failed: ${it.javaClass.simpleName}") }.getOrNull()
         if (display == null) return stop("no display")
