@@ -2,6 +2,7 @@ package com.aayoutube.app
 
 import org.junit.Assert.*
 import org.junit.Test
+import java.io.File
 
 class OwnSoundTest {
     private val ours = setOf("11", "12")
@@ -42,6 +43,15 @@ class OwnSoundTest {
         assertFalse(s.onlyOurs(ours, 31_500))
         s.playing(setOf("50"), 90_000)
         assertFalse(s.onlyOurs(setOf("11"), 90_500))
+    }
+
+    /** An app that takes the sound and loads for some seconds is not heard yet: only a stop of our own is no other app's. */
+    @Test fun `only a stop of our own is looked at`() {
+        val host = listOf(File("app/src/main/java/com/aayoutube/app/WebHost.kt"), File("../app/src/main/java/com/aayoutube/app/WebHost.kt"))
+            .first { it.isFile }.readText()
+        assertTrue(host.contains("am.isMusicActive && !(ownStop && ownSound.onlyOurs("))
+        assertTrue("a change between Video and Music", host.contains("ownStop: Boolean = modeHandoffStartedAt != 0L"))
+        assertTrue("the end of a video", host.contains("{ shown || carShown || inPip.value }, { otherMediaActive(true) }"))
     }
 
     @Test fun `Android's number is read from its description`() {
