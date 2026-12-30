@@ -547,13 +547,19 @@
   A.unseenUseless = function () { useless = qualityVideoId(); };
 
   // These answer 'ok' or, in a few words for the log, why not.
-  A.unseenReady = function () {
+  // [someoneHears]: the screen is on, for another app. Then the sound must be covered, or nothing is hidden.
+  A.unseenReady = function (someoneHears) {
     var v = getVideo();
-    var no = !A.isBg || !unseen ? 'seen' : !hiding.on && songPending(v) ? 'song mode comes first' : !v ? 'no video' : v.ended ? 'ended' :
+    var no = !A.isBg || !unseen ? 'seen' : !hiding.on && songPending(v, someoneHears) ? 'song mode comes first' : !v ? 'no video' : v.ended ? 'ended' :
       v.paused ? 'paused' : v.readyState < 3 ? 'loading' : isAd() ? 'ad' : streamJustStarted(v) ? 'just started' :
       useless && useless === qualityVideoId() ? 'decoded anyway' : '';
     if (no) return no;
+    if (someoneHears && !hiding.on) {
+      var cover = window.__aayCover, not = !cover || !songModeOn() || song.fails >= 2 ? 'no copy' : hiding.src === v.currentSrc ? 'tried' : cover.ready(v);
+      if (not) return 'a gap would be heard (' + not + ')';
+    }
     if (hidingCovered(v)) return 'covering';
+    if (someoneHears && !coveredAt()) return 'a gap would be heard';
     unseenTapUntil = Date.now() + 1000;
     return 'ok';
   };
@@ -3691,9 +3697,9 @@
     writeYouTubeQuality(on ? SONG_TIERS[songFloor] : CFG.preferredQuality || 'hd720');
   }
   /** Hiding the page from the browser costs a tenth of a second of sound, and a new stream would need it twice. */
-  function songPending(v) {
+  function songPending(v, any) {
     var cover = window.__aayCover;
-    if (!cover || !songModeOn() || !song.screenOff || !song.since || song.fails >= 2) return false;
+    if (!cover || !songModeOn() || !song.screenOff && !any || !song.since || song.fails >= 2) return false;
     if (cover.busy) return true;
     if (isSmall() || !v || v.paused || v.duration - v.currentTime < SONG_LEAST_S || Date.now() < song.retryAt) return false;
     return Date.now() - song.since < SONG_WAIT_MS && /^(|little loaded)$/.test(cover.ready(v));

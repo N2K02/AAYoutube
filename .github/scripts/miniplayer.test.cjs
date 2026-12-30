@@ -4069,3 +4069,23 @@ test('nothing arrives right after a covered change: it is loaded again while the
   p.video.error = { code: 2 }; d.wait(30);
   assert.equal(Math.round(d.loads.at(-1)[1]), 70, 'nothing is heard twice');
 });
+
+test('behind another app the page is hidden from the browser only while a copy of the sound is heard', () => {
+  const away = (options) => { const page = songPage(options); page.p.setRealHidden(false); leave(page.p); return page; };
+  const { p, cover } = away(), ready = () => p.window.__aay.unseenReady(true);
+  assert.equal(ready(), 'song mode comes first');
+  p.player.setCurrentQuality('tiny'); cover.end(); p.flush(); p.advance(9000);
+  assert.equal(ready(), 'covering');
+  cover.at = 30;
+  assert.equal(ready(), 'ok');
+  cover.end(); p.flush();
+  assert.match(ready(), /^a gap would be heard/, 'one try for each stream');
+  assert.equal(p.window.__aay.unseenReady(), 'ok', 'with the screen off it is worth the gap');
+  for (const why of ['no copy', 'little loaded']) {
+    const no = away({ cover: fakeCover(why) }); no.p.advance(30000);
+    assert.match(no.p.window.__aay.unseenReady(true), /^a gap would be heard/, why);
+    assert.equal(no.cover.starts, 0);
+  }
+  const none = away({ cover: null }); none.p.advance(30000);
+  assert.match(none.p.window.__aay.unseenReady(true), /^a gap would be heard/);
+});
