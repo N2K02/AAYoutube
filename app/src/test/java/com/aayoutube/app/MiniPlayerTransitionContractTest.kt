@@ -47,7 +47,8 @@ class MiniPlayerTransitionContractTest {
         assertTrue(activity.contains("if (!entered && !WebHost.phonePreviewOnly) WebHost.pip(false)"))
         assertTrue(activity.contains("WebHost.pip(false) // Clear an interrupted PiP entry"))
         val web = read("app/src/main/java/com/aayoutube/app/WebHost.kt")
-        assertTrue(web.contains("w.getGlobalVisibleRect(out)"))
+        assertTrue(web.contains("out.set(hint.left, hint.top, hint.left + hint.width, hint.top + hint.height)"))
+        assertTrue(activity.contains("WebHost.waitForFirstPicture(window.decorView)"))
         assertTrue(web.contains("!shown && !inPip.value"))
     }
 
