@@ -593,7 +593,7 @@
   /* ---------- ready ahead of time ----------
    * To load the copy and line it up takes one to three seconds, and only then the player may load its new stream. In
    * the car's music mode the picture can be called for at any moment. So a copy already runs there, unheard. */
-  var care = null, spare = null, SPARE_S = 10, SPARE_NEAR_S = 0.03;
+  var care = null, spare = null, SPARE_S = 10, SPARE_NEAR_S = 0.045, SPARE_MS = 20000; // a Meeting may end with 40 ms on a slow device
   function endSpare(taken) {
     var s = spare;
     spare = null;
@@ -628,10 +628,15 @@
     s.reel.add(tape ? tape.playable() : []);
     if (s.met && !s.audio.paused && Math.abs(s.audio.currentTime - v.currentTime) <= SPARE_NEAR_S * normal && s.speed === normal) return;
     if (s.met) { s.met = false; s.since = now; s.meeting = null; }
-    if (now - s.since > READY_MS) { care.after = now + 30000; return endSpare(); }
+    if (now - s.since > SPARE_MS) { log('no copy waits, it could not be lined up' + traced(s.meeting)); care.after = now + 20000; return endSpare(); }
     if (s.speed !== normal) { s.speed = normal; rate.set.call(s.audio, normal); }
     if (!s.meeting) s.meeting = new Meeting(s.audio, v, function (x) { rate.set.call(s.audio, x); });
-    if (s.meeting.step(now, normal)) { s.met = true; s.meeting = null; return; }
+    if (s.meeting.step(now, normal)) {
+      if (!s.told) log('a copy waits, ' + Math.round(s.meeting.off * 1000) + ' ms apart, after ' + ((now - s.since) / 1000).toFixed(1) + ' s');
+      s.told = s.met = true;
+      s.meeting = null;
+      return;
+    }
     return 50;
   }
   // It never plays on when the player does not.
