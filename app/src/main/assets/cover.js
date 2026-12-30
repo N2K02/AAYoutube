@@ -323,6 +323,7 @@
   /* Brings an element nobody hears to where the other one is: a jump if it is far, then a little faster or slower.
    * Both clocks are read in the same moment. Answers true once it is there and stays there. */
   var losses = {};      // what a change of speed itself costs an element, learned from the last time
+  var first = 0.4;      // seconds until a new stream plays, as long as the last one took
   var leads = {};       // and how long it took to load where it jumped to: then one jump will do
   function Meeting(from, to, speed) {
     this.from = from;       // the unheard one
@@ -737,6 +738,13 @@
       return;
     }
     if (v.paused || v.readyState < 1) return;
+    // It would load where it left off, seconds behind the sound by then, and once more after a jump. So it is sent to
+    // where the sound will be before it has loaded anything.
+    if (!c.sent) {
+      c.sent = now;
+      if (!c.wait && v.readyState < 3) { v.currentTime = a.currentTime + first * c.speed; return; }
+    }
+    if (c.sent > 0 && v.readyState >= 3 && !v.seeking) { first = Math.max(0.2, Math.min(3, (now - c.sent) / 1000 + 0.1)); c.sent = -1; }
     // A little time to play its first pictures, so that its clock is worth being read.
     if (!c.meeting) c.meeting = new Meeting(v, a, function (x) { if (c.shield.v === v) c.shield.speed(x); });
     if (!c.meeting.step(now, c.speed)) return;
