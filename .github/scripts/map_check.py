@@ -15,7 +15,7 @@ from PIL import Image
 import standin
 from emulator import CheckFailed, adb, become_root, install, nodes, ok, screenshot, sdk, shell, texts, wait_for
 from power_check import PACKAGE, playing
-from sound_check import begin, home, key, place
+from sound_check import begin, key, place
 
 MAP = "com.example.standinmap"
 FILE = f"/sdcard/Android/data/{PACKAGE}/files/car.png"
@@ -181,7 +181,8 @@ def main(apk, map_apk):
         expect(False, "the car's display was not found")
 
     print("== the map goes behind another app and comes back", flush=True)
-    home()
+    # Not with the Home key: after the presses above it would go to the car's screen.
+    shell("am start -W -a android.intent.action.MAIN -c android.intent.category.HOME")
     time.sleep(4)
     expect(bool(said("is not seen on the phone")), "Android says that the map is not seen")
     expect(box(shot("behind")) is None, "the card is hidden, without an empty frame")
