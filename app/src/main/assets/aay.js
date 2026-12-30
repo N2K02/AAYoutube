@@ -769,6 +769,9 @@
       bgWatch.wanted = true;
       userPauseEligibleUntil = 0;
       console.log('[aay] user resume gesture accepted');
+      // A page that opened paused plays at the first tap on its picture; later a tap there only shows the buttons.
+      var otherButton = !playerControl && !!(t && t.closest && t.closest('button, a[href], [role="button"], input'));
+      if (playerControl || !otherButton && !(stream.video === v && stream.playingAt)) playsSoon(v, 'tap');
     } else if (!v.paused && playerControl) {
       userPauseEligibleUntil = Date.now() + 2000;
     }
@@ -820,6 +823,7 @@
     }
   }, true);
   function noteManualPause() {
+    playsSoon.asked++;
     stopCover('pause');
     AUTO = false; // cancel autoplay still pending during YouTube page load
     selectedWatch.at = 0; // user Pause cancels pending playlist autoplay
@@ -3033,13 +3037,28 @@
       } catch (e) { console.log('[aay] Play failed: ' + e); }
     }
   }
+  /* Play was asked for by a person. YouTube's own handler can take that and do nothing, for example on a page that
+   * was opened paused for the car's screen (seen on a phone, Dec 30, 2026). Then the video itself is told. */
+  function playsSoon(v, how) {
+    var asked = ++playsSoon.asked;
+    [700, 2200].forEach(function (ms) {
+      later(function () {
+        if (asked !== playsSoon.asked || v !== getVideo() || !v.paused || v.ended || PAUSED || bgWatch.explicitPause || bgWatch.held || isAd()) return;
+        console.log('[aay] Play by ' + how + ' had no effect: told the video itself');
+        userResumeEligibleUntil = Date.now() + 1500;
+        try { var p = v.play(); if (p && p.catch) p.catch(function (e) { console.log('[aay] Play rejected: ' + (e && e.name || 'unknown')); }); } catch (e) {}
+      }, ms);
+    });
+  }
+  playsSoon.asked = 0;
   A.cmd = function (c, arg) {
     restEnds('command');
+    playsSoon.asked++;
     if (c !== 'play') stopCover(c);
     var v = getVideo();
     try {
       switch (c) {
-        case 'play': ++skipSerial; PAUSED = false; bgWatch.explicitPause = false; bgWatch.wanted = true; bgWatch.attempts = 0; bgWatch.lastAttemptAt = 0; if (bgWatch.held && arg !== 'user') { console.log('[aay] Play deferred while other media holds focus'); break; } if (bgWatch.held) { bgWatch.held = false; userResumeEligibleUntil = Date.now() + 1500; console.log('[aay] user Play ends media hold'); } if (!v) AUTO = true; else if (arg !== 'user' || !dryPlay(v)) requestPlayerPlay(v); stateFixAt = 0; scheduleStateRepair(800); break;
+        case 'play': ++skipSerial; PAUSED = false; bgWatch.explicitPause = false; bgWatch.wanted = true; bgWatch.attempts = 0; bgWatch.lastAttemptAt = 0; if (bgWatch.held && arg !== 'user') { console.log('[aay] Play deferred while other media holds focus'); break; } if (bgWatch.held) { bgWatch.held = false; userResumeEligibleUntil = Date.now() + 1500; console.log('[aay] user Play ends media hold'); } if (!v) AUTO = true; else if (arg !== 'user' || !dryPlay(v)) { requestPlayerPlay(v); if (arg === 'user') playsSoon(v, 'command'); } stateFixAt = 0; scheduleStateRepair(800); break;
         case 'pause': AUTO = false; selectedWatch.at = 0; PAUSED = true; userPauseEligibleUntil = 0; bgWatch.explicitPause = true; bgWatch.wanted = false; ++skipSerial; if (v) enforceExplicitPause(v); break;
         case 'seek': if (v) v.currentTime = arg; break;
         case 'rate': if (v) v.playbackRate = arg; break;

@@ -4277,3 +4277,35 @@ test('back in the app the page is drawn before the change begins', () => {
   assert.deepEqual(p.qualityCalls.at(-1), FULL);
   assert.equal(frames.length, 0);
 });
+
+test('a page that opened paused plays at the first tap, also when YouTube does nothing with it', () => {
+  const p = playerPage({ paused: true });
+  p.flush();
+  p.emitWindow('loadstart', { target: p.video });
+  p.video.paused = true;
+  let plays = 0; p.video.play = () => { plays++; p.video.paused = false; return Promise.resolve(); };
+  const tap = target => p.emit('click', { target, isTrusted: true, clientX: 100, clientY: 50, preventDefault() {}, stopImmediatePropagation() {} });
+  const area = { tagName: 'DIV', closest: s => /html5-video-player/.test(s) ? {} : null, matches: () => false };
+  tap(area); p.advance(3000); p.flush();
+  assert.equal(plays, 1);
+  // Paused again on purpose: it stays so, and a tap on the picture only shows YouTube's buttons.
+  p.emitWindow('playing', { target: p.video });
+  p.window.__aay.cmd('pause'); p.video.paused = true;
+  p.advance(5000); p.flush();
+  assert.equal(plays, 1);
+  tap(area); p.advance(3000); p.flush();
+  assert.equal(plays, 1);
+});
+
+test('Play from the car reaches the video when YouTube\'s own handler does nothing, and a Pause after it counts', () => {
+  for (const pause of [false, true]) {
+    const p = playerPage({ paused: true });
+    p.flush();
+    let plays = 0; p.video.paused = true; p.video.play = () => { plays++; p.video.paused = false; return Promise.resolve(); };
+    p.window.__aay.H.play = () => {};
+    p.window.__aay.cmd('play', 'user');
+    if (pause) p.window.__aay.cmd('pause');
+    p.advance(3000); p.flush();
+    assert.equal(plays, pause ? 0 : 1);
+  }
+});
