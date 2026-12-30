@@ -1295,6 +1295,12 @@ object WebHost {
         syncWebAudioMode(pipEntering = on)
     }
 
+    /** The window gets another size: see [FirstPicture]. */
+    fun waitForFirstPicture(root: View) {
+        web?.takeIf { it.isAttachedToWindow && it.isShown && it.rootView === root && fullscreenView.value == null }
+            ?.let { FirstPicture.waitFor(root, it) }
+    }
+
     /** Android begins to shrink the app: the controls over the video go now, not after the move. */
     fun leavingToPip() = js("window.__aay&&window.__aay.leaving&&window.__aay.leaving()")
 

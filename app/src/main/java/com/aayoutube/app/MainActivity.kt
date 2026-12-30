@@ -303,6 +303,7 @@ class MainActivity : ComponentActivity() {
             WebHost.setHold(false)
         }
         WebHost.pip(isInPictureInPictureMode)
+        WebHost.waitForFirstPicture(window.decorView)
         WebHost.refreshBackgroundQuality()
     }
 }
