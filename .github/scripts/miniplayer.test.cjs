@@ -1729,7 +1729,7 @@ test('Auto retains adaptive quality under thermal and mini or PiP ceilings', () 
   assert.deepEqual(p.qualityCalls.at(-1), ['tiny', 'hd1080']);
 });
 
-test('Auto ends in the car at what its screen can show, and nowhere else', () => {
+test('Auto ends in the car at what its screen can show', () => {
   const inCar = (width, height, cfg) => {
     const p = playerPage({ quality: true, noVideo: true, car: true, cfg: { preferredQuality: 'auto', ...cfg } });
     p.window.innerWidth = width; p.window.innerHeight = height;
