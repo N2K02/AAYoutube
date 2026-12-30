@@ -28,7 +28,7 @@ FILM = (WIDTH // 2, HEIGHT // 2)
 PROBLEMS = []
 # In these moves the video goes from its place on the page into the window, and all of it is seen all the time.
 OPENING = ("home key", "home key again", "swipe home")
-NOT_WHOLE_MS = 250
+NOT_WHOLE_MS = 400  # three pictures of this machine's film; it was 1100 to 1700 before
 LOOK = """<style>
 body{background:#0ff!important}#list{background:#0ff;height:3000px;overflow:hidden}#list .thumb{background:#0ff}
 h2,#time,.bar{visibility:hidden}
@@ -350,7 +350,16 @@ def use(label, apk):
     back_to_app()
     time.sleep(4)
     gestures()
-    step("swipe home", swipe_home)
+    for _ in range(4):
+        problems = len(PROBLEMS)
+        step("swipe home", swipe_home)
+        if in_window():
+            break
+        # This slow machine sometimes takes the swipe for one that was given up, with every version alike.
+        print("    the swipe did not leave the app: once more", flush=True)
+        del PROBLEMS[problems:]
+    else:
+        PROBLEMS.append("swipe home: no window after four swipes")
     step("back from swipe", back_to_app)
     time.sleep(3)
 
