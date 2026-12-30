@@ -440,6 +440,7 @@ GROUPS = {
     "call": [nothing, go_home, unseen_screen_off],
     "others": [nothing, go_home, unseen_screen_off],
     "icon": [],
+    "car": [],
     "ends": [],
     "floating": [nothing, floating, floating_screen_off, floating_back],
 }
@@ -575,6 +576,70 @@ def behind_another_app():
     shell("am start -W -a android.settings.SETTINGS")
 
 
+def focus_times():
+    """Who had Android's audio focus and when, as [seconds, taken or given back, client]: its own history of today."""
+    times = []
+    for line in shell("dumpsys audio", check=False).splitlines():
+        found = re.search(r"(\d\d):(\d\d):(\d\d):(\d\d\d) (requestAudioFocus|abandonAudioFocus)\(\) from uid/pid.*? clientId=(\S+)", line)
+        if found:
+            h, m, sec, ms = (int(x) for x in found.groups()[:4])
+            times.append((h * 3600 + m * 60 + sec + ms / 1000, found[5].startswith("request"), found[6]))
+    return times
+
+
+def free_stretches(since):
+    """Milliseconds in which nobody had the focus, once it was taken: Android Auto lets go of the car's speakers then."""
+    holder, free_at, free = None, None, []
+    for at, taken, client in focus_times():
+        if taken:
+            if free_at is not None and free_at >= since:
+                free.append(round((at - free_at) * 1000))
+            holder, free_at = client, None
+        elif client == holder:
+            holder, free_at = None, at
+    return free
+
+
+def today():
+    h, m, sec = shell("date +%H:%M:%S").strip().split(":")
+    return int(h) * 3600 + int(m) * 60 + int(sec)
+
+
+def car(label):
+    """On the car's screen, one video follows another: the sound begins once, and the focus is never free before it."""
+    result = {}
+    begin("&left=95")
+    to_the_other_screen()
+    for title, act in (("next video by itself", None), ("Next", lambda: key("MEDIA_NEXT"))):
+        shell(f"logcat -c; log -t CHECK 'step {title}'", check=False)
+        since, recording = today(), Recording()
+        if act:
+            time.sleep(4)
+            act()
+            time.sleep(20)
+        else:
+            deadline = time.time() + 120
+            while "[standin] ended" not in shell("logcat -d -s AAYouTube-JS", check=False) and time.time() < deadline:
+                time.sleep(1)
+            time.sleep(20)
+        gaps, free = recording.gaps(), free_stretches(since)
+        log = shell("logcat -d | grep AAYouTube-", check=False)
+        print("\n".join(line[:200] for line in log.splitlines() if re.search(r"Between videos|video ended|Next video|play event|Navigation cleared|unexpected|FOCUS|paused event", line)))
+        print(shell("dumpsys audio | grep -E 'requestAudioFocus|abandonAudioFocus' | tail -12", check=False))
+        cuts = None if gaps is None else [g for g in gaps if g[1] >= SMOOTH_MS]
+        result[title] = gaps
+        print(f"  {label:8} car: {title:24} silences {cuts}, focus free for {free} ms", flush=True)
+        if label != "after":
+            continue
+        if cuts is None or len(cuts) > 1:
+            PROBLEMS.append(f"car, {title}: the sound begins more than once")
+        if any(ms > 400 for ms in free):
+            PROBLEMS.append(f"car, {title}: nobody had the focus for {max(free)} ms")
+        if "Between videos: handed over" not in log:
+            PROBLEMS.append(f"car, {title}: the focus was not handed over")
+    return result
+
+
 def ends(label):
     """A video plays to its end with the screen off: the next one comes, or nothing does."""
     result = {}
@@ -632,10 +697,10 @@ def use(label, apk):
     for name, steps in GROUPS.items():
         if os.environ.get("SOUND") in GROUPS and os.environ["SOUND"] != name:
             continue
-        if name in ("display", "moves"):
+        if name in ("display", "moves", "car"):
             SCREEN[:] = [second_display()]
-        if name == "ends":
-            result.update(ends(label))
+        if name in ("ends", "car"):
+            result.update((ends if name == "ends" else car)(label))
             continue
         begin(autoPip=name in ("floating", "fast"))
         for step in steps:

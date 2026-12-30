@@ -1,0 +1,43 @@
+package com.aayoutube.app
+
+import java.io.File
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** In the car the sound begins once with every video: the focus is never free in between. */
+class CarFocusTest {
+    private fun read(name: String) = listOf(File("src/main/java/com/aayoutube/app/$name"),
+        File("app/src/main/java/com/aayoutube/app/$name")).first { it.isFile }.readText()
+
+    @Test fun onlyInTheCarAndOnlyForAVideoThatFollows() {
+        assertTrue(CarFocusPolicy.bridges(inCar = true, userPaused = false, held = false))
+        assertFalse("other apps go on as before on the phone", CarFocusPolicy.bridges(false, false, false))
+        assertFalse(CarFocusPolicy.bridges(true, userPaused = true, held = false))
+        assertFalse("another app has the sound", CarFocusPolicy.bridges(true, false, held = true))
+    }
+
+    @Test fun afterChromiumHasLetGoAndLongBeforeTheNextOneIsHeard() {
+        assertTrue(CarFocusPolicy.AFTER_MS in 30L..200L)
+        assertTrue("a slow network", CarFocusPolicy.LIMIT_MS >= 10_000L)
+        assertTrue("not for good", CarFocusPolicy.LIMIT_MS <= 30_000L)
+    }
+
+    @Test fun bothWaysToTheNextVideoAreCovered() {
+        val web = read("WebHost.kt")
+        val byItself = web.substringAfter("NextVideoPolicy.begins(previous, incoming, goesOnHere())").substringBefore("\n        }")
+        assertTrue(byItself.contains("keepCarSound()"))
+        val pressed = web.substringAfter("PlaybackRoutePolicy.shouldClearPrevious(route, incomingId, previous.id)").substringBefore("val cleared = Snap(")
+        assertTrue("Next opens a page: the old one was still playing", pressed.contains("previous.playing) keepCarSound()"))
+        assertTrue(web.contains("if (incoming.userPaused) carFocus.release("))
+        assertTrue(web.substringAfter("fun release(preserveCarOwners").contains("carFocus.release("))
+    }
+
+    @Test fun chromiumTakesItWithoutAMomentOfNobody() {
+        val focus = read("CarFocus.kt")
+        val ask = focus.substringAfter("private fun ask() {").substringBefore("\n    }")
+        assertTrue("never from a video that plays", ask.indexOf("if (plays()) return") in 0 until ask.indexOf("requestAudioFocus"))
+        assertTrue(ask.contains("AUDIOFOCUS_LOSS) release("))
+        assertFalse("a play that is only reported has no focus yet", read("WebHost.kt").contains("carFocus.release(\"it plays"))
+    }
+}
