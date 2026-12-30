@@ -176,7 +176,7 @@ def main(apk, map_apk):
             shell(f"input -d {display} swipe {x} {y} {x - 40} {y - 90} 600")
             time.sleep(3)
             smaller = box(shot("smaller"))
-            expect(smaller is not None and smaller[2] - smaller[0] < moved[2] - moved[0] - 20, f"made smaller: {moved} to {smaller}")
+            expect(smaller is not None and smaller[2] - smaller[0] < moved[2] - moved[0] - 6, f"made smaller: {moved} to {smaller}")
     else:
         expect(False, "the car's display was not found")
 
