@@ -1123,6 +1123,7 @@ fun FeaturesPage() {
             Toggle("Hide Shorts", "Removes Shorts shelves; Shorts links open as normal videos.", f.hideShorts) { s, v -> s.copy(hideShorts = v) }
             Toggle("Hide promos", "Removes banners that ask you to install or upgrade.", f.hidePromos) { s, v -> s.copy(hidePromos = v) }
             Toggle("Background play", "The sound goes on when you leave the app or turn the screen off. The unseen video is not decoded, which saves battery, and the picture is back when you return.", f.backgroundPlay) { s, v -> s.copy(backgroundPlay = v) }
+            Toggle("Song mode", "In the background and in music mode in the car, the same video loads its smallest picture and the same sound. It uses much less data, and the picture is back when you look.", f.songMode, enabled = f.backgroundPlay) { s, v -> s.copy(songMode = v) }
             Choice("Video quality", "Used for every video. A quality picked in YouTube's menu is saved here.",
                 VideoQualityPolicy.choices, f.preferredQuality, VideoQualityPolicy::label) { v ->
                 Features.update { it.copy(preferredQuality = v) }

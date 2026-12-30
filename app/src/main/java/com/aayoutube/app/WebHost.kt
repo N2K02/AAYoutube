@@ -75,7 +75,7 @@ object WebHost {
     internal val rendererGeneration: Int get() = webGeneration
     private var scriptHandler: ScriptHandler? = null
     /** What the installed script tells the next page: in the car, and music mode there. */
-    private var scriptPlace = false to false
+    private var scriptPlace = Triple(false, false, false)
     private var link: Messenger? = null
     private var linkEpoch = -1
     private var frozen = false
@@ -566,7 +566,7 @@ object WebHost {
         val source = jsSource ?: run {
             fun asset(name: String) = app.assets.open(name).bufferedReader().use { it.readText() }
             // Experimental builds also log what YouTube's page does while nobody sees it.
-            (if (BuildConfig.DEBUG) asset("page-meter.js") else "") + asset("aay.js")
+            asset("cover.js") + (if (BuildConfig.DEBUG) asset("page-meter.js") else "") + asset("aay.js")
         }.also { jsSource = it }
         registerThermalWatch()
         val cfg = Features.current.toJson().put("decodeCaps", DecoderCapabilities.json())
@@ -578,10 +578,11 @@ object WebHost {
             JSONObject.quote(bridgeToken) + ";window.__AAY_CFG=" + cfg +
             ";window.__AAY_CAR=" + (carDisplay || carShown) +
             ";window.__AAY_AUDIO_ONLY=" + carAudioRetained.value +
+            ";window.__AAY_UNSEEN=" + backgroundWebAudio() +
             ";window.__AAY_QUIET_UNTIL=" + handover.until + ";\n" + source
     }
 
-    private fun scriptPlace() = (carDisplay || carShown) to carAudioRetained.value
+    private fun scriptPlace() = Triple(carDisplay || carShown, carAudioRetained.value, backgroundWebAudio())
 
     private fun installScript(w: WebView) {
         runCatching { scriptHandler?.remove() }

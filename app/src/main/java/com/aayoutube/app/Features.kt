@@ -34,6 +34,8 @@ data class FeatureFlags(
     val hideShorts: Boolean = true,
     val hidePromos: Boolean = true,
     val backgroundPlay: Boolean = true,
+    /** Nobody sees the picture in the background or in the car's music mode, so it is loaded in 144p there. */
+    val songMode: Boolean = true,
     /** 720p initially; manual quality picks become the default for subsequent videos. */
     val preferredQuality: String = "hd720",
     /** Quality on mobile data; empty follows [preferredQuality] until one is picked there. */
@@ -79,6 +81,7 @@ data class FeatureFlags(
         .put("hideShorts", hideShorts)
         .put("hidePromos", hidePromos)
         .put("backgroundPlay", backgroundPlay)
+        .put("songMode", songMode)
         .put("preferredQuality", preferredQuality)
         .put("autoContinue", autoContinue)
         .put("sponsorBlock", sponsorBlock)
@@ -128,6 +131,7 @@ object Features {
             hideShorts = prefs.getBoolean("hideShorts", d.hideShorts),
             hidePromos = prefs.getBoolean("hidePromos", d.hidePromos),
             backgroundPlay = prefs.getBoolean("backgroundPlay", d.backgroundPlay),
+            songMode = prefs.getBoolean("songMode", d.songMode),
             preferredQuality = VideoQualityPolicy.normalize(prefs.getString("preferredQuality", d.preferredQuality)),
             mobileQuality = VideoQualityPolicy.optional(prefs.getString("mobileQuality", d.mobileQuality)),
             autoPip = prefs.getBoolean("autoPip", d.autoPip),
@@ -174,6 +178,7 @@ object Features {
             .putBoolean("hideShorts", n.hideShorts)
             .putBoolean("hidePromos", n.hidePromos)
             .putBoolean("backgroundPlay", n.backgroundPlay)
+            .putBoolean("songMode", n.songMode)
             .putString("preferredQuality", n.preferredQuality)
             .putString("mobileQuality", n.mobileQuality)
             .putBoolean("autoPip", n.autoPip)

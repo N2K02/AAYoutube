@@ -205,7 +205,13 @@
       return r;
     };
   } catch (e) {}
-  if (!BROWSE) writeYouTubeQuality(CFG.preferredQuality || 'hd720');
+  /* Song mode (below) also counts for a page that starts with nobody looking: its first video starts small. */
+  var LIGHT_TIERS = ['tiny', 'small', 'medium'];
+  var lightFloor = 0;
+  try { lightFloor = Math.max(0, Math.min(2, parseInt(localStorage.getItem('aay-song-tier') || '0', 10) || 0)); } catch (e) {}
+  function songModeOn() { return !BROWSE && CFG.songMode !== false && CFG.backgroundPlay !== false; }
+  var startsUnseen = !!(window.__AAY_UNSEEN || window.__AAY_AUDIO_ONLY) && !window.__AAY_CAR;
+  if (!BROWSE) writeYouTubeQuality(songModeOn() && startsUnseen ? LIGHT_TIERS[lightFloor] : CFG.preferredQuality || 'hd720');
   // The secondary browse WebView is never allowed competing audible playback.
   if (BROWSE) {
     try {
@@ -543,7 +549,7 @@
   // These answer 'ok' or, in a few words for the log, why not.
   A.unseenReady = function () {
     var v = getVideo();
-    var no = !A.isBg || !unseen ? 'seen' : !v ? 'no video' : v.ended ? 'ended' :
+    var no = !A.isBg || !unseen ? 'seen' : lightPending(v) ? 'song mode comes first' : !v ? 'no video' : v.ended ? 'ended' :
       v.paused ? 'paused' : v.readyState < 3 ? 'loading' : isAd() ? 'ad' : streamJustStarted(v) ? 'just started' :
       useless && useless === qualityVideoId() ? 'decoded anyway' : '';
     if (no) return no;
@@ -774,6 +780,7 @@
     }
   }, true);
   function noteManualPause() {
+    stopCover('pause');
     AUTO = false; // cancel autoplay still pending during YouTube page load
     selectedWatch.at = 0; // user Pause cancels pending playlist autoplay
     PAUSED = true;
@@ -1638,6 +1645,13 @@
       prev: !!H.previoustrack,
       qualityReloadMs: qualityReloadRemaining(v)
     };
+    // The player loads another quality, but its sound goes on from the copy: nothing has stopped.
+    var heardAt = window.__aayCover ? window.__aayCover.heardAt() : null;
+    if (heardAt !== null) {
+      state.playing = true;
+      state.userPaused = state.ended = state.buffering = false;
+      state.pos = heardAt;
+    }
     var json = JSON.stringify(state), sentAt = Date.now();
     lastSent = state;
     // An unchanged state (paused, buffering, ended) is not sent again across the bridge
@@ -1806,6 +1820,7 @@
   var PAUSED = /[?&]aay=paused/.test(location.search);
   function enforceExplicitPause(v) {
     if (!v) return;
+    stopCover('pause');
     bgWatch.explicitPause = true;
     bgWatch.wanted = false;
     allowPause = true; // bypass background pause interception
@@ -2102,6 +2117,7 @@
   var MEDIA_SETTLE_MS = 2500;
   A.mediaHold = function (on, giveUp) {
     if (on) {
+      stopCover('another app has the sound');
       // Another app (or call) owns audio now. Stop audible playback even when
       // Chromium missed audio focus loss; preserve intent for a later resume.
       var v = getVideo();
@@ -2412,7 +2428,7 @@
       updateCenterTransport(v);
       // Background audio still needs player bindings and quality recovery,
       // but visual DOM work is unnecessary when the phone is hidden.
-      if (v && !BROWSE && (!A.audioOnly || A.backgroundAudioMode) && A.applyQuality) A.applyQuality();
+      if (v && !BROWSE && (!A.audioOnly || A.backgroundAudioMode || lightWanted()) && A.applyQuality) A.applyQuality();
       // Hidden phone, or an audio-only renderer in no window: no visual DOM work.
       if ((A.isBg || A.audioOnly) && !A.inPip && !A.isCar) return;
       // Playback and ad handling stay responsive. Heavier noncritical UI
@@ -2452,6 +2468,7 @@
   var pageObserver = null, pageObserved = false, hiddenTickTimer = 0;
   function pageHidden() { return (A.isBg || A.audioOnly) && !A.inPip && !A.isCar; }
   function refreshPageObserver() {
+    seenChanged();
     if (!pageObserver || !document.documentElement) return;
     var hidden = pageHidden();
     markUnseen(hidden && A.isBg);
@@ -2812,6 +2829,7 @@
   }
   A.cmd = function (c, arg) {
     restEnds('command');
+    if (c !== 'play') stopCover(c);
     var v = getVideo();
     try {
       switch (c) {
@@ -3457,6 +3475,102 @@
     if (!v || !isFinite(v.duration)) return false; // never on live streams
     return true;
   }
+  /* ---------- Song mode ----------
+   * In the background and in the car's music mode nobody sees the picture, yet it is about five sixths of what is
+   * loaded at 720p. YouTube gives everybody the sound alone only with Premium, and the separate song of a music
+   * video has another length. So the same video plays on with its smallest picture: same sound, same place,
+   * same queue and lyrics. Once somebody looks again, the usual picture is back. cover.js carries the
+   * sound over both changes. If that is not possible, nothing changes until the next video. */
+  var LIGHT_AFTER_MS = 20000, LIGHT_SCREEN_OFF_MS = 4000, LIGHT_LEAST_S = 60, LIGHT_RETRY_MS = 30000;
+  var light = { since: startsUnseen ? 1 : 0, screenOff: false, timer: 0, stored: startsUnseen && songModeOn(), key: '',
+    fails: 0, retryAt: 0, why: '' };
+  // Short looks at another app are not worth loading the video twice; with the screen off nobody comes back so soon.
+  function lightDelay() { return light.screenOff && !carSound() ? LIGHT_SCREEN_OFF_MS : LIGHT_AFTER_MS; }
+  function lightWanted() {
+    if (!songModeOn() || !light.since || !pageHidden() || Date.now() - light.since < lightDelay() || isAd()) return false;
+    var v = getVideo();
+    return !(v && v.duration === Infinity); // a live stream
+  }
+  function isLight() { return !!light.key && qualityApply.key === light.key && light.key.indexOf(qualityVideoId() + ':') === 0; }
+  function stopCover(why, stay) { if (window.__aayCover && window.__aayCover.busy) window.__aayCover.stop(why, stay); }
+  function seenChanged() {
+    if (BROWSE) return;
+    var hidden = pageHidden();
+    if (hidden === !!light.since) return;
+    light.since = hidden ? Date.now() : 0;
+    lightTimer();
+    if (!hidden) { lightStore(); applyPreferredQuality(); }
+  }
+  function lightTimer() {
+    clearTimeout(light.timer);
+    if (light.since && songModeOn())
+      light.timer = later(function () { lightStore(); applyPreferredQuality(); }, Math.max(0, light.since + lightDelay() - Date.now()) + 50);
+  }
+  // YouTube reads the quality of its next video from here, so that one starts small, or big again, by itself.
+  function lightStore() {
+    var on = lightWanted();
+    if (on === light.stored) return;
+    light.stored = on;
+    writeYouTubeQuality(on ? LIGHT_TIERS[lightFloor] : CFG.preferredQuality || 'hd720');
+  }
+  /** Hiding the page from the browser costs a tenth of a second of sound, and a new stream would need it twice. */
+  function lightPending(v) {
+    var cover = window.__aayCover;
+    if (!cover || !songModeOn() || !light.screenOff || !light.since || light.fails >= 2) return false;
+    if (cover.busy) return true;
+    if (isLight() || !v || v.paused || v.duration - v.currentTime < LIGHT_LEAST_S || Date.now() < light.retryAt) return false;
+    return Date.now() - light.since < LIGHT_SCREEN_OFF_MS + 20000 && /^(|little loaded)$/.test(cover.ready(v));
+  }
+  function soundFormat() {
+    var p = ytPlayer();
+    try { return (String(p.getStatsForNerds().codecs || '').split('/')[1] || '').trim(); } catch (e) { return ''; }
+  }
+  // YouTube's small sounds: AAC and Opus below 100 kbit/s.
+  function lowSound(format) { return /\((139|249|250|599|600)\)/.test(format); }
+  /** Answers whether the change is made or on its way; false: not now, it waits like every other change. */
+  function changeCovered(key, chosen) {
+    var cover = window.__aayCover, v = getVideo(), p = ytPlayer(), id = qualityVideoId(), small = lightWanted();
+    if (!cover || light.fails >= 2 || navigator.onLine === false) return false;
+    if (cover.busy) return true;
+    if (Date.now() < light.retryAt) return false;
+    if (small && !(v.duration - v.currentTime >= LIGHT_LEAST_S)) return false;
+    var actual = '', sound = soundFormat();
+    try { actual = p.getPlaybackQuality(); } catch (e) {}
+    if (small && qualityHeight[actual] <= qualityHeight[chosen]) {
+      qualityApply.player = p;
+      qualityApply.key = qualityApply.last = light.key = key; // it started like this
+      return true;
+    }
+    var why = cover.start(getVideo, function () { applyPreferredQuality(true); }, function (how) {
+      if (how === 'covering') light.fails++;
+      if (how === 'loading') light.retryAt = Date.now() + LIGHT_RETRY_MS;
+      schedReport(0);
+      if (small && how === 'done') later(function () {
+        var now = soundFormat();
+        console.log('[aay] song mode: ' + (actual || '?') + ' to ' + chosen + ', sound ' + (sound || '?') + ' to ' + (now || '?'));
+        // The picture may go, the sound may not: take the next size, which comes with the better sound.
+        if (id !== qualityVideoId() || !lowSound(now) || lowSound(sound) || !sound || lightFloor >= LIGHT_TIERS.length - 1) return;
+        lightFloor++;
+        try { localStorage.setItem('aay-song-tier', String(lightFloor)); } catch (e) {}
+        light.stored = null;
+        lightStore();
+        applyPreferredQuality();
+      }, 1500);
+      later(applyPreferredQuality, 300); // somebody may have looked meanwhile
+    }, function () { return qualityVideoId() === id && !isAd(); });
+    if (why !== light.why) console.log('[aay] song mode ' + (small ? 'begins' : 'ends') + ': ' + (why || actual + ' to ' + chosen));
+    light.why = why;
+    return !why;
+  }
+  // A jump the user makes on the page counts more than the place of the copy.
+  var touchedAt = 0;
+  ['pointerdown', 'pointerup'].forEach(function (type) {
+    window.addEventListener(type, function (e) { if (e.isTrusted !== false) touchedAt = Date.now(); }, true);
+  });
+  window.addEventListener('seeking', function (e) {
+    if (e.target === getVideo() && Date.now() - touchedAt < 1500) stopCover('the user jumps', true);
+  }, true);
+
   /* PiP and the mini player are small windows: above 1080p both turned black
    * (720p rendered fine). Like the YouTube app, cap them at 720p. */
   var PIP_MAX_QUALITY = 'hd720';
@@ -3612,6 +3726,7 @@
     return '';
   }
   function desiredQuality() {
+    if (lightWanted()) return LIGHT_TIERS[lightFloor];
     if (bgSaverActive()) return BG_SAVER_QUALITY;
     var q = capForDevice(savedQuality());
     var car = savedQuality() === 'auto' ? carCeiling() : '';
@@ -3661,12 +3776,13 @@
     if (!p) return;
     // Preserve the already buffered stream while the renderer is detached. Only a video that was
     // asked nothing yet gets the limit of Auto, as it loads.
-    if (carSound() && (savedQuality() !== 'auto' || qualityApply.last.indexOf(qualityVideoId() + ':') === 0)) return;
+    var small = lightWanted(), wasSmall = isLight();
+    if (carSound() && !small && !wasSmall && (savedQuality() !== 'auto' || qualityApply.last.indexOf(qualityVideoId() + ':') === 0)) return;
     var chosen = availableQuality(p, desiredQuality());
     // Each video uses its highest available tier at or below the saved
     // maximum. Only Auto is adaptive, including under temporary device/PiP
     // ceilings. A lower-res video must never change the persisted maximum.
-    var adaptive = savedQuality() === 'auto' && !bgSaverActive();
+    var adaptive = savedQuality() === 'auto' && !bgSaverActive() && !small;
     var low = adaptive ? 'tiny' : chosen;
     var high = adaptive ? (chosen === 'auto' ? 'highres' : chosen) : chosen;
     var qualityId = qualityVideoId();
@@ -3674,6 +3790,7 @@
     if (qualityApply.player === p && qualityApply.key === key) return;
     var activeVideo = getVideo();
     if (now !== true && heard(activeVideo, qualityId) && !blackInSmallWindow(p)) {
+      if ((small || wasSmall) && changeCovered(key, chosen)) return;
       if (qualityWaits !== key) console.log('[aay] quality ' + chosen + ' waits for a pause or the next video');
       qualityWaits = key;
       return;
@@ -3696,6 +3813,7 @@
       qualityApply.player = p;
       qualityApply.key = key;
       qualityApply.at = Date.now();
+      if (small) light.key = key;
       var appliedAt = qualityApply.at;
       // Record actual vs requested quality for diagnosis, without forcing more
       // source changes when the server/device cannot serve the requested tier.
@@ -3924,6 +4042,7 @@
     } else if (!A.isBg) {
       bgSaver.since = 0;
     }
+    if (light.screenOff !== !!screenOff) { light.screenOff = !!screenOff; lightTimer(); }
     applyPreferredQuality();
     refreshPageObserver();
     // Catch up with the DOM once when returning to the foreground.

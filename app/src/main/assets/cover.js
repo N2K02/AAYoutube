@@ -276,7 +276,7 @@
     guarded(function () { pause.call(was.audio); was.audio.removeAttribute('src'); was.audio.load(); });
     guarded(function () { URL.revokeObjectURL(was.url); });
     log(why);
-    guarded(function () { was.done(was.phase === 'done'); });
+    guarded(function () { was.done(was.phase); });
   }
 
   /** The player's element can be replaced by a new one meanwhile, which must not be heard either. */
@@ -304,6 +304,7 @@
   function tick() {
     var now = performance.now(), v = c.player(), a = c.audio;
     if (now - c.began > LONGEST_MS) return drop('took too long');
+    if (!c.same()) return drop('another video');
     if (c.phase === 'loading') {
       if (now - c.began > READY_MS) return drop('the copy was not ready, nothing changed');
       if (v !== c.first || v.paused || v.seeking || v.ended) return drop('the player moved, nothing changed');
@@ -326,6 +327,7 @@
     if (a.paused) return drop('stopped with the player'); // another app took the sound, from both
     var left = ahead(a, a.buffered);
     if (v) hold(v, 0);
+    if (c.shield.rate !== c.speed && c.shield.rate > 0) { c.speed = c.shield.rate; rate.set.call(a, c.speed); c.meeting = null; }
     if (left < 0.3) {
       if (v && Math.abs(v.currentTime - a.currentTime) > 0.5) v.currentTime = a.currentTime;
       return drop('no more sound, the player goes on alone');
@@ -372,12 +374,14 @@
       if (ahead(v, v.buffered) < NEED_S) return 'little loaded';
       return '';
     },
-    /** Plays the copy, then calls [change], which makes the player load another stream. [done] hears how it ended. */
-    start: function (player, change, done) {
+    /** Plays the copy, then calls [change], which makes the player load another stream. [done] hears how it ended:
+     *  'done', 'covering' if the change was made but not hidden to its end, or 'loading' if nothing changed.
+     *  [same] says whether it is still the same video. */
+    start: function (player, change, done, same) {
       var v = player(), why = this.ready(v);
       if (why) return why;
       var units = tapeOf(v).playable(), source = new MS(), audio = document.createElement('audio');
-      c = { player: player, first: v, change: change, done: done || function () {}, audio: audio, phase: 'loading',
+      c = { player: player, first: v, change: change, done: done || function () {}, same: same || function () { return true; }, audio: audio, phase: 'loading',
         began: performance.now(), speed: rate.get.call(v), url: createUrl.call(URL, source) };
       var mine = c;
       audio.preservesPitch = true;
@@ -411,11 +415,12 @@
       mine.timer = setInterval(function () { try { tick(); } catch (e) { drop('failed: ' + e); } }, 25);
       return '';
     },
-    /** The user, the app or another app acts: the player alone counts, at once. */
-    stop: function (why) {
+    /** The user, the app or another app acts: the player alone counts, at once, and from where the sound was
+     *  unless it has a new place already ([stay]). */
+    stop: function (why, stay) {
       if (!c) return;
       var v = c.player(), at = c.audio.currentTime;
-      if (c.phase === 'covering' && v && !v.seeking && Math.abs(v.currentTime - at) > 0.5) v.currentTime = at;
+      if (!stay && c.phase === 'covering' && v && c.same() && !v.seeking && Math.abs(v.currentTime - at) > 0.5) v.currentTime = at;
       drop(why);
     },
     /** Where the sound is that is heard, in seconds, while the player loads; null otherwise. */
