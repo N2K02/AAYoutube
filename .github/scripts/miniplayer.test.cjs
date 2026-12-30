@@ -3550,6 +3550,28 @@ test('after an end the app goes on only when YouTube should have and did not', (
   assert.equal(b.following('two'), false);
 });
 
+test('Next fades the old song out before it goes, and the next one is as loud as before', () => {
+  const p = playerPage({});
+  p.video.volume = 0.8;
+  p.flush();
+  p.video.muted = false;
+  p.window.__aay.hush();
+  p.flush();
+  assert.ok(p.video.volume > 0 && p.video.volume < 0.001, 'unheard, but not muted: the buffer goes on being filled');
+  assert.equal(p.video.muted, false);
+  assert.equal(p.video.paused, false);
+  assert.equal(p.emitWindow('volumechange', { target: p.video }), false, 'YouTube does not take it for a volume that was chosen');
+  p.emitWindow('emptied', { target: p.video });
+  assert.equal(p.video.volume, 0.8);
+  p.window.__aay.hush();
+  p.advance(5000);
+  p.flush();
+  assert.equal(p.video.volume, 0.8, 'the page did not load: this one is heard again');
+  p.window.__aay.cmd('pause');
+  p.window.__aay.hush();
+  assert.equal(p.video.volume, 0.8, 'nothing to fade in a paused video');
+});
+
 /* ---------- Song mode ---------- */
 // cover.js for these tests: says whether it can start, and lets the test end the change.
 function fakeCover(why = '') {

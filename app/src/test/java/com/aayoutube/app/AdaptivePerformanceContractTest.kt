@@ -148,9 +148,10 @@ class AdaptivePerformanceContractTest {
 
     @Test fun oneAudibleEngineAndNoNativeAudioFocusRequests() {
         // Chromium's media session owns audio focus for the single audible player; the app never
-        // requests focus itself (no duplicate requests on mode or quality changes).
+        // requests focus itself (no duplicate requests on mode or quality changes). One exception:
+        // between two videos in the car, when Chromium has given it up. See CarFocusTest.
         val dir = listOf(File("src/main/java/com/aayoutube/app"), File("app/src/main/java/com/aayoutube/app")).first { it.isDirectory }
-        dir.listFiles()!!.filter { it.extension == "kt" }.forEach { f ->
+        dir.listFiles()!!.filter { it.extension == "kt" && it.name != "CarFocus.kt" }.forEach { f ->
             val t = f.readText()
             assertFalse(f.name, t.contains("requestAudioFocus("))
             assertFalse(f.name, t.contains("AudioFocusRequest.Builder"))

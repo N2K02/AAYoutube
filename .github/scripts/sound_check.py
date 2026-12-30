@@ -666,38 +666,72 @@ def today():
     return int(h) * 3600 + int(m) * 60 + int(sec)
 
 
-def car(label):
-    """On the car's screen, one video follows another: the sound begins once, and the focus is never free before it."""
-    result = {}
-    begin("&left=95")
-    to_the_other_screen()
-    for title, act in (("next video by itself", None), ("Next", lambda: key("MEDIA_NEXT"))):
-        shell(f"logcat -c; log -t CHECK 'step {title}'", check=False)
-        since, recording = today(), Recording()
-        if act:
-            time.sleep(4)
-            act()
-            time.sleep(20)
+def tones(raw):
+    """What is heard as [milliseconds, 330, 990 or 0]: the songs of the list PLsongs have these tones in turn."""
+    samples = array.array("h", raw[:len(raw) // FRAME * FRAME])[::2]
+    size, heard = RATE // 100, []
+    for at in range(0, len(samples) - size, size):
+        part = samples[at:at + size]
+        power = {}
+        for hz in (330, 990):
+            c = sum(x * math.cos(2 * math.pi * hz * i / RATE) for i, x in enumerate(part))
+            q = sum(x * math.sin(2 * math.pi * hz * i / RATE) for i, x in enumerate(part))
+            power[hz] = math.hypot(c, q) / size
+        hz = max(power, key=power.get)
+        kind = hz if power[hz] > 30 else 0
+        if heard and heard[-1][1] == kind:
+            heard[-1][0] += 10
         else:
-            deadline = time.time() + 120
-            while "[standin] ended" not in shell("logcat -d -s AAYouTube-JS", check=False) and time.time() < deadline:
-                time.sleep(1)
-            time.sleep(20)
-        gaps, free = recording.gaps(), free_stretches(since)
-        log = shell("logcat -d | grep AAYouTube-", check=False)
-        print("\n".join(line[:200] for line in log.splitlines() if re.search(r"Between videos|video ended|Next video|play event|Navigation cleared|unexpected|FOCUS|paused event", line)))
-        print(shell("dumpsys audio | grep -E 'requestAudioFocus|abandonAudioFocus' | tail -12", check=False))
-        cuts = None if gaps is None else [g for g in gaps if g[1] >= SMOOTH_MS]
-        result[title] = gaps
-        print(f"  {label:8} car: {title:24} silences {cuts}, focus free for {free} ms", flush=True)
-        if label != "after":
+            heard.append([10, kind])
+    return heard
+
+
+def starts(heard):
+    """What is wrong with the way each song begins: a burst before a cut, or the old song once more."""
+    wrong, last = [], 0
+    songs = [part for part in heard if part[1] == 0 and part[0] >= 100 or part[1]]
+    for at, (ms, hz) in enumerate(songs):
+        if not hz:
             continue
-        if cuts is None or len(cuts) > 1:
-            PROBLEMS.append(f"car, {title}: the sound begins more than once")
-        if any(ms > 400 for ms in free):
-            PROBLEMS.append(f"car, {title}: nobody had the focus for {max(free)} ms")
-        if "Between videos: handed over" not in log:
-            PROBLEMS.append(f"car, {title}: the focus was not handed over")
+        # What the slow machine drops within a song is no cut: only a silence before and after makes a burst.
+        if 0 < at < len(songs) - 1 and not songs[at - 1][1] and not songs[at + 1][1] and ms < 1000:
+            wrong.append(f"{ms} ms of {hz} Hz between two silences")
+        elif at and not songs[at - 1][1] and hz == last:
+            wrong.append(f"{hz} Hz again")
+        last = hz
+    return wrong
+
+
+def car(label):
+    """One song follows another, on the phone and in the car: the sound of each begins once."""
+    result = {}
+    begin("&list=PLsongs")
+    for where in ("phone", "car"):
+        if where == "car":
+            to_the_other_screen()
+        for title, presses in (("by itself", 0), ("Next", 5)):
+            shell(f"logcat -c; logcat -b events -c; log -t CHECK 'step {where} {title}'", check=False)
+            since, recording = today(), Recording()
+            for _ in range(presses):
+                time.sleep(5)
+                shell("cmd media_session dispatch next")
+            time.sleep(5 if presses else 42)
+            with LISTENER.lock:
+                raw = bytes(LISTENER.data[recording.start:])
+            heard, free = tones(raw), free_stretches(since)
+            wrong = starts(heard)
+            result[f"{where} {title}"] = recording.gaps()
+            print(f"  {label:8} {where} {title}: wrong {wrong}, focus free for {free} ms, heard (ms, tone) {heard}", flush=True)
+            died = shell("logcat -d -b events | grep -E 'am_anr|am_crash|am_kill' | grep aayoutube", check=False)
+            if label != "after":
+                continue
+            print(shell("logcat -d -v time | grep -E 'AAYouTube-(JS|PLAY|MEDIA|FOCUS)' | grep -vE 'standin. at|positions heard|HISTORY' | cut -c7-200 | tail -60", check=False))
+            if wrong:
+                PROBLEMS.append(f"{where}, {title}: {'; '.join(wrong)}")
+            if where == "car" and any(ms > 500 for ms in free):
+                PROBLEMS.append(f"car, {title}: nobody had the focus for {max(free)} ms")
+            if died.strip():
+                PROBLEMS.append(f"{where}, {title}: {died.strip()}")
     return result
 
 

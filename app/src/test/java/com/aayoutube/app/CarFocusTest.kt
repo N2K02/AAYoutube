@@ -33,6 +33,11 @@ class CarFocusTest {
         assertTrue(web.substringAfter("fun release(preserveCarOwners").contains("carFocus.release("))
     }
 
+    @Test fun theOldSongFadesOutBeforeItsPageGoes() {
+        val open = read("WebHost.kt").substringAfter("private fun open(id: String, startSec: Long) {").substringBefore("\n    }")
+        assertTrue(open.indexOf("__aay.hush()") in 0 until open.indexOf("load(\"\$base/watch"))
+    }
+
     @Test fun chromiumTakesItWithoutAMomentOfNobody() {
         val focus = read("CarFocus.kt")
         val ask = focus.substringAfter("private fun ask() {").substringBefore("\n    }")

@@ -294,7 +294,7 @@ test('a new element of the player is as silent as the old one, from its first mo
   const old = p.video;
   p.elements.push(next); p.video = next;
   p.emit('loadstart', next);
-  assert.equal(next.volume_, 0);
+  assert.ok(next.volume_ > 0 && next.volume_ < 0.001, 'unheard, but not muted to the browser');
   assert.equal(next.volume, 1);
   assert.equal(old.volume_, 1, 'the old one gets its own back');
   await p.advance(4000);

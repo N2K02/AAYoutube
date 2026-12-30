@@ -185,11 +185,11 @@
   var prop = function (name) { return Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, name); };
   var volume = prop('volume'), rate = prop('playbackRate');
 
-  /* While the copy is heard the player's volume is 0, and its speed may differ for a moment to meet the copy.
+  /* While the copy is heard the player's volume is next to nothing, and its speed may differ for a moment to meet the copy.
    * YouTube and aay.js read what they set themselves, and get that afterwards. The player is not muted: Android's
    * sound belongs to the page as long as one of the two has it, so it is never given away and asked for again. */
   var calm = null; // giving back what was there is no news for YouTube either
-  function Shield(v, level) {
+  function Shield(v, quiet) {
     var s = this;
     this.v = v;
     this.volume = volume.get.call(v);
@@ -197,7 +197,7 @@
     Object.defineProperty(v, 'volume', { configurable: true, get: function () { return s.volume; }, set: function (x) { s.volume = x; } });
     Object.defineProperty(v, 'playbackRate', { configurable: true, get: function () { return s.rate; },
       set: function (x) { s.rate = x; if (!s.moving) rate.set.call(v, x); } });
-    if (level === 0) volume.set.call(v, 0);
+    if (quiet) volume.set.call(v, QUIET);
   }
   Shield.prototype.speed = function (x) { this.moving = true; rate.set.call(this.v, x); };
   Shield.prototype.steady = function () { this.moving = false; if (rate.get.call(this.v) !== this.rate) rate.set.call(this.v, this.rate); };
@@ -209,7 +209,11 @@
     if (rate.get.call(this.v) !== this.rate) rate.set.call(this.v, this.rate);
   };
 
-  var NEAR_S = 0.012, FADE_MS = 30, RISE_MS = 70, NUDGE_S = 0.4, SETTLE_MS = 150;
+  /* What was loud a moment ago is still in Android's buffer, and is heard once more when its element goes. So an
+   * element that fell silent plays on unheard for EMPTY_MS before it goes or loads something else. */
+  // Nobody hears QUIET. At 0 Chromium takes an element for muted, stops filling its sound and may give Android's away.
+  var QUIET = 0.0002;
+  var NEAR_S = 0.012, FADE_MS = 30, RISE_MS = 70, EMPTY_MS = 300, NUDGE_S = 0.4, SETTLE_MS = 150;
   /* Brings an element nobody hears to where the other one is: a jump if it is far, then a little faster or slower.
    * Both clocks are read in the same moment. Answers true once it is there twice in a row. */
   var losses = {};      // what a change of speed itself costs an element, learned from the last time
@@ -293,17 +297,20 @@
     c = null;
     clearInterval(was.timer);
     if (was.shield) was.shield.end();
-    guarded(function () { pause.call(was.audio); was.audio.removeAttribute('src'); was.audio.load(); });
-    guarded(function () { URL.revokeObjectURL(was.url); });
+    var end = function () {
+      guarded(function () { pause.call(was.audio); was.audio.removeAttribute('src'); was.audio.load(); });
+      guarded(function () { URL.revokeObjectURL(was.url); });
+    };
+    if (was.phase === 'done') setTimeout(end, EMPTY_MS); else end();
     log(why);
     guarded(function () { was.done(how && was.phase !== 'loading' ? how : was.phase); });
   }
 
   /** The player's element can be replaced by a new one meanwhile, which must not be heard either. */
-  function hold(v, level) {
+  function hold(v, quiet) {
     if (!v || c.shield && c.shield.v === v) return;
     if (c.shield) c.shield.end();
-    c.shield = new Shield(v, level);
+    c.shield = new Shield(v, quiet);
     c.meeting = null;
   }
 
@@ -314,8 +321,8 @@
     var step = function () {
       if (c !== mine) return;
       var t = performance.now() - began, down = (t - RISE_MS) / FADE_MS;
-      to(level * Math.min(1, t / FADE_MS));
-      from(level * (1 - Math.max(0, Math.min(1, down))));
+      to(level * Math.max(QUIET, Math.min(1, t / FADE_MS)));
+      from(level * Math.max(QUIET, 1 - Math.max(0, down)));
       if (down < 1) setTimeout(step, 8); else then();
     };
     step();
@@ -341,13 +348,14 @@
         c.changedAt = performance.now();
         c.src = v.currentSrc;
         log('heard, ' + Math.round(c.off * 1000) + ' ms apart, ' + Math.round(ahead(a, a.buffered)) + ' s of sound' + c.trace);
-        c.change();
+        var mine = c;
+        setTimeout(function () { if (c === mine) { c.changedAt = performance.now(); c.src = v.currentSrc; c.change(); } }, EMPTY_MS);
       });
     }
     if (c.phase !== 'covering') return;
     if (a.paused) return drop('stopped with the player'); // another app took the sound, from both
     var left = ahead(a, a.buffered);
-    if (v) hold(v, 0);
+    if (v) hold(v, true);
     if (c.shield.rate !== c.speed && c.shield.rate > 0) { c.speed = c.shield.rate; rate.set.call(a, c.speed); c.meeting = null; }
     if (left < 0.3) {
       if (v && Math.abs(v.currentTime - a.currentTime) > 0.5) v.currentTime = a.currentTime;
@@ -382,7 +390,7 @@
   window.addEventListener('loadstart', function (e) {
     if (!c || c.phase === 'loading' || !e.target || e.target.tagName !== 'VIDEO') return;
     c.reloaded = true;
-    if (e.target === c.player()) { hold(e.target, 0); volume.set.call(e.target, 0); c.meeting = null; }
+    if (e.target === c.player()) { hold(e.target, true); volume.set.call(e.target, QUIET); c.meeting = null; }
   }, true);
 
   window.__aayCover = {
@@ -408,7 +416,7 @@
         began: performance.now(), speed: rate.get.call(v), url: createUrl.call(URL, source) };
       var mine = c;
       audio.preservesPitch = true;
-      volume.set.call(audio, 0);
+      volume.set.call(audio, QUIET);
       source.addEventListener('sourceopen', function () {
         if (c !== mine) return;
         try {

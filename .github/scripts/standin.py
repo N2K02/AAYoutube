@@ -11,6 +11,7 @@ import ssl
 import subprocess
 import tempfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from emulator import adb, shell
@@ -70,6 +71,8 @@ class Handler(BaseHTTPRequestHandler):
                    "duration": SECONDS, "instrumental": False, "plainLyrics": "Line 1", "syncedLyrics": lyrics()}
             self.answer(json.dumps([hit] if "search" in path else hit).encode(), "application/json")
         elif "youtube.com" in host and path in ("/", "/watch"):
+            if "list=PLsongs" in self.path:
+                time.sleep(0.4)  # as long as YouTube takes at best
             with open(os.path.join(HERE, "standin_page.html"), encoding="utf-8") as f:
                 page = f.read().replace("DURATION", str(SECONDS)).replace("CODEC", "avc1.42c01f")
             self.answer(page.encode(), "text/html; charset=utf-8")
@@ -91,9 +94,10 @@ def start():
     for name, source, codec in (
             ("hd720", f"testsrc2=size={SIZE}:rate={FPS}", ["-b:v", RATE]),
             ("tiny", f"testsrc2=size=256x144:rate={FPS}", ["-b:v", "90k"]),
-            ("audio", "sine=frequency=330", ["-c:a", "aac", "-b:a", "64k"])):
+            ("audio", "sine=frequency=330", ["-c:a", "aac", "-b:a", "64k"]),
+            ("other", "sine=frequency=990", ["-c:a", "aac", "-b:a", "64k"])):  # every second song of the list PLsongs
         os.mkdir(at(name))
-        if name != "audio":
+        if name not in ("audio", "other"):
             codec = ["-c:v", "libx264", "-preset", "ultrafast", "-profile:v", "baseline", "-level", "3.1",
                      "-pix_fmt", "yuv420p", "-g", str(5 * FPS), "-keyint_min", str(5 * FPS), "-sc_threshold", "0", *codec]
         make.append((name, subprocess.Popen(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", source, "-t", str(SECONDS), *codec,
