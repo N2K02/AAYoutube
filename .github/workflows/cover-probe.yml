@@ -29,5 +29,5 @@ jobs:
           make_media webm audio sine=frequency=330 -c:a libopus -b:a 128k
           wait
           cp .github/probe/cover.mjs probe.mjs
-          xvfb-run -a node probe.mjs plain mp4 & xvfb-run -a node probe.mjs cover mp4 & xvfb-run -a node probe.mjs cover webm & wait %1; wait
+          xvfb-run -a node probe.mjs plain mp4 & xvfb-run -a node probe.mjs cover mp4 & xvfb-run -a node probe.mjs cover webm & wait
           python3 -I .github/probe/gaps.py plainmp4 covermp4 coverwebm
