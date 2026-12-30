@@ -301,16 +301,16 @@ def with_car(label):
 
 
 def car_film(label):
-    """What the car's screen showed from its first picture on: the video's still picture (orange) first, then the video. Nothing else."""
+    """What the car's screen showed from its first picture on: the video's still picture (magenta) first, then the video. Nothing else."""
     seen = []
     for line in shell("logcat -d -s CAR-FILM", check=False).splitlines():
         found = re.search(r"CAR-FILM: (\d+) ((?:[0-9a-f]{6} ?){5})", line)
         if not found:
             continue
         spots = [tuple(int(s[i:i + 2], 16) for i in (0, 2, 4)) for s in found[2].split()]
-        orange = sum(r > 190 and abs(g - 128) < 45 and b < 70 for r, g, b in spots)
+        still = sum(r > 190 and g < 60 and b > 190 for r, g, b in spots)
         dark = sum(max(s) < 40 for s in spots)
-        seen.append((int(found[1]), "still" if orange == 5 else "black" if dark == 5 else "other", found[2]))
+        seen.append((int(found[1]), "still" if still == 5 else "black" if dark == 5 else "other", found[2]))
     changes = [s for i, s in enumerate(seen) if i == 0 or s[1] != seen[i - 1][1]]
     print(f"  {label:8} the car's screen [ms, what, colours]: {changes[:25]}, {len(seen)} pictures", flush=True)
     print("    " + shell("logcat -d | grep -E 'Car start|Handover|quality asked|playing (tiny|small|medium|hd720)' | grep -v HISTORY | cut -c7-190", check=False).strip().replace("\n", "\n    "), flush=True)
@@ -321,6 +321,8 @@ def car_film(label):
         PROBLEMS.append("the car starts: no still picture")
     elif any(k != "still" for k in kinds[:kinds.index("still")] if k != "black") or "black" in kinds[kinds.index("still"):]:
         PROBLEMS.append(f"the car starts: {kinds}")
+    if kinds[-1] != "other":
+        PROBLEMS.append(f"the car starts: no video at the end, {kinds}")
     first = next((c[0] for c in changes if c[1] == "still"), 0)
     if first - (seen[0][0] if seen else 0) > 400:
         PROBLEMS.append(f"the car starts: black for {first - seen[0][0]} ms")
