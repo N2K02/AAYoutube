@@ -2128,6 +2128,7 @@ object WebHost {
                 playing = o.optBoolean("playing"),
                 userPaused = o.optBoolean("userPaused"),
                 buffering = o.optBoolean("buffering"),
+                stuck = o.optBoolean("stuck"),
                 ended = o.optBoolean("ended"),
                 follow = o.optString("follow"),
                 live = o.optBoolean("live"),
@@ -2609,10 +2610,10 @@ object WebHost {
             advancing = nextVideo.active, held = otherMediaHeldSince != 0L && !incoming.playing, yielding = othersHeard)
         resumeIfDropped(previous, s)
         ensurePlaybackService(previous, s)
-        val key = "${s.id}|${s.playing}|${s.buffering}|${s.ad}|${s.ended}|${s.live}|${s.rate}"
+        val key = "${s.id}|${s.playing}|${s.buffering}|${s.stuck}|${s.ad}|${s.ended}|${s.live}|${s.rate}"
         if (key != lastLogged) {
             lastLogged = key
-            AppLog.add("PLAY", "id=${s.id} \"${s.title}\" playing=${s.playing} buffering=${s.buffering} ad=${s.ad} ended=${s.ended} live=${s.live} pos=${s.posMs / 1000}s/${s.durMs / 1000}s rate=${s.rate} next=${s.canNext} prev=${s.canPrev}")
+            AppLog.add("PLAY", "id=${s.id} \"${s.title}\" playing=${s.playing} buffering=${s.buffering} stuck=${s.stuck} ad=${s.ad} ended=${s.ended} live=${s.live} pos=${s.posMs / 1000}s/${s.durMs / 1000}s rate=${s.rate} next=${s.canNext} prev=${s.canPrev}")
         }
         if (s.id.isNotBlank() && s.posMs > 0L && !s.ad) { lastGoodId = s.id; lastGoodPosMs = s.posMs }
         if (s.id != previous.id || s.title != previous.title) {

@@ -721,7 +721,7 @@ test('explicit quality-menu selection is saved; adaptive changes are not', () =>
   p.flush();
   assert.deepEqual(p.selectedQualities, ['hd1080', 'auto']);
   assert.equal(p.qualityStorage.has('yt-player-quality'), false);
-  assert.deepEqual(p.qualityCalls.at(-1), ['tiny', 'highres']);
+  assert.deepEqual(p.qualityCalls.at(-1), ['tiny', 'hd1080']);
 });
 
 let videos = 0;
@@ -1714,7 +1714,7 @@ test('Auto retains adaptive quality under thermal and mini or PiP ceilings', () 
   const p = playerPage({ quality: true, cfg: { preferredQuality: 'auto' } });
   p.flush();
   p.window.__aay.cmd('pause'); // what waits is applied while nobody listens
-  assert.deepEqual(p.qualityCalls.at(-1), ['tiny', 'highres']);
+  assert.deepEqual(p.qualityCalls.at(-1), ['tiny', 'hd1080']);
   p.window.__aay.thermal(3);
   assert.deepEqual(p.qualityCalls.at(-1), ['tiny', 'hd1080']);
   p.window.__aay.mini(true);
@@ -1722,11 +1722,11 @@ test('Auto retains adaptive quality under thermal and mini or PiP ceilings', () 
   p.window.__aay.mini(false);
   assert.deepEqual(p.qualityCalls.at(-1), ['tiny', 'hd1080']);
   p.window.__aay.thermal(0);
-  assert.deepEqual(p.qualityCalls.at(-1), ['tiny', 'highres']);
+  assert.deepEqual(p.qualityCalls.at(-1), ['tiny', 'hd1080']);
   p.window.__aay.pip(true);
   assert.deepEqual(p.qualityCalls.at(-1), ['tiny', 'hd720']);
   p.window.__aay.pip(false);
-  assert.deepEqual(p.qualityCalls.at(-1), ['tiny', 'highres']);
+  assert.deepEqual(p.qualityCalls.at(-1), ['tiny', 'hd1080']);
 });
 
 test('Auto ends in the car at what its screen can show, and nowhere else', () => {
@@ -1744,7 +1744,7 @@ test('Auto ends in the car at what its screen can show, and nowhere else', () =>
   assert.deepEqual(inCar(1280, 613, { preferredQuality: 'hd1080' }), ['hd1080', 'hd1080'], 'a chosen quality stays');
   const phone = playerPage({ quality: true, noVideo: true, cfg: { preferredQuality: 'auto' } });
   phone.window.__aay.applyQuality();
-  assert.deepEqual(phone.qualityCalls.at(-1), ['tiny', 'highres']);
+  assert.deepEqual(phone.qualityCalls.at(-1), ['tiny', 'hd1080']);
 });
 
 test('without Smart Song Mode, each song in the car\'s music mode is limited once as it loads, and never loaded again for it', () => {
@@ -2017,7 +2017,7 @@ test('auto quality obeys thermal cap and returns to adaptive when cooled', () =>
   assert.deepEqual(p.qualityCalls.at(-1), ['tiny', 'hd1080'], 'Auto may adapt below thermal cap');
   p.window.__aay.cmd('pause'); // what waits is applied while nobody listens
   p.window.__aay.thermal(0);
-  assert.deepEqual(p.qualityCalls.at(-1), ['tiny', 'highres'], 'cooling restores the full adaptive quality range');
+  assert.deepEqual(p.qualityCalls.at(-1), ['tiny', 'hd1080'], 'cooling restores the full adaptive quality range');
 });
 
 test('performance diagnostics aggregate playback counters without personal data', () => {
@@ -2241,7 +2241,7 @@ test('adaptive performance level sets primary quality ceilings and keeps Auto ad
   const p = playerPage({ quality: true, cfg: { preferredQuality: 'auto' } });
   p.flush();
   p.window.__aay.cmd('pause'); // what waits is applied while nobody listens
-  assert.deepEqual(p.qualityCalls.at(-1), ['tiny', 'highres']);
+  assert.deepEqual(p.qualityCalls.at(-1), ['tiny', 'hd1080']);
   const calls = p.qualityCalls.length;
   p.window.__aay.perfLevel(1);
   assert.equal(p.qualityCalls.length, calls, 'elevated changes no quality');
@@ -2255,7 +2255,7 @@ test('adaptive performance level sets primary quality ceilings and keeps Auto ad
   p.window.__aay.perfLevel(2);
   assert.deepEqual(p.qualityCalls.at(-1), ['tiny', 'hd1080']);
   p.window.__aay.perfLevel(0);
-  assert.deepEqual(p.qualityCalls.at(-1), ['tiny', 'highres']);
+  assert.deepEqual(p.qualityCalls.at(-1), ['tiny', 'hd1080']);
 });
 
 test('adaptive ceiling never raises a lower saved quality', () => {
@@ -3913,4 +3913,127 @@ test('Smart Song Mode: a pause, a jump, another video or another app\'s sound en
   assert.equal(cover.stops.length, 0, 'the player\'s own jump to its old place');
   p.location.search = '?v=anotherOne1'; p.location.href = 'https://m.youtube.com/watch?v=anotherOne1';
   assert.equal(cover.same(), false);
+});
+
+/* A stream that runs dry: YouTube's player "plays", nothing arrives, and it does not ask again. [comes] says for
+ * which request (a quality or a load, counted from 1) the network answers; 0: for none. */
+function dryPage(options = {}, comes = 0) {
+  const { p, cover } = songPage({ cfg: { preferredQuality: 'auto' }, cover: fakeCover('little loaded'), ...options });
+  const loads = [], logs = [], answered = p.player.setPlaybackQualityRange;
+  let now = 'hd2160', asked = 0, dry = false;
+  p.video.currentTime = 35.9;
+  p.video.buffered = { length: 1, end: () => p.video.ahead || 35.95 };
+  const answer = () => {
+    if (!dry || ++asked !== comes) return;
+    dry = false; p.video.readyState = 4;
+    p.emitWindow('playing', { target: p.video });
+  };
+  p.player.getPlaybackQuality = () => now;
+  p.player.setPlaybackQualityRange = (from, to) => { answered.call(p.player, from, to); if (from === to) { now = to; answer(); } };
+  p.player.loadVideoById = (o) => { loads.push([o.videoId, o.startSeconds]); answer(); };
+  return { p, cover, loads, logs,
+    runDry() { dry = true; p.video.readyState = 2; p.emitWindow('waiting', { target: p.video }); },
+    wait(seconds, each) { for (let i = 0; i < seconds; i++) { p.advance(1000); if (each) each(i); p.runIntervals(); p.flush(); } },
+    get state() { return p.stateReports.at(-1); } };
+}
+const HERE = ['86p7SP34qSc', 35.9];
+
+test('Auto on the phone never asks for more than the screen shows, for no video and no small window', () => {
+  for (const [w, h, dpr, most] of [[448, 998, 3, 'hd1080'], [336, 748, 3, 'hd1080'], [360, 780, 2, 'hd720'], [800, 1280, 2, 'hd1080']]) {
+    const p = playerPage({ quality: true, currentQuality: 'hd720', cfg: { preferredQuality: 'auto' } });
+    p.window.screen = { width: w, height: h }; p.window.devicePixelRatio = dpr;
+    nextVideo(p);
+    assert.deepEqual(p.qualityCalls.at(-1), ['tiny', most], `${w}x${h}x${dpr}`);
+    p.advance(5000);
+    const calls = p.qualityCalls.length;
+    p.player.setCurrentQuality(most);
+    p.window.__aay.pip(true); p.window.__aay.applyQuality(); p.window.__aay.pip(false); p.window.__aay.applyQuality();
+    assert.equal(p.qualityCalls.length, calls, 'and the small window changes nothing while it is heard');
+  }
+  const own = playerPage({ quality: true, currentQuality: 'hd2160', cfg: { preferredQuality: 'hd2160' } });
+  nextVideo(own);
+  assert.deepEqual(own.qualityCalls.at(-1), ['hd2160', 'hd2160'], 'what the user picked stays');
+});
+
+test('a stream that ran dry in song mode: the small picture at once, straight or over the small window', () => {
+  for (const pip of [false, true]) {
+    const d = dryPage({}, 1), { p } = d;
+    if (pip) { p.window.__aay.pip(true); p.advance(2000); p.window.__aay.pip(false); }
+    leave(p);
+    assert.notDeepEqual(p.qualityCalls.at(-1), TINY, 'heard, and too little loaded to carry the sound over');
+    d.runDry(); d.wait(3);
+    assert.deepEqual(p.qualityCalls.at(-1), TINY);
+    assert.equal(d.loads.length, 0);
+    assert.deepEqual([d.state.playing, d.state.buffering, d.state.stuck], [true, false, false]);
+    d.wait(60);
+    assert.equal(d.loads.length, 0, 'it plays');
+  }
+});
+
+test('a stream that ran dry is loaded again at the same place until sound comes', () => {
+  const d = dryPage({}, 3), { p } = d;
+  leave(p); d.runDry();
+  d.wait(5);
+  assert.deepEqual([d.state.playing, d.state.buffering, d.state.stuck], [true, true, true], 'the app shows that it loads');
+  d.wait(6);
+  assert.deepEqual(d.loads, [HERE], 'within ten seconds of silence');
+  d.wait(20);
+  assert.deepEqual(d.loads, [HERE, HERE]);
+  assert.equal(d.state.stuck, false);
+  d.wait(120);
+  assert.equal(d.loads.length, 2);
+});
+
+test('a cut network: a few tries, each later, then the app shows that it stands still, and Play begins anew', () => {
+  const d = dryPage(), { p } = d, at = [];
+  leave(p); d.runDry();
+  d.wait(1800, i => { if (d.loads.length > at.length) at.push(i); });
+  assert.equal(d.loads.length, 8);
+  assert.ok(at[3] < 130, 'four of them while the phone is still awake: ' + at);
+  assert.ok(at.every((t, i) => i < 2 || t - at[i - 1] >= at[i - 1] - at[i - 2]), 'never faster: ' + at);
+  assert.deepEqual([d.state.playing, d.state.buffering, d.state.userPaused], [false, false, false]);
+  p.window.__aay.cmd('play', 'user'); p.flush();
+  assert.equal(d.loads.length, 9, 'at once');
+  assert.deepEqual(d.loads.at(-1), HERE);
+  assert.deepEqual([d.state.playing, d.state.stuck], [true, true]);
+});
+
+test('a slow network: what still arrives is not thrown away', () => {
+  const d = dryPage(), { p } = d;
+  leave(p); d.runDry();
+  d.wait(28, i => { if (i % 4 === 0) p.video.ahead = 36 + i / 4; });
+  assert.equal(d.loads.length, 0);
+  d.wait(12);
+  assert.equal(d.loads.length, 1, 'not without end');
+});
+
+test('nothing is loaded again after Pause, for another app, offline, during a covered change or for the next video', () => {
+  for (const [why, act] of [
+    ['Pause', p => { p.window.__aay.cmd('pause'); }],
+    ['another app', p => { p.window.__aay.mediaHold(true); }],
+    ['offline', p => { p.window.__aay.network(false); }],
+    ['the copy is heard', (p, cover) => { cover.busy = true; }],
+    ['the end', p => { p.video.ended = true; }],
+  ]) {
+    const d = dryPage(), { p } = d;
+    leave(p); d.runDry(); act(p, d.cover);
+    d.wait(120);
+    assert.equal(d.loads.length, 0, why);
+    if (why === 'offline') { p.window.__aay.network(true); d.wait(12); assert.deepEqual(d.loads, [HERE], 'the connection is back'); }
+    if (why === 'another app') { p.window.__aay.mediaHold(false); p.video.paused = false; d.wait(9); assert.deepEqual(d.loads, [HERE], 'the other app is done'); }
+  }
+  const d = dryPage(), { p } = d;
+  leave(p); d.runDry(); d.wait(20);
+  assert.equal(d.loads.length, 1);
+  nextVideo(p); p.video.readyState = 4; d.wait(60);
+  assert.equal(d.loads.length, 1);
+});
+
+test('on the screen a stream that waits gets twelve seconds, and its quality stays', () => {
+  const d = dryPage({ cfg: { preferredQuality: 'hd720' } }), { p } = d, calls = p.qualityCalls.length;
+  d.runDry(); d.wait(11);
+  assert.equal(d.loads.length, 0);
+  d.wait(4);
+  assert.deepEqual(d.loads, [HERE]);
+  assert.equal(p.qualityCalls.length, calls);
 });

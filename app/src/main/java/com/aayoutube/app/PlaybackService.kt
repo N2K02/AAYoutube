@@ -504,7 +504,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
         val state = MediaStatePolicy.stateOf(s)
         val position = s.posMs.coerceAtLeast(0L)
         val speed = when {
-            !s.playing -> 0f
+            !s.playing || s.stuck -> 0f
             !s.rate.isFinite() -> 1f
             else -> s.rate.coerceIn(0.1f, 4f)
         }
