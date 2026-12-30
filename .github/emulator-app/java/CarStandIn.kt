@@ -3,6 +3,7 @@ package com.aayoutube.app
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
@@ -10,6 +11,7 @@ import android.media.Image
 import android.media.ImageReader
 import android.os.SystemClock
 import android.util.Log
+import java.io.File
 
 /**
  * An emulator has no Android Auto. This does to the app what FullscreenCarService does when the car connects and
@@ -18,11 +20,27 @@ import android.util.Log
  */
 class CarStandIn : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.getBooleanExtra("on", false)) connect(context.applicationContext) else leave()
+        if (intent.getBooleanExtra("shot", false)) wantsShot = File(context.getExternalFilesDir(null), "car.png")
+        else if (intent.getBooleanExtra("on", false)) connect(context.applicationContext) else leave()
     }
 
     private companion object {
         const val TOKEN = "stand-in-car"
+        /** The next picture on the car's screen goes there: the shell cannot see a screen that belongs to an app. */
+        var wantsShot: File? = null
+
+        fun taken(picture: Image) {
+            val file = wantsShot ?: return
+            wantsShot = null
+            val plane = picture.planes[0]
+            val wide = Bitmap.createBitmap(plane.rowStride / plane.pixelStride, picture.height, Bitmap.Config.ARGB_8888)
+            wide.copyPixelsFromBuffer(plane.buffer.duplicate())
+            File(file.path + ".part").apply {
+                outputStream().use { Bitmap.createBitmap(wide, 0, 0, picture.width, picture.height).compress(Bitmap.CompressFormat.PNG, 100, it) }
+                renameTo(file)
+            }
+        }
+
         var reader: ImageReader? = null
         var display: VirtualDisplay? = null
         var screen: FullscreenCarPresentation? = null
@@ -39,6 +57,7 @@ class CarStandIn : BroadcastReceiver() {
             var last = 0L
             pictures.setOnImageAvailableListener({ from ->
                 from.acquireLatestImage()?.use { image ->
+                    taken(image)
                     val now = SystemClock.elapsedRealtime() - begun
                     if (now - last >= 80) {
                         last = now

@@ -19,7 +19,7 @@ on:
         required: false
         default: 'android-35'
       sound:
-        description: 'fast, apps, display, moves, screen, home, next, ends, call, others, icon, floating, car, song, look or all: records the sound instead and measures its gaps on every way to and from the background. pip films the small window instead, pip-car the one with a stand-in for Android Auto'
+        description: 'fast, apps, display, moves, screen, home, next, ends, call, others, icon, floating, car, song, look or all: records the sound instead and measures its gaps on every way to and from the background. pip films the small window instead, pip-car the one with a stand-in for Android Auto, map the map card on that stand-in'
         required: false
         default: 'false'
       quick:
@@ -54,7 +54,7 @@ jobs:
           yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
           chmod +x gradlew
           # Only in this throwaway build: something that takes the video away as Android Auto does.
-          [ "$SOUND" != pip-car ] || cp -r .github/emulator-app app/src/release
+          { [ "$SOUND" != pip-car ] && [ "$SOUND" != map ]; } || cp -r .github/emulator-app app/src/release
           ./gradlew --no-daemon assembleRelease -PuseN2K02Libraries=true
           keytool -genkeypair -keystore "$RUNNER_TEMP/check.p12" -storetype PKCS12 -storepass android -alias check \
             -keyalg RSA -keysize 2048 -validity 30 -dname "CN=Emulator check"
@@ -118,6 +118,16 @@ jobs:
           if [ "$SOUND" = pip-car ]; then
             sudo apt-get install -yq python3-numpy python3-scipy >/dev/null
             ONLY=car /usr/bin/python3 .github/scripts/pip_check.py "${AFTER[@]}"; exit
+          fi
+          if [ "$SOUND" = map ]; then
+            SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"; BT=$(ls -d "$SDK"/build-tools/* | sort -V | tail -1); M="$RUNNER_TEMP/map"; mkdir -p "$M/classes"
+            JAR=$(ls "$SDK"/platforms/android-3[5-9]*/android.jar | sort -V | tail -1)
+            javac --release 11 -cp "$JAR" -d "$M/classes" .github/map-app/java/MapActivity.java
+            "$BT/d8" --min-api 33 --lib "$JAR" --output "$M" $(find "$M/classes" -name '*.class')
+            "$BT/aapt2" link --manifest .github/map-app/AndroidManifest.xml -I "$JAR" -o "$M/raw.apk"
+            (cd "$M" && zip -q raw.apk classes.dex); "$BT/zipalign" -f 4 "$M/raw.apk" "$M/aligned.apk"
+            "$BT/apksigner" sign --ks "$RUNNER_TEMP/check.p12" --ks-pass pass:android --out "$RUNNER_TEMP/map.apk" "$M/aligned.apk"
+            python3 -m pip install -q pillow; python3 .github/scripts/map_check.py "$RUNNER_TEMP/app.apk" "$RUNNER_TEMP/map.apk"; exit
           fi
           if [ "$SOUND" = others ] || [ "$SOUND" = icon ]; then
             SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"; mkdir -p "$RUNNER_TEMP/other"

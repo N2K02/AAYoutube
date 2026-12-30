@@ -384,6 +384,7 @@ object WebHost {
             }
         }
         scope.launch { Features.state.drop(1).collect { applyFeatures(it) } }
+        scope.launch { Features.state.map { it.mapCard }.distinctUntilChanged().drop(1).collect { on -> if (!on) MapShare.off(app) } }
         watchCarConnection(application)
         watchDisplays(application)
     }
@@ -1885,6 +1886,7 @@ object WebHost {
         parking.release()
         // The phone's secondary player never outlives the engine it follows (Quit, idle shutdown).
         if (!preserveCarOwners) {
+            RunningMap.stop("the player ended")
             if (!sessionCookiePending) {
                 main.removeCallbacks(sessionResetTimeout)
                 sessionGate.cancelIfSafe()
