@@ -667,7 +667,10 @@ class PlaybackService : MediaBrowserServiceCompat() {
                     return caller
                 }
                 override fun onMediaButtonEvent(mediaButtonEvent: Intent?): Boolean {
-                    PlaybackRequests.key(mediaButtonEvent)?.let(::asked)
+                    PlaybackRequests.key(mediaButtonEvent)?.let {
+                        asked(it)
+                        if (it == "Key pause") carMute.key(android.os.SystemClock.elapsedRealtime())
+                    }
                     return super.onMediaButtonEvent(mediaButtonEvent)
                 }
                 /** The car's mute button was pressed again: true if that is no Pause any more. */
