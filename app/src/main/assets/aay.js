@@ -280,7 +280,7 @@
     return [v.readyState, v.paused || v.ended ? 1 : 0, v.seeking ? 1 : 0, isAd() ? 1 : 0, v.videoWidth ? qualityHeight[qualityNow(p)] || 0 : 0,
       qualityHeight[wanted] || 0, q ? q.totalVideoFrames || 0 : Math.round(v.currentTime * 10)];
   };
-  var still = null, jumps = 0, jumpAt = 0;
+  var still = null, jumps = 0, jumpAt = 0, MEET_MS = 8000;
   function standStill(v, ms) {
     if (still && (still.v !== v || !v)) {
       clearTimeout(still.timer);
@@ -298,10 +298,22 @@
     if (standsStill(e.target)) e.stopImmediatePropagation();
   }, true);
   /** Answers after how many ms to ask again; 0: change over now. */
+  /* The old player is only let go for one that can go on by itself. On a drive (Dec 30, 2026) the new one had just
+   * loaded its better picture then: it stood still 0.2 s before and the sound came late. Not without end. */
+  var meetSince = 0, stalledAt = 0;
+  function unsettled(v) {
+    var now = Date.now(), left = v.duration - v.currentTime, ready = 0, p = ytPlayer();
+    if (!meetSince) meetSince = now;
+    if (now - meetSince > MEET_MS) return false;
+    try { for (var i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) <= v.currentTime + 0.1 && v.buffered.end(i) > v.currentTime) ready = v.buffered.end(i) - v.currentTime; } catch (e) { return false; }
+    if (now - stalledAt < 400 || ready < Math.min(2, left - 0.5)) return true;
+    return now - meetSince < MEET_MS / 2 && !!pictureOwed(p, qualityVideoId());
+  }
   A.meet = function (old) {
     var v = getVideo();
     if (!v || !old || v.ended || PAUSED || bgWatch.explicitPause) { standStill(null); return 0; }
-    if (v.seeking || v.readyState < 3 || v.paused) return 120;
+    if (v.seeking || v.readyState < 3 || v.paused) { stalledAt = Date.now(); return 120; }
+    if (old[3] && unsettled(v)) { if (still) standStill(v, 300); return 150; }
     if (!old[3]) {
       // The old one is silent already, stopped by the change of its window: go on from there.
       standStill(null);
@@ -4142,6 +4154,7 @@
   var qualityWaits = '', songRetry = 0;
   function heard(v, id) {
     if (!v || v.ended) return false;
+    if (loudNow) return false; // another page is heard: this one may load what it wants
     // A pause nobody asked for (a resize, another app's sound) ends by itself: it must not end in a reload.
     if (v.paused && (PAUSED || bgWatch.explicitPause || !bgWatch.wanted)) return false;
     var asked = qualityApply.last.indexOf(id + ':') === 0;
