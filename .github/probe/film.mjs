@@ -4,7 +4,7 @@ const old = process.argv[2] === 'old', dir = old ? '.github/probe/old-' : 'app/s
 const b = await chromium.launch({ channel: 'chrome', headless: false, args: ['--autoplay-policy=no-user-gesture-required'] });
 const { defaultBrowserType, ...pixel } = devices['Pixel 7'];
 const g = await (await b.newContext({ ...pixel, deviceScaleFactor: 1, locale: 'en-US' })).newPage(), t0 = Date.now(), at = () => ((Date.now() - t0) / 1000).toFixed(1);
-g.on('console', m => /sound cover|transition|quality asked|picture|song mode|pageerror/.test(m.text()) && say(at(), m.text().slice(0, 170)));
+g.on('console', m => /sound cover|copy waits|transition|quality asked|picture|song mode|pageerror/.test(m.text()) && say(at(), m.text().slice(0, 170)));
 g.on('pageerror', e => say('ERROR', String(e).slice(0, 200)));
 await g.addInitScript(() => { window.__AAY_CFG = { backgroundPlay: true, blockAds: false, sponsorBlock: false, returnDislike: false, preferredQuality: 'auto', autoContinue: true };
   window.AAYNative = { state() {}, perf() {}, account() {} }; });
@@ -31,3 +31,4 @@ for (const way of ['Music to Video', 'again']) {
   await g.evaluate(() => { __aay.audioMode(true, false); __aay.car(false); __aay.setBg(true, false); __aay.songMode(true); }); await g.waitForTimeout(22000);
 }
 await b.close();
+// 1798622610
