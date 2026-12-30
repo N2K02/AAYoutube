@@ -456,6 +456,9 @@ object WebHost {
             if (width <= 0 || height <= 0 ||
                 (width == oldRight - oldLeft && height == oldBottom - oldTop)) return@addOnLayoutChangeListener
             webResizeCount++
+            // Once the new layout stands, also after the way to the small player.
+            main.removeCallbacks(tellVideoMoved)
+            main.postDelayed(tellVideoMoved, 300L)
             val now = SystemClock.elapsedRealtime()
             if (now - lastWebResizeLogAt >= 1_000L) {
                 lastWebResizeLogAt = now
@@ -1292,16 +1295,41 @@ object WebHost {
         syncWebAudioMode(pipEntering = on)
     }
 
-    /** Use the measured native video/WebView bounds as the Android PiP source. */
+    /** Android begins to shrink the app: the controls over the video go now, not after the move. */
+    fun leavingToPip() = js("window.__aay&&window.__aay.leaving&&window.__aay.leaving()")
+
+    /** Where the page last had the video, full size. It says so itself whenever that changes. */
+    private var videoPlace: StandardPipPolicy.VideoPlace? = null
+    /** Counts up when the video or its page took another place: the activity then renews what Android knows. */
+    val videoMoved = MutableStateFlow(0)
+    private val tellVideoMoved = Runnable { videoMoved.update { it + 1 } }
+
+    internal fun onJsVideoPlace(place: StandardPipPolicy.VideoPlace, generation: Int) {
+        main.post {
+            if (generation != webGeneration || !place.usable) return@post
+            videoPlace = place
+            tellVideoMoved.run()
+        }
+    }
+
+    /** The video's place in the window, as Android wants it for the move into the floating window. */
     fun pipSourceRect(out: android.graphics.Rect): Boolean {
-        // Only a real, full-size player is a valid transition origin.
-        // The internal 224dp mini window must never seed Android's PiP bounds.
-        if (mode.value != PlayerMode.FULL || !isOnWatchPage()) return false
+        if (!isOnWatchPage()) return false
         val w = web ?: return false
-        if (!w.isAttachedToWindow || !w.getGlobalVisibleRect(out)) return false
-        val density = w.resources.displayMetrics.density
-        // Ignore stale/1px rectangles while Activity and car displays reparent.
-        return StandardPipPolicy.isValidSource(out.width(), out.height(), density)
+        val view = fullscreenView.value ?: w
+        if (!view.isAttachedToWindow) return false
+        val density = view.resources.displayMetrics.density
+        val at = IntArray(2).also(view::getLocationInWindow)
+        val hint = when (mode.value) {
+            PlayerMode.FULL -> videoPlace?.let {
+                StandardPipPolicy.fullHint(it, at[0], at[1], view.width, view.height, density)
+            }
+            PlayerMode.MINI -> StandardPipPolicy.miniHint(at[0], at[1], view.width, view.height,
+                view.rootView.width, view.rootView.height, density)
+            else -> null
+        } ?: return false
+        out.set(hint.left, hint.top, hint.left + hint.width, hint.top + hint.height)
+        return true
     }
 
     private fun backgroundWebAudio(): Boolean = UnseenVideoPolicy.mayHide(
@@ -2936,6 +2964,13 @@ class WebBridge(private val generation: Int, private val bridgeToken: String) {
     fun newStream(token: String?) {
         if (!authorized(token)) return
         WebHost.postNewStream(generation)
+    }
+
+    /** Where the page has the video, in CSS pixels, and the size of the page's window. */
+    @JavascriptInterface
+    fun place(left: Double, top: Double, width: Double, height: Double, pageWidth: Double, pageHeight: Double, token: String?) {
+        if (!authorized(token)) return
+        WebHost.onJsVideoPlace(StandardPipPolicy.VideoPlace(left, top, width, height, pageWidth, pageHeight), generation)
     }
 
     /** Aggregated metrics; never URLs, tokens or video IDs. */

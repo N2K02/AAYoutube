@@ -279,6 +279,12 @@ class MainActivity : ComponentActivity() {
         WebHost.setCarScreen(!onPhoneScreen())
     }
 
+    /** Android 15 and newer say when the move begins. */
+    override fun onPictureInPictureUiStateChanged(pipState: android.app.PictureInPictureUiState) {
+        super.onPictureInPictureUiStateChanged(pipState)
+        if (Build.VERSION.SDK_INT >= 35 && pipState.isTransitioningToPip && !WebHost.phonePreviewOnly) WebHost.leavingToPip()
+    }
+
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         // Car projection or audio retention: the phone PiP shows only a preview/artwork.

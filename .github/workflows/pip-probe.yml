@@ -1,7 +1,7 @@
 name: Pip probe
 on:
   push:
-    branches: [probe-pip]
+    branches: ['probe-pip*']
 permissions:
   contents: read
 concurrency:

@@ -410,6 +410,8 @@ fun AppRoot(activity: MainActivity) {
     LaunchedEffect(snap.playing, flags.autoPip, playerMode, tab, inPip) {
         activity.updatePip(tab == Tab.Watch.ordinal)
     }
+    // The video took another place on the page, or its page another size.
+    LaunchedEffect(activity) { WebHost.videoMoved.collect { activity.updatePip() } }
     // Picture in picture always shows the video: go back to the YouTube tab.
     LaunchedEffect(inPip) { if (inPip) tab = Tab.Watch.ordinal }
     LaunchedEffect(tab) { AppLog.add("UI", "Tab ${Tab.entries[tab].label}") }
@@ -912,7 +914,10 @@ fun WebPane(modifier: Modifier = Modifier, bottomInset: androidx.compose.ui.unit
                     miniMod
                         .pointerInput(maxX, maxY) {
                             detectDragGestures(
-                                onDragEnd = { prefs.edit().putFloat("miniX", mx).putFloat("miniY", my).apply() },
+                                onDragEnd = {
+                                    prefs.edit().putFloat("miniX", mx).putFloat("miniY", my).apply()
+                                    (context.findActivity() as? MainActivity)?.updatePip()
+                                },
                             ) { change, drag ->
                                 change.consume()
                                 mx = (mx + drag.x / (maxX - minX).coerceAtLeast(1f)).coerceIn(0f, 1f)

@@ -1290,6 +1290,30 @@
     'ytm-mobile-topbar-renderer a[href*="market://"],' +
     'ytm-mobile-topbar-renderer a[aria-label="Open App"],' +
     'ytm-mobile-topbar-renderer button[aria-label="Open App"]{display:none!important}';
+  var SMALL_WRAPPERS = '#player-container-id,.player-container,#player-container,ytm-watch-player,' +
+    'ytm-player,ytm-player-component,ytm-player-container,.player-size,.player-placeholder';
+  // No phone, car or split screen that is used for browsing is this small.
+  var SMALL_VIEW = '(max-width:420px) and (max-height:260px)';
+  // YouTube's buttons, the shade under them and the loading sign. They can't be used in a small window.
+  // Without the weight of an id, so that a video in there stays visible.
+  var CONTROLS = ':where(#player-control-container,ytm-custom-control,.player-controls-background,' +
+    '#movie_player .ytp-spinner)';
+  /* Only the video, filling the window: for the app's class, and (alone) for a small window without it. */
+  function smallCss(root, alone) {
+    var controls = root + ' ' + CONTROLS + ',' + root + ' ' + CONTROLS + ' :where(*){visibility:hidden!important}';
+    if (!alone) return controls;
+    var all = function (list, end) { return list.map(function (x) { return root + ' ' + x + (end || ''); }).join(','); };
+    var fill = 'position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;max-width:none!important;' +
+      'max-height:none!important;min-height:0!important;margin:0!important;padding:0!important;transform:none!important;';
+    var video = ':has(video.html5-main-video)';
+    return root + ',' + root + ' body{background:#000!important;overflow:hidden!important}' +
+      all(SMALL_WRAPPERS.split(','), video) + '{' + fill + 'background:#000!important;z-index:2147483000!important}' +
+      all(SMALL_WRAPPERS.split(','), ':not(' + video + ')') + '{visibility:hidden!important;background:transparent!important}' +
+      all(['#player', '#movie_player', '.html5-video-player', '.html5-video-container'], video) + '{' + fill + 'z-index:2147483001!important}' +
+      root + ' video.html5-main-video{position:absolute!important;inset:0!important;width:100%!important;height:100%!important;' +
+      'max-width:none!important;max-height:none!important;object-fit:contain!important;transform:none!important;' +
+      'visibility:visible!important;z-index:2147483002!important}' + controls;
+  }
   // A real 16:9 WebView viewport, not a scaled graphics layer, shows the
   // small and PiP video. Do NOT hide every ancestor with visibility:hidden:
   // Chromium's accelerated video surface may disappear even if <video> is visible.
@@ -1323,7 +1347,11 @@
     // A wrapper without the video (YouTube's .player-placeholder) would otherwise become a
     // full-screen black box ABOVE the video: Chromium culls the hidden video (black, dropped frames).
     'html.aay-video-only .aay-small-off,html.aay-video-only .aay-small-cover{visibility:hidden!important;' +
-    'background:transparent!important;z-index:auto!important;pointer-events:none!important}';
+    'background:transparent!important;z-index:auto!important;pointer-events:none!important}' +
+    smallCss('html.aay-video-only') + 'html.aay-leaving ' + CONTROLS + '{visibility:hidden!important}' +
+    // The window becomes small before the app can say so, and big again after it said so: the page's own
+    // layout, squeezed into that window, was seen for a moment. This one comes with the size itself.
+    (BROWSE ? '' : '@media ' + SMALL_VIEW + '{' + smallCss('html:not(.aay-car)', true) + '}');
   var CSS_COMMENTS =
     'ytm-comments-entry-point-header-renderer,ytm-comment-section-renderer,' +
     'ytm-item-section-renderer[section-identifier="comments-entry-point"],' +
@@ -2462,6 +2490,7 @@
       skipAd();
       syncPlayerState();
       carLayout();
+      schedPlace();
       if (Date.now() - lastNonCriticalDomAt >= 8000 * workScale()) {
         lastNonCriticalDomAt = Date.now();
         dialogs();
@@ -3123,8 +3152,6 @@
   // Mini player / PiP: only the wrappers holding the video may fill the window. Others (a
   // placeholder, a second player) are made invisible, and anything else found covering the
   // video centre is hidden too. Videos inside always stay visible (visibility:visible).
-  var SMALL_WRAPPERS = '#player-container-id,.player-container,#player-container,ytm-watch-player,' +
-    'ytm-player,ytm-player-component,ytm-player-container,.player-size,.player-placeholder';
   var smallCoverLogged = '';
   function smallGuard(v) {
     var list = document.querySelectorAll('.aay-small-off,.aay-small-cover');
@@ -3141,20 +3168,68 @@
     }
     return off + smallCover(v);
   }
+  // Whatever still lies over the picture, one layer after the other: in its middle and towards its corners.
   function smallCover(v) {
     if (typeof document.elementFromPoint !== 'function') return 0;
-    var r = v.getBoundingClientRect();
+    var r = v.getBoundingClientRect(), found = 0;
     if (!(r.width > 0 && r.height > 0)) return 0;
-    var hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    [[0.5, 0.5], [0.15, 0.2], [0.85, 0.2], [0.15, 0.8], [0.85, 0.8]].forEach(function (at) {
+      for (var layer = 0; layer < 4; layer++) {
+        if (!coverAt(v, r.left + r.width * at[0], r.top + r.height * at[1])) break;
+        found++;
+      }
+    });
+    return found;
+  }
+  function coverAt(v, x, y) {
+    var hit = document.elementFromPoint(x, y);
     var player = (v.closest && v.closest('.html5-video-player')) || null;
-    if (!hit || hit === v || (hit.contains && hit.contains(v)) || (player && player.contains(hit))) return 0;
+    if (!hit || hit === v || (hit.contains && hit.contains(v)) || (player && player.contains(hit))) return false;
+    if (hit.classList && hit.classList.contains('aay-small-cover')) return false; // marked, and still there
     var name = (hit.tagName || '?') + (hit.id ? '#' + hit.id : '') +
       (typeof hit.className === 'string' && hit.className ? '.' + hit.className.trim().split(/\s+/).slice(0, 3).join('.') : '');
     if (smallCoverLogged !== name) { smallCoverLogged = name; console.log('[aay] small video covered by ' + name + ': hiding it'); }
     perf.smallCovers++;
     mark(hit, 'aay-small-cover', true);
-    return 1;
+    return true;
   }
+
+  /* Android shrinks the app into the floating window from the place where the video is. It has to know that
+   * place before: it is told whenever the video has moved (another video, scrolled, turned, made big again). */
+  var placeTimer = 0, placeSent = '';
+  function smallView() { return innerWidth <= 420 && innerHeight <= 260; }
+  function videoPlace() {
+    var v = getVideo();
+    if (BROWSE || !v || A.isMini || A.inPip || A.isCar || A.isBg || smallView() || !/^\/(watch|live\/)/.test(location.pathname)) return null;
+    var r = v.getBoundingClientRect();
+    if (!(r.width > 0 && r.height > 0)) return null;
+    return [r.left, r.top, r.width, r.height, innerWidth, innerHeight].map(function (n) { return Math.round(n * 10) / 10; });
+  }
+  function reportPlace() {
+    placeTimer = 0;
+    var p = videoPlace(), text = p ? p.join() : '';
+    if (!p || text === placeSent || !N || typeof N.place !== 'function') return;
+    placeSent = text;
+    try { N.place(p[0], p[1], p[2], p[3], p[4], p[5], BRIDGE_TOKEN); } catch (e) {}
+  }
+  function schedPlace(ms) { if (!BROWSE && !placeTimer) placeTimer = later(reportPlace, ms === undefined ? 250 : ms); }
+  if (!BROWSE) {
+    window.addEventListener('scroll', function () { schedPlace(); }, true);
+    window.addEventListener('resize', function () { schedPlace(); });
+    document.addEventListener('fullscreenchange', function () { schedPlace(); });
+    ['loadedmetadata', 'resize', 'playing'].forEach(function (ev) {
+      window.addEventListener(ev, function (e) { if (e.target && e.target.tagName === 'VIDEO') schedPlace(); }, true);
+    });
+  }
+  // The move into the floating window begins: nothing but the picture may be on it.
+  var leaveTimer = 0;
+  A.leaving = function () {
+    if (BROWSE) return;
+    clearTimeout(leaveTimer);
+    document.documentElement.classList.add('aay-leaving');
+    leaveTimer = later(stayed, 2500); // or it was given up
+  };
+  function stayed() { clearTimeout(leaveTimer); document.documentElement.classList.remove('aay-leaving'); }
 
   // Car screen: the video fills the screen on a watch page (not in the mini player).
   var carOn = false, carBox = null, carLifted = [], carVideo = null, carGuarded = -1, carMenuVideo = null;
@@ -3419,7 +3494,7 @@
         if (ms === 450 && v && !smallFits(v)) { refitAt = 0; refitSmall(v); }
         if (ms === 450 && v) syncPlayerState(); // no forced compositor-layer change
       }, ms); });
-    } else fixLayout();
+    } else { fixLayout(); schedPlace(700); }
   }
 
   // Returning from a hidden state (screen, app switch) can leave the small window
@@ -3481,6 +3556,7 @@
     if (A.inPip === !!on) return; // avoid redundant WebView/codec resize requests
     A.inPip = !!on;
     smallLayout();
+    stayed();
     carLayout();
     var v = getVideo();
     if (v) console.log('[aay] pip=' + !!on + ' video ' + videoInfo(v).text);
