@@ -15,7 +15,7 @@ from PIL import Image
 import standin
 from emulator import CheckFailed, adb, become_root, install, nodes, ok, screenshot, sdk, shell, texts, wait_for
 from power_check import PACKAGE, playing
-from sound_check import begin, home, key, place
+from sound_check import begin, key, place
 
 MAP = "com.example.standinmap"
 FILE = f"/sdcard/Android/data/{PACKAGE}/files/car.png"
@@ -181,7 +181,8 @@ def main(apk, map_apk):
         expect(False, "the car's display was not found")
 
     print("== the map goes behind another app and comes back", flush=True)
-    home()
+    # Not with the Home key: after the presses above it would go to the car's screen.
+    shell("am start -W -a android.intent.action.MAIN -c android.intent.category.HOME")
     time.sleep(4)
     expect(bool(said("is not seen on the phone")), "Android says that the map is not seen")
     expect(box(shot("behind")) is None, "the card is hidden, without an empty frame")
@@ -202,7 +203,8 @@ def main(apk, map_apk):
     key("POWER")
     time.sleep(10)
     print("    " + str(said(r"sharing stopped.*")), flush=True)
-    expect(bool(said(r"sharing stopped: Android")), "Android ended the sharing")
+    if sdk() >= 36:  # Android 15 only hides the app, up to its first quarterly release
+        expect(bool(said(r"sharing stopped: Android")), "Android ended the sharing")
     expect(playing(), "the video plays on")
     locked = box(shot("locked"))
     expect(locked is None, "no card for a locked phone")
