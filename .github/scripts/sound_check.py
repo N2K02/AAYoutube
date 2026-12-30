@@ -92,6 +92,19 @@ class Recording:
     def __init__(self):
         self.began, self.start = time.time(), len(LISTENER.data) // FRAME * FRAME
 
+    def swells(self, samples):
+        """Where two copies of the sound are heard at once: (second, ms, how many times as loud), for 10 ms and more."""
+        size = RATE // 100
+        peaks = [max(map(abs, samples[i:i + size]), default=0) for i in range(0, len(samples) - size, size)]
+        usual, found = sorted(peaks)[len(peaks) // 2] if peaks else 0, []
+        for i, peak in enumerate(peaks):
+            if usual and peak > 1.2 * usual:
+                if found and found[-1][1] == i:
+                    found[-1][1:] = [i + 1, max(found[-1][2], peak)]
+                else:
+                    found.append([i, i + 1, peak])
+        return [(round(a / 100, 1), (b - a) * 10, round(top / usual, 1)) for a, b, top in found]
+
     def gaps(self):
         seconds = time.time() - self.began
         with LISTENER.lock:
@@ -100,6 +113,7 @@ class Recording:
         samples = array.array("h", raw[:len(raw) // FRAME * FRAME])[::2]
         self.missing = int((seconds - len(samples) / RATE) * 1000)
         self.loudest = max(samples, default=0)
+        self.louder = self.swells(samples)
         return silent_stretches(samples)
 
 
@@ -821,7 +835,7 @@ def use(label, apk):
             if label == "after" and step in SMOOTH and (gaps is None or any(ms > SMOOTH_MS for _, ms in gaps)):
                 PROBLEMS.append(f"{title}: the sound is cut")
             shown = "no sound at all" if gaps is None else f"longest {max([g[1] for g in gaps], default=0)} ms, {len(gaps)} gaps, {sum(g[1] for g in gaps)} ms in all  {gaps}"
-            shown += f"  arrived late {recording.stalls}, loudest {recording.loudest}, {recording.missing} ms less than the clock"
+            shown += f"  arrived late {recording.stalls}, loudest {recording.loudest}, louder {recording.louder}, {recording.missing} ms less than the clock"
             print(f"  {label:8} {title:32} {shown}", flush=True)
             if None not in (at, then, gaps) and "next" not in step.__name__:
                 # Behind the clock by the silence is no loss: the video waited. The rest was skipped or heard twice.
