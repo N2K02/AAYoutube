@@ -6,8 +6,7 @@ import android.media.AudioManager
 import android.os.Handler
 
 internal object CarFocusPolicy {
-    /** Chromium gives the focus up as the video ends or its page goes. Taken before that, it would pause Chromium.
-     *  Lowered from 60 ms to 30 ms to reduce the total gap below 500 ms (was 544 ms). */
+    /** Chromium gives the focus up as the video ends or its page goes. Taken before that, it would pause Chromium. */
     const val AFTER_MS = 30L
     /** No next video by then: other apps may have the sound. */
     const val LIMIT_MS = 15_000L
@@ -35,14 +34,6 @@ internal class CarFocus(
         if (request != null) return
         main.removeCallbacks(take)
         main.postDelayed(take, CarFocusPolicy.AFTER_MS)
-    }
-
-    /** Take focus immediately when we know the video is about to end, before Chromium releases it.
-     *  This eliminates the gap entirely for autoplay transitions. */
-    fun preempt() {
-        if (request != null) return
-        main.removeCallbacks(take)
-        ask()
     }
 
     private fun ask() {
