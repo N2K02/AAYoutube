@@ -92,18 +92,27 @@ class Recording:
     def __init__(self):
         self.began, self.start = time.time(), len(LISTENER.data) // FRAME * FRAME
 
-    def swells(self, samples):
-        """Where two copies of the sound are heard at once: (second, ms, how many times as loud), for 10 ms and more."""
+    def uneven(self, samples):
+        """Where the sound is louder or quieter than the song, as (second, ms, how many times as loud), for 20 ms and more.
+
+        Two copies heard at once make it louder. The tone is always the same, so a change is not the song's own."""
         size = RATE // 100
         peaks = [max(map(abs, samples[i:i + size]), default=0) for i in range(0, len(samples) - size, size)]
-        usual, found = sorted(peaks)[len(peaks) // 2] if peaks else 0, []
-        for i, peak in enumerate(peaks):
-            if usual and peak > 1.2 * usual:
-                if found and found[-1][1] == i:
-                    found[-1][1:] = [i + 1, max(found[-1][2], peak)]
-                else:
-                    found.append([i, i + 1, peak])
-        return [(round(a / 100, 1), (b - a) * 10, round(top / usual, 1)) for a, b, top in found]
+        usual = sorted(peaks)[len(peaks) // 2] if peaks else 0
+        if not usual:
+            return [], []
+
+        def stretches(odd, worst):
+            found, start = [], None
+            for i, peak in enumerate(peaks + [usual]):
+                if odd(peak / usual):
+                    start = i if start is None else start
+                elif start is not None:
+                    if i - start >= 2:
+                        found.append((round(start / 100, 1), (i - start) * 10, round(worst(peaks[start:i]) / usual, 1)))
+                    start = None
+            return found
+        return stretches(lambda x: x > LOUDER, max), stretches(lambda x: x < QUIETER, min)
 
     def gaps(self):
         seconds = time.time() - self.began
@@ -113,7 +122,7 @@ class Recording:
         samples = array.array("h", raw[:len(raw) // FRAME * FRAME])[::2]
         self.missing = int((seconds - len(samples) / RATE) * 1000)
         self.loudest = max(samples, default=0)
-        self.louder = self.swells(samples)
+        self.louder, self.quieter = self.uneven(samples)
         return silent_stretches(samples)
 
 
@@ -524,6 +533,8 @@ STOPS = [song_mode_screen_off, screen_off, unseen_screen_off, next_with_screen_o
 # Somebody looks at the phone or uses it: no gap at all, but for what the test machine itself adds.
 SMOOTH = [song_mode_home, song_mode_return, song_mode_quick, fast_windows, long_small, fast_floating, use_other_apps, go_home, return_from_home, return_unlocked, quick_switches, other_app]
 SMOOTH_MS = 120
+# Nowhere may two copies of the sound add up. Quieter for longer than a gap may be is one, too.
+LOUDER, QUIETER = 1.2, 0.7
 
 
 def begin(watch="", **settings):
@@ -834,8 +845,13 @@ def use(label, apk):
                     PROBLEMS.append(f"{title}: the unseen video is still decoded")
             if label == "after" and step in SMOOTH and (gaps is None or any(ms > SMOOTH_MS for _, ms in gaps)):
                 PROBLEMS.append(f"{title}: the sound is cut")
+            if label == "after" and step in SMOOTH + STOPS + [song_mode_pause]:
+                if recording.louder:
+                    PROBLEMS.append(f"{title}: louder than the song {recording.louder}")
+                if any(ms > SMOOTH_MS for _, ms, _ in recording.quieter) and "pause" not in title and "next" not in title:
+                    PROBLEMS.append(f"{title}: quieter than the song {recording.quieter}")
             shown = "no sound at all" if gaps is None else f"longest {max([g[1] for g in gaps], default=0)} ms, {len(gaps)} gaps, {sum(g[1] for g in gaps)} ms in all  {gaps}"
-            shown += f"  arrived late {recording.stalls}, loudest {recording.loudest}, louder {recording.louder}, {recording.missing} ms less than the clock"
+            shown += f"  arrived late {recording.stalls}, loudest {recording.loudest}, louder {recording.louder}, quieter {recording.quieter}, {recording.missing} ms less than the clock"
             print(f"  {label:8} {title:32} {shown}", flush=True)
             if None not in (at, then, gaps) and "next" not in step.__name__ and step is not leave_while_starting:  # another video
                 # Behind the clock by the silence is no loss: the video waited. The rest was skipped or heard twice.
