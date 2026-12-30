@@ -21,6 +21,10 @@ PORT = 8443
 NAMES = ["youtube.com", "*.youtube.com", "google.com", "*.google.com", "*.googlevideo.com", "*.ytimg.com",
          "*.ggpht.com", "*.googleapis.com", "*.gstatic.com", "*.doubleclick.net", "lrclib.net"]
 SECONDS = 1500
+# A tone shows every gap. Two copies of a tone some ms apart add up or cancel out, though, which music does not:
+# for its loudness this noise stands in, as strong in the low notes as music is.
+SOUND = "sine=frequency=330"
+NOISE = "anoisesrc=color=pink:seed=1:amplitude=0.3,highpass=f=80"
 SIZE, FPS, RATE = "1280x720", 30, "1500k"
 
 
@@ -94,7 +98,7 @@ def start():
     for name, source, codec in (
             ("hd720", f"testsrc2=size={SIZE}:rate={FPS}", ["-b:v", RATE]),
             ("tiny", f"testsrc2=size=256x144:rate={FPS}", ["-b:v", "90k"]),
-            ("audio", "sine=frequency=330", ["-c:a", "aac", "-b:a", "64k"]),
+            ("audio", SOUND, ["-c:a", "aac", "-b:a", "96k"]),
             ("other", "sine=frequency=990", ["-c:a", "aac", "-b:a", "64k"])):  # every second song of the list PLsongs
         os.mkdir(at(name))
         if name not in ("audio", "other"):

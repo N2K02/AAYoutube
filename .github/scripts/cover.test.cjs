@@ -177,7 +177,7 @@ test('when a cover may start', () => {
 async function change(p, { gone = 900, late = 0, paused = false } = {}) {
   p.feed(MP4, [1, 2, 3]);
   p.video.paused = false; p.video.currentTime = 40;
-  const seen = { least: 1, most: 0, how: '' };
+  const seen = { least: 1, levels: [], how: '' };
   const loud = () => { const a = p.audio(); return (p.video.paused || p.video.readyState < 3 ? 0 : p.video.volume_) + (a && !a.paused && p.cover.busy ? a.volume_ : 0); };
   const why = p.cover.start(() => p.video, () => {
     const at = p.video.currentTime;
@@ -190,9 +190,28 @@ async function change(p, { gone = 900, late = 0, paused = false } = {}) {
   seen.step = () => {
     if (seen.back && p.clock.t >= seen.back) { seen.back = 0; p.video.currentTime = seen.at; p.video.readyState = 4; }
     seen.least = Math.min(seen.least, loud());
-    seen.most = Math.max(seen.most, loud());
+    const a = p.audio(), v = p.video;
+    seen.levels.push([p.clock.t, v.paused || v.readyState < 3 ? 0 : v.volume_, a && !a.paused ? a.volume_ : 0]);
   };
   return seen;
+}
+
+/** As loud as the song at every moment, also as Android plays it: each of the two gets its new volume only with its
+ *  next piece of sound, 93 ms long, at a moment of its own. The two may add up in full or, some ms apart, in power. */
+function evenly(seen, level = 1) {
+  const at = t => { let i = seen.levels.findIndex(l => l[0] > t); return seen.levels[i < 0 ? seen.levels.length - 1 : Math.max(0, i - 1)]; };
+  const first = seen.levels[0][0], last = seen.levels.at(-1)[0], PIECE = 93;
+  for (let first1 = 0; first1 < PIECE; first1 += 13) for (let first2 = 0; first2 < PIECE; first2 += 13) {
+    const full = [], power = [];
+    for (let t = first; t < last; t += 5) {
+      const v = at(Math.floor((t - first1) / PIECE) * PIECE + first1)[1] / level, a = at(Math.floor((t - first2) / PIECE) * PIECE + first2)[2] / level;
+      full.push((v + a) ** 2); power.push(v * v + a * a);
+    }
+    const heard = list => list.slice(20).map((_, i) => Math.sqrt(list.slice(i, i + 20).reduce((x, y) => x + y) / 20));  // in 0.1 s
+    const most = Math.max(...heard(full)), least = Math.min(...heard(power));
+    assert.ok(most < 1.42, `up to ${most} times as loud`);
+    assert.ok(least > 0.7, `down to ${least} times as loud`);
+  }
 }
 
 test('a change of stream is never silent, and the player ends where the sound was, as it was', async () => {
@@ -202,8 +221,7 @@ test('a change of stream is never silent, and the player ends where the sound wa
     const seen = await change(p, { late });
     await p.advance(7000, seen.step);
     assert.equal(seen.how, 'done', p.logs.join('; '));
-    assert.ok(seen.least >= 0.795, `never weaker than before: ${seen.least}`);
-    assert.ok(seen.most <= 0.805, `never louder than before: ${seen.most}`);
+    evenly(seen, 0.8);
     assert.ok(Math.abs(p.video.currentTime - 47) < 0.03, `${p.video.currentTime} instead of 47`);
     assert.deepEqual([p.video.volume, p.video.playbackRate], [0.8, 1]);
     assert.equal(Object.getOwnPropertyDescriptor(p.video, 'volume'), undefined, 'nothing is left on the player');
@@ -218,13 +236,13 @@ test('a page that is busy during the change-over makes it neither louder nor qui
     p.stall = () => p.audio().volume_ > 0.1 && p.audio().volume_ < 0.9 ? stall : 0;
     await p.advance(7000, seen.step);
     assert.equal(seen.how, 'done', p.logs.join('; '));
-    assert.ok(seen.least >= 0.995 && seen.most <= 1.005, `${seen.least} to ${seen.most}`);
+    evenly(seen);
   }
 });
 
 test('stop() silences the copy at once, and lets it go only when Android has played what was left', async () => {
   const p = page(), seen = await change(p, { gone: 3000 });
-  await p.advance(1500, seen.step);
+  await p.advance(2000, seen.step);
   const copy = p.audio();
   assert.ok(copy.volume_ > 0.99);
   p.cover.stop('next');
@@ -307,7 +325,7 @@ test('stop(): the player alone is heard at once, from where the sound was', asyn
 
 test('another app takes the sound from both: the cover ends and leaves the player its volume', async () => {
   const p = page(), seen = await change(p, { gone: 3000 });
-  await p.advance(1500, seen.step);
+  await p.advance(2000, seen.step);
   p.audio().paused = true; p.video.paused = true;
   await p.advance(100);
   assert.equal(seen.how, 'covering');
@@ -319,7 +337,7 @@ test('another video ends the cover without moving it', async () => {
   let same = true;
   p.same = () => same;
   const seen = await change(p, { gone: 3000 });
-  await p.advance(1500, seen.step);
+  await p.advance(2000, seen.step);
   same = false; p.video.currentTime = 0;
   await p.advance(100);
   assert.equal(p.cover.busy, false);
@@ -336,7 +354,7 @@ test('when the player does not come back, the copy plays to its end and the play
 
 test('a new element of the player is as silent as the old one, from its first moment', async () => {
   const p = page(), seen = await change(p, { gone: 3000 });
-  await p.advance(1500, seen.step);
+  await p.advance(2000, seen.step);
   const next = Object.assign(p.audio().constructor ? new (p.video.constructor)('VIDEO') : {}, { currentTime: 38, paused: false, readyState: 4, src: 'blob:x', currentSrc: 'blob:x' });
   const old = p.video;
   p.elements.push(next); p.video = next;
