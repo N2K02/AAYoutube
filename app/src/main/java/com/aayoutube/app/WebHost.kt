@@ -2012,6 +2012,7 @@ object WebHost {
         }
         val playlist = playlistId?.let { "&list=" + Uri.encode(it) }.orEmpty()
         AppLog.add("MEDIA", "Open queued video id=$id playlistContext=${playlistId != null}")
+        if (snapshot.value.playing) js("window.__aay&&window.__aay.hush&&window.__aay.hush()")
         load("$base/watch?v=${Uri.encode(id)}" + playlist +
             (if (startSec > 0) "&t=${startSec}s" else "") + "&aay=1")
     }

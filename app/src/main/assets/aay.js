@@ -2695,7 +2695,33 @@
     }
     clickControl();
   }
+  /* The last tenth of a second of a song stays in Android's buffer when its video goes, and was heard once more
+   * when the player let go of it: silence, a burst of the old song, silence, the new one. So the old one fades out
+   * first and plays on unheard until it goes. Not muted: Chromium would stop filling the buffer at once. */
+  var hushed = null;
+  function endHush() {
+    if (!hushed) return;
+    var h = hushed; hushed = null;
+    try { h.video.volume = h.volume; } catch (e) {}
+  }
+  function hush() {
+    var v = getVideo();
+    if (BROWSE || hushed || !v || v.paused || v.ended || v.muted || !(v.volume > 0.001)) return;
+    var h = hushed = { video: v, volume: v.volume, at: Date.now() };
+    [0.4, 0.1, 0.0002].forEach(function (part, i) {
+      var step = function () { if (hushed === h) v.volume = h.volume * part; };
+      if (i) later(step, i * 15); else step();
+    });
+    later(function () { if (hushed === h && Date.now() - h.at > 4500) endHush(); }, 5000); // it did not go after all
+  }
+  A.hush = hush;
+  // Not a volume anybody chose: YouTube would keep it for the next video.
+  window.addEventListener('volumechange', function (e) {
+    if (hushed && e.target === hushed.video) e.stopImmediatePropagation();
+  }, true);
+  window.addEventListener('emptied', function (e) { if (hushed && e.target === hushed.video) endHush(); }, true);
   function skip(direction) {
+    hush();
     var serial = ++skipSerial;
     var original = skipIdentity();
     var handler = H[direction === 'next' ? 'nexttrack' : 'previoustrack'];
