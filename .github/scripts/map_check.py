@@ -62,7 +62,7 @@ def box(picture, colour=GREEN):
 
 def share():
     """Android's question, answered for one app. Its words differ from version to version."""
-    shell(f"am start -W -n {MAP}/.MapActivity")  # it already runs, as a map that guides somebody does
+    open_map()  # it already runs, as a map that guides somebody does
     time.sleep(2)
     shell(f"am start -n {PACKAGE}/.MapShareActivity")
     time.sleep(4)
@@ -89,19 +89,24 @@ def share():
     raise CheckFailed("the question was not answered")
 
 
+def open_map():
+    """As its icon does."""
+    print("    " + shell(f"am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n {MAP}/.MapActivity", check=False).strip().replace("\n", " "), flush=True)
+
+
 def said(pattern):
     return re.findall(pattern, shell("logcat -d -s AAYouTube-MAP", check=False))
 
 
 def processor(seconds=20):
-    """Processor time of the app and of Android's drawing, in ms a second."""
+    """Processor time of the app and of Android's drawing in ms a second, and how far the video fell behind (minus) meanwhile."""
     def read():
         pids = {"app": shell(f"pidof {PACKAGE}").split()[0], "drawing": shell("pidof surfaceflinger").split()[0]}
         return {k: sum(int(n) for n in shell(f"cat /proc/{p}/stat").rsplit(")", 1)[1].split()[11:13]) for k, p in pids.items()}
-    before, start = read(), time.time()
+    before, start, at = read(), time.time(), place()
     time.sleep(seconds)
-    after, took = read(), time.time() - start
-    return {k: round(10 * (after[k] - before[k]) / took) for k in before}
+    after, took, then = read(), time.time() - start, place()
+    return {k: round(10 * (after[k] - before[k]) / took) for k in before}, None if at is None or then is None else then - at
 
 
 def main(apk, map_apk):
@@ -128,7 +133,8 @@ def main(apk, map_apk):
     car(on=True)
     wait_for("a note on the phone", lambda: "Show your map" in shell("dumpsys notification --noredact", check=False), 30)
     expect(box(shot("asked")) is None, "no empty card while nothing is shared")
-    without = processor()
+    time.sleep(5)
+    without, usual = processor()
 
     print("== one app is shared", flush=True)
     share()
@@ -140,20 +146,17 @@ def main(apk, map_apk):
     at = box(first)
     print("    banner at", at, flush=True)
     expect(at is not None, "the map is on the car's screen")
-    before = place()
-    with_card = processor()
-    time.sleep(8)
-    after = place()
     expect(playing(), "the video plays on")
-    if before is not None and after is not None:
-        expect(abs(after - before) < 150, f"the video kept its time: {after - before:.0f} ms")
+    with_card, drift = processor()
+    if usual is not None and drift is not None:
+        # This machine has no graphics chip and falls behind now and then, also without the card.
+        expect(drift > usual - 400, f"the video keeps its time: {drift:.0f} ms in 20 s, without the card {usual:.0f} ms")
     print(f"RESULT processor ms a second: without the card {without}, with it {with_card}", flush=True)
     print("    " + str(said(r"map pictures a second: [\d.]+|shared window \S+|card picture \S+")), flush=True)
     expect(box(shot("moves"), BLUE) is not None, "the route is seen")
 
     print("== moved, resized and closed on the car's screen", flush=True)
-    screens = re.findall(r"mDisplayId=(\d+)", shell("dumpsys display | grep -A2 'Stand-in car'", check=False)) or \
-        re.findall(r"Display (\d+):(?:(?!Display \d+:)[\s\S])*?Stand-in car", shell("dumpsys display", check=False))
+    screens = re.findall(r"WebView created display=(\d+) directCarContext=true", shell("logcat -d -s AAYouTube-VIEW", check=False))
     display = screens[-1] if screens else None
     print("    car display", display, flush=True)
     if at and display:
@@ -168,6 +171,11 @@ def main(apk, map_apk):
             shell(f"input -d {display} tap {x} {y}")
             time.sleep(1.5)
             shot("buttons")
+            x, y = moved[2] - 8, min(705, moved[1] + 385)  # the lower right corner
+            shell(f"input -d {display} swipe {x} {y} {x - 40} {y - 90} 600")
+            time.sleep(3)
+            smaller = box(shot("smaller"))
+            expect(smaller is not None and smaller[2] - smaller[0] < moved[2] - moved[0] - 20, f"made smaller: {moved} to {smaller}")
     else:
         expect(False, "the car's display was not found")
 
@@ -177,7 +185,7 @@ def main(apk, map_apk):
     expect(bool(said("is not seen on the phone")), "Android says that the map is not seen")
     expect(box(shot("behind")) is None, "the card is hidden, without an empty frame")
     expect(playing(), "the video plays on")
-    shell(f"am start -n {MAP}/.MapActivity")
+    open_map()
     time.sleep(5)
     expect(box(shot("back")) is not None, "the card is back with the map")
 
@@ -190,7 +198,7 @@ def main(apk, map_apk):
 
     print("== the phone locks", flush=True)
     key("SLEEP")
-    time.sleep(6)
+    time.sleep(12)
     print("    " + str(said(r"sharing stopped.*")), flush=True)
     expect(playing(), "the video plays on")
     locked = box(shot("locked"))

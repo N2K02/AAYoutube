@@ -32,7 +32,7 @@ class MapCardPolicyTest {
     }
 
     @Test fun theCardNeverTakesMoreThanHalfOfTheVideo() {
-        for (aspect in listOf(0.72f, 1f, 1.8f)) for (size in listOf(0f, 0.35f, 0.55f, 0.85f, 3f))
+        for (aspect in listOf(0.6f, 1f, 1.8f)) for (size in listOf(0f, 0.35f, 0.55f, 0.85f, 3f))
             for ((w, h) in listOf(1280f to 720f, 800f to 480f, 1920f to 720f, 720f to 1280f)) {
                 val (cw, ch) = p.card(w, h, aspect, size)
                 assertTrue("$w x $h", cw <= w / 2 + 0.01f && ch <= h * 0.86f && cw > 0 && ch > 0)
@@ -41,17 +41,19 @@ class MapCardPolicyTest {
     }
 
     @Test fun theShapeFollowsThePhone() {
-        assertEquals(0.72f, p.aspect(1344, 2992), 0.001f) // upright: a part of it
+        assertEquals(0.6f, p.aspect(1344, 2992), 0.001f) // upright: a part of it
         assertEquals(1.8f, p.aspect(2992, 1344), 0.001f)
         assertEquals(1f, p.aspect(1000, 1000), 0.001f)
-        assertEquals(0.72f, p.aspect(0, 0), 0.001f)
+        assertEquals(0.6f, p.aspect(0, 0), 0.001f)
     }
 
     @Test fun thePictureFillsTheCardInTheWindowsOwnShape() {
-        val upright = p.crop(1344, 2992, 280, 388)
-        assertEquals(280, upright.width)
+        val upright = p.crop(1344, 2992, 240, 400)
+        assertEquals(240, upright.width)
         assertEquals(1344f / 2992, upright.width.toFloat() / upright.height, 0.01f)
-        assertTrue(upright.up > 0 && upright.height - upright.up >= 388)
+        assertTrue(upright.up > 0 && upright.height - upright.up >= 400)
+        // From the next turn at the top down to three quarters: the car is in there.
+        assertTrue((upright.up + 400f) / upright.height in 0.72f..0.85f && upright.up < upright.height * 0.05f)
         val wide = p.crop(2992, 1344, 500, 278)
         assertTrue(wide.width >= 500 && wide.height >= 278)
         assertEquals(0, wide.up)

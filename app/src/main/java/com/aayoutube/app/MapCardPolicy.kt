@@ -18,11 +18,14 @@ internal object MapCardPolicy {
     const val MAX_SIZE = 0.85f
     /** Never more than half of the video. */
     private const val MAX_WIDTH = 0.5f
-    /** A phone's window is much taller than wide: the card shows a part of it that is still useful to look at. */
-    private const val NARROWEST = 0.72f
+    /**
+     * A phone's window is much taller than wide. This narrow, the card has room for what a map app shows from its
+     * next turn at the top down to the car below the middle.
+     */
+    private const val NARROWEST = 0.6f
     private const val WIDEST = 1.8f
-    /** Google Maps and Waze have their next turn at the top and the car below the middle. */
-    private const val FROM_TOP = 0.3f
+    /** The room of the phone's status bar, which is empty in a shared window. */
+    private const val STATUS_BAR = 0.035f
     /** The card stays while the next video loads or one is paused for a moment. */
     const val LINGER_MS = 12_000L
     /** The sharing goes on this long without a card, so that a look at another screen of the car doesn't end it. */
@@ -102,7 +105,7 @@ internal object MapCardPolicy {
         val shape = contentHeight.toFloat() / contentWidth
         return if (w * shape >= h) {
             val height = even((w * shape).roundToInt())
-            MapCardCrop(even(w), height, ((height - h) * FROM_TOP).roundToInt().coerceAtLeast(0))
+            MapCardCrop(even(w), height, (height * STATUS_BAR).roundToInt().coerceIn(0, (height - h).coerceAtLeast(0)))
         } else MapCardCrop(even((h / shape).roundToInt()), even(h), 0)
     }
 
