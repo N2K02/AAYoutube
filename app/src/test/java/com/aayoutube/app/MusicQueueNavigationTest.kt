@@ -34,6 +34,13 @@ class MusicQueueNavigationTest {
         assertNull(MusicQueueNavigation.transportPrevious("", emptyList()))
     }
 
+    @Test fun previousOnTheFirstVideoStartsItAgain() {
+        assertTrue(MusicQueueNavigation.isFirst("a", items))
+        assertFalse(MusicQueueNavigation.isFirst("b", items))
+        assertFalse(MusicQueueNavigation.isFirst("missing", items))
+        assertFalse(MusicQueueNavigation.isFirst("", emptyList()))
+    }
+
     @Test fun selectionCannotEscapeQueue() {
         assertEquals("c", MusicQueueNavigation.at(2, items))
         assertNull(MusicQueueNavigation.at(-1, items))

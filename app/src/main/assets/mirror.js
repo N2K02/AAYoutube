@@ -56,6 +56,32 @@
     }, true);
   });
   silence(document.querySelector && document.querySelector('video'));
+  // This page and the player on the car are two pages of one site and share its storage. YouTube keeps the
+  // quality there: the small picture's 240p became the car's, and the car's "as good as possible" made this
+  // one 1080p at every new video. So the quality of this page stays in this page.
+  var QUALITY_KEY = 'yt-player-quality';
+  var ownQuality = null;
+  function storeQuality(height) {
+    var now = Date.now();
+    ownQuality = JSON.stringify({ data: JSON.stringify({ quality: height, previousQuality: height }),
+      creation: now, expiration: now + 2419200000 });
+  }
+  try {
+    var store = Storage.prototype, getItem = store.getItem, setItem = store.setItem, removeItem = store.removeItem;
+    var isQuality = function (area, key) { return String(key) === QUALITY_KEY && area === window.localStorage; };
+    store.getItem = function (key) { return isQuality(this, key) ? ownQuality : getItem.apply(this, arguments); };
+    store.setItem = function (key, value) {
+      if (!isQuality(this, key)) return setItem.apply(this, arguments);
+      ownQuality = String(value);
+    };
+    store.removeItem = function (key) {
+      if (!isQuality(this, key)) return removeItem.apply(this, arguments);
+      ownQuality = null;
+    };
+    window.addEventListener('storage', function (e) {
+      if (e && e.key === QUALITY_KEY) e.stopImmediatePropagation();
+    }, true);
+  } catch (e) {}
   function pauseAll() {
     try { Array.prototype.forEach.call(document.querySelectorAll('video,audio'), function (v) { if (!v.paused) v.pause(); }); } catch (e) {}
   }
@@ -72,6 +98,8 @@
   var M = window.__aayMirror = S;
   M.videoOnly = false; M.lastId = ''; M.lastSeekAt = 0; M.phase = 'align'; M.seek = null; M.seekFails = 0; M.alignSince = 0; M.quality = ''; M.qualityAt = 0; M.cap = '';
   try { if (b0 && b0.initialCap) M.cap = b0.initialCap() || ''; } catch (e) {}
+  // YouTube reads the quality when it makes its player, long before the first picture has a size.
+  storeQuality({ small: 240, medium: 360, large: 480, hd720: 720 }[M.cap] || 360);
   M.doc = 0; M.seq = 0;
   // Every command names this document: a newer document invalidates the commands of older ones.
   try { var bb = window.AAYMirror; if (bb && bb.open) M.doc = bb.open(TOKEN) || 0; } catch (e) {}
@@ -574,6 +602,7 @@
       if (M.quality && M.phase !== 'stable' && TIERS.indexOf(want) > TIERS.indexOf(M.quality)) return;
       p.setPlaybackQualityRange(want, want);
       M.quality = want;
+      storeQuality(limit);
       M.qualityAt = Date.now();
     } catch (e) {}
   }

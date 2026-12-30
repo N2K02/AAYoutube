@@ -98,8 +98,18 @@ function page(options = {}) {
     createElement() { return { id: '', textContent: '' }; },
   };
 
+  // The browser's storage of the site, which every page of it shares.
+  const shared = options.shared || new Map();
+  class Storage {
+    getItem(k) { return shared.has(k) ? shared.get(k) : null; }
+    setItem(k, v) { shared.set(k, String(v)); }
+    removeItem(k) { shared.delete(k); }
+  }
+
   const sandbox = {
     HTMLMediaElement: FakeMedia,
+    Storage,
+    localStorage: new Storage(),
     document,
     location: { get search() { return search; }, get pathname() { return pathname; }, assign: (url) => navigations.push(url) },
     URLSearchParams,
@@ -724,6 +734,29 @@ test('no quality increase while the phone is re-aligning', () => {
   p.advance(20_000);
   p.M.layout(false); // would raise medium -> large
   assert.equal(p.qualityCalls.length, n);
+});
+
+test('the quality of the small picture never reaches the car, nor the other way round', () => {
+  const shared = new Map([['yt-player-quality', '{"data":"the car"}'], ['other', '1']]);
+  const p = page({ shared, initialCap: 'small' });
+  const stored = () => JSON.parse(JSON.parse(p.sandbox.localStorage.getItem('yt-player-quality')).data).quality;
+  assert.equal(stored(), 240, 'YouTube makes its player here with the small quality, not with the one of the car');
+  p.sandbox.localStorage.setItem('yt-player-quality', '{"data":"{\\"quality\\":144}"}'); // YouTube's own write
+  assert.equal(stored(), 144);
+  p.sandbox.localStorage.removeItem('yt-player-quality');
+  assert.equal(p.sandbox.localStorage.getItem('yt-player-quality'), null);
+  p.M.setCap('medium');
+  assert.equal(stored(), 360, 'the next video starts with what was asked for');
+  assert.equal(shared.get('yt-player-quality'), '{"data":"the car"}', 'the car keeps its own');
+  // The rest of the storage stays shared.
+  p.sandbox.localStorage.setItem('other', '2');
+  assert.equal(shared.get('other'), '2');
+  assert.equal(p.sandbox.localStorage.getItem('other'), '2');
+  let stopped = 0;
+  const event = (key) => ({ key, stopImmediatePropagation() { stopped++; } });
+  p.windowListeners.get('storage')(event('yt-player-quality'));
+  p.windowListeners.get('storage')(event('other'));
+  assert.equal(stopped, 1, "YouTube here does not hear of the car's choice");
 });
 
 test('quality ceilings match 240p/360p/480p/720p', () => {

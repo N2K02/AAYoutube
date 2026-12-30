@@ -2535,8 +2535,9 @@
       // still did not move is a silent clock stall, not buffering.
       var ct = v && isFinite(v.currentTime) ? v.currentTime : -1;
       var clockStallMs = 0;
+      // Another video, or this one from the start again, has a smaller time: that is no stall.
       if (playing && !v.seeking && v.readyState >= 3 && ct >= 0 && perf.lastClock >= 0 &&
-          perf.lastClockSrc === v && (ct - perf.lastClock) * 1000 < span * (v.playbackRate || 1) * 0.25)
+          same && ct >= perf.lastClock && (ct - perf.lastClock) * 1000 < span * (v.playbackRate || 1) * 0.25)
         clockStallMs = span;
       // Actually displayed frames: one requestVideoFrameCallback per window reads the compositor's
       // cumulative presentedFrames (no per-frame callback). -1 when unsupported or not rendered.
@@ -2691,7 +2692,12 @@
       if (button && !button.disabled && (!button.getAttribute || button.getAttribute('aria-disabled') !== 'true')) {
         button.click();
         console.log('[aay] ' + direction + ' fallback: button');
-      } else console.log('[aay] ' + direction + ' fallback unavailable');
+        return;
+      }
+      console.log('[aay] ' + direction + ' fallback unavailable');
+      // Nothing comes before this video: Previous starts it again instead of doing nothing.
+      var v = direction === 'next' ? null : getVideo();
+      if (v && !isAd() && isFinite(v.duration) && v.currentTime > 0) v.currentTime = 0;
     }
     if (player && typeof player[method] === 'function') {
       try {
@@ -2703,7 +2709,33 @@
     }
     clickControl();
   }
+  /* The last tenth of a second of a song stays in Android's buffer when its video goes, and was heard once more
+   * when the player let go of it: silence, a burst of the old song, silence, the new one. So the old one fades out
+   * first and plays on unheard until it goes. Not muted: Chromium would stop filling the buffer at once. */
+  var hushed = null;
+  function endHush() {
+    if (!hushed) return;
+    var h = hushed; hushed = null;
+    try { h.video.volume = h.volume; } catch (e) {}
+  }
+  function hush() {
+    var v = getVideo();
+    if (BROWSE || hushed || !v || v.paused || v.ended || v.muted || !(v.volume > 0.001)) return;
+    var h = hushed = { video: v, volume: v.volume, at: Date.now() };
+    [0.4, 0.1, 0.0002].forEach(function (part, i) {
+      var step = function () { if (hushed === h) v.volume = h.volume * part; };
+      if (i) later(step, i * 15); else step();
+    });
+    later(function () { if (hushed === h && Date.now() - h.at > 4500) endHush(); }, 5000); // it did not go after all
+  }
+  A.hush = hush;
+  // Not a volume anybody chose: YouTube would keep it for the next video.
+  window.addEventListener('volumechange', function (e) {
+    if (hushed && e.target === hushed.video) e.stopImmediatePropagation();
+  }, true);
+  window.addEventListener('emptied', function (e) { if (hushed && e.target === hushed.video) endHush(); }, true);
   function skip(direction) {
+    hush();
     var serial = ++skipSerial;
     var original = skipIdentity();
     var handler = H[direction === 'next' ? 'nexttrack' : 'previoustrack'];
@@ -3607,11 +3639,25 @@
       ' limit=' + (effectiveCap() || 'none') + (thermalHot ? ' hot' : ''));
   }
   A.logPlayingFormat = logPlayingFormat;
+  /* Auto asks YouTube for every tier, and then YouTube no longer looks at the size of the picture: on a car
+   * screen 613 pixels high, and for a song nobody watches, it went up to 4K. So Auto ends in the car at the
+   * first tier that fills the screen, 720p at least. Music mode keeps the same limit, because another one
+   * would load the stream again on the way there and back. */
+  function carSound() { return A.audioOnly && !A.backgroundAudioMode; }
+  function carCeiling() {
+    if (!A.isCar && !carSound()) return '';
+    var side = Math.min(window.innerWidth || 0, window.innerHeight || 0) * (window.devicePixelRatio || 1);
+    for (var i = qualityOrder.indexOf('hd720'); i < qualityOrder.length; i++)
+      if (qualityHeight[qualityOrder[i]] >= side) return qualityOrder[i];
+    return '';
+  }
   function desiredQuality() {
     // Smart Song Mode: minimum video quality to save bandwidth while audio plays.
     if (A.songModeActive) return 'tiny';
     if (bgSaverActive()) return BG_SAVER_QUALITY;
     var q = capForDevice(savedQuality());
+    var car = savedQuality() === 'auto' ? carCeiling() : '';
+    if (car && (q === 'auto' || qualityOrder.indexOf(q) > qualityOrder.indexOf(car))) q = car;
     if ((A.inPip || A.isMini) && (q === 'auto' || qualityOrder.indexOf(q) > qualityOrder.indexOf(PIP_MAX_QUALITY)))
       return PIP_MAX_QUALITY;
     return q;
@@ -3652,11 +3698,12 @@
     try { return (A.inPip || A.isMini) && !A.isCar && qualityHeight[p.getPlaybackQuality()] > 1080; } catch (e) { return false; }
   }
   function applyPreferredQuality(now) {
-    // Preserve the already buffered stream while the renderer is detached.
-    if (A.audioOnly && !A.backgroundAudioMode) return;
     if (BROWSE) return;
     var p = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
     if (!p) return;
+    // Preserve the already buffered stream while the renderer is detached. Only a video that was
+    // asked nothing yet gets the limit of Auto, as it loads.
+    if (carSound() && (savedQuality() !== 'auto' || qualityApply.last.indexOf(qualityVideoId() + ':') === 0)) return;
     var chosen = availableQuality(p, desiredQuality());
     // Each video uses its highest available tier at or below the saved
     // maximum. Only Auto is adaptive, including under temporary device/PiP

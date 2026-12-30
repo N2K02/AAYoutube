@@ -56,4 +56,12 @@ class CarAudioHandoffContractTest {
         val loud = web.substringAfter("RendererHandover(main, parking) {").substringBefore("\n    }")
         assertTrue(loud.contains("installScript") && loud.contains("window.__aay.loud()"))
     }
+
+    @Test fun theNextPageKnowsFromItsStartThatItIsInTheCarsMusicMode() {
+        val web = read("WebHost.kt")
+        val sync = web.substringAfter("private fun syncWebAudioMode(").substringBefore("\n    }")
+        assertTrue(sync.contains("scriptPlace != scriptPlace()") && sync.contains("installScript"))
+        val install = web.substringAfter("private fun installScript(").substringBefore("\n    }")
+        assertTrue("installed once for each change", install.contains("scriptPlace = scriptPlace()"))
+    }
 }

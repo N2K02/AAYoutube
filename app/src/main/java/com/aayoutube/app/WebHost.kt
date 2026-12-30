@@ -74,6 +74,8 @@ object WebHost {
     private var webGeneration = 0
     internal val rendererGeneration: Int get() = webGeneration
     private var scriptHandler: ScriptHandler? = null
+    /** What the installed script tells the next page: in the car, and music mode there. */
+    private var scriptPlace = false to false
     private var link: Messenger? = null
     private var linkEpoch = -1
     private var frozen = false
@@ -580,9 +582,12 @@ object WebHost {
             ";window.__AAY_SONG_MODE=" + smartSong.active + ";\n" + source
     }
 
+    private fun scriptPlace() = (carDisplay || carShown) to carAudioRetained.value
+
     private fun installScript(w: WebView) {
         runCatching { scriptHandler?.remove() }
         scriptHandler = null
+        scriptPlace = scriptPlace()
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             scriptHandler = WebViewCompat.addDocumentStartJavaScript(w, script(), setOf("https://*.youtube.com"))
         }
@@ -877,7 +882,14 @@ object WebHost {
 
     private val nextVideo = NextVideo(main, { shown || carShown || inPip.value }, ::otherMediaActive,
         { js("window.__aay&&window.__aay.goOn&&window.__aay.goOn()") },
-        { publish(snapshot.value.copy(advancing = false)) })
+        { stopKeepingCarSound(); publish(snapshot.value.copy(advancing = false)) })
+    private val carFocus = CarFocus(main, { app.getSystemService(android.media.AudioManager::class.java) },
+        { snapshot.value.playing })
+    private fun stopKeepingCarSound() = carFocus.release("none came")
+    private fun keepCarSound() {
+        val inCar = carDisplay || carProjectionActive() || carConnectionType > CarConnectionPolicy.NOT_CONNECTED
+        if (CarFocusPolicy.bridges(inCar, snapshot.value.userPaused, otherMediaHeldSince != 0L)) carFocus.bridge()
+    }
     private val parking = ParkingWindow { app }
     private val handover = RendererHandover(main, parking) {
         web?.let(::installScript)
@@ -1296,6 +1308,8 @@ object WebHost {
         shown, inPip.value, carDisplay || carProjectionActive(), Features.current.backgroundPlay)
 
     private fun syncWebAudioMode(pipEntering: Boolean = false) {
+        // The next page has to know from its start whether it is in the car, and whether anybody sees it.
+        web?.takeIf { scriptPlace != scriptPlace() }?.let(::installScript)
         js("window.__aay&&window.__aay.audioMode&&window.__aay.audioMode(${carAudioRetained.value},${!pipEntering && backgroundWebAudio()})")
     }
 
@@ -1825,6 +1839,7 @@ object WebHost {
         // Quit, idle shutdown and renderer replacement: no hold, listener, timed wake
         // lock or delayed resume may outlive (or act on the successor of) this renderer.
         cancelOtherMediaWork("WebView released")
+        carFocus.release("player closed")
         unregisterThermalWatch()
         resetResumeBudget()
         cancelTransportTrace()
@@ -2009,6 +2024,7 @@ object WebHost {
         }
         val playlist = playlistId?.let { "&list=" + Uri.encode(it) }.orEmpty()
         AppLog.add("MEDIA", "Open queued video id=$id playlistContext=${playlistId != null}")
+        if (snapshot.value.playing) js("window.__aay&&window.__aay.hush&&window.__aay.hush()")
         load("$base/watch?v=${Uri.encode(id)}" + playlist +
             (if (startSec > 0) "&t=${startSec}s" else "") + "&aay=1")
     }
@@ -2561,7 +2577,11 @@ object WebHost {
         // The new page of the next video starts without a sound of its own; only what plays has arrived.
         if (incoming.playing) nextVideo.end("it plays")
         else if (incoming.userPaused) nextVideo.end("paused by the user")
-        else if (NextVideoPolicy.begins(previous, incoming, goesOnHere())) nextVideo.begin(incoming.follow)
+        else if (NextVideoPolicy.begins(previous, incoming, goesOnHere())) {
+            nextVideo.begin(incoming.follow)
+            keepCarSound()
+        }
+        if (incoming.userPaused) carFocus.release("paused by the user")
         if (nextVideo.active) playbackWanted = true
         else if (incoming.ended || incoming.id.isBlank()) playbackWanted = false
         if (incoming.playing || incoming.buffering || incoming.id != previous.id || !playbackWanted) {
@@ -2687,6 +2707,7 @@ object WebHost {
             expectedWatchVideoId = incomingId?.takeIf { route == "/watch" && it.isNotBlank() }
             selectedWatchVideoId.value = expectedWatchVideoId.orEmpty()
             if (PlaybackRoutePolicy.shouldClearPrevious(route, incomingId, previous.id)) {
+                if (mainFrameAllowsPlayback && previous.playing) keepCarSound()
                 playbackWanted = nextVideo.active
                 unexpectedPauseRecoveryUntil = 0L
                 val cleared = Snap(advancing = nextVideo.active)

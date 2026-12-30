@@ -121,6 +121,7 @@ function playerPage(options = {}) {
     __AAY_CFG: Object.assign({ backgroundPlay: true, blockAds: false, sponsorBlock: false, returnDislike: false }, options.cfg || {}),
     __AAY_BROWSE: !!options.browse,
     __AAY_CAR: !!options.car,
+    __AAY_AUDIO_ONLY: !!options.carSound,
     ytcfg: options.signedIn === undefined ? null : {
       get(name) { return name === 'LOGGED_IN' ? options.signedIn : undefined; },
     },
@@ -873,6 +874,20 @@ test('Previous restarts current video after five seconds without changing tracks
   assert.equal(p.video.currentTime, 0);
   assert.equal(handlers, 0);
   assert.equal(p.previousVideoCalls, 0);
+});
+
+test('Previous on the first video starts it again when nothing comes before it', () => {
+  const p = playerPage({ skipPlayer: true });
+  p.video.currentTime = 3;
+  p.window.__aay.cmd('prev');
+  assert.equal(p.previousVideoCalls, 1, 'YouTube is asked first');
+  p.flush();
+  assert.equal(p.video.currentTime, 0);
+  const q = playerPage({ skipPlayer: true });
+  q.video.currentTime = 3;
+  q.window.__aay.cmd('next');
+  q.flush();
+  assert.equal(q.video.currentTime, 3, 'Next at the end never starts the video again');
 });
 
 test('car surface tap seeks within visible progress bar but ignores ordinary taps', () => {
@@ -1712,6 +1727,46 @@ test('Auto retains adaptive quality under thermal and mini or PiP ceilings', () 
   assert.deepEqual(p.qualityCalls.at(-1), ['tiny', 'highres']);
 });
 
+test('Auto ends in the car at what its screen can show, and nowhere else', () => {
+  const inCar = (width, height, cfg) => {
+    const p = playerPage({ quality: true, noVideo: true, car: true, cfg: { preferredQuality: 'auto', ...cfg } });
+    p.window.innerWidth = width; p.window.innerHeight = height;
+    p.window.__aay.applyQuality();
+    return p.qualityCalls.at(-1);
+  };
+  assert.deepEqual(inCar(1280, 613), ['tiny', 'hd720']);
+  assert.deepEqual(inCar(800, 480), ['tiny', 'hd720'], '720p at least');
+  assert.deepEqual(inCar(1920, 1080), ['tiny', 'hd1080']);
+  assert.deepEqual(inCar(2560, 1440), ['tiny', 'hd1440']);
+  assert.deepEqual(inCar(2560, 1440, { thermal: 3 }), ['tiny', 'hd1080'], 'a hot phone goes lower');
+  assert.deepEqual(inCar(1280, 613, { preferredQuality: 'hd1080' }), ['hd1080', 'hd1080'], 'a chosen quality stays');
+  const phone = playerPage({ quality: true, noVideo: true, cfg: { preferredQuality: 'auto' } });
+  phone.window.__aay.applyQuality();
+  assert.deepEqual(phone.qualityCalls.at(-1), ['tiny', 'highres']);
+});
+
+test('each song in the car\'s music mode is limited once as it loads, and never loaded again for it', () => {
+  const p = playerPage({ quality: true, carSound: true, cfg: { preferredQuality: 'auto' } });
+  p.window.innerWidth = 1280; p.window.innerHeight = 613;
+  p.video.trigger('loadedmetadata');
+  p.flush();
+  assert.deepEqual(p.qualityCalls, [['tiny', 'hd720']]);
+  p.window.__aay.cmd('pause');
+  p.window.__aay.applyQuality();
+  p.runIntervals();
+  assert.equal(p.qualityCalls.length, 1);
+  p.window.__aay.cmd('play');
+  p.location.search = '?v=nextCarSong'; p.location.href = 'https://m.youtube.com/watch?v=nextCarSong'; p.video.currentTime = 0;
+  p.emitWindow('loadstart', { target: p.video });
+  p.video.trigger('loadedmetadata');
+  p.emitWindow('playing', { target: p.video });
+  p.advance(1000); p.flush();
+  p.runIntervals();
+  assert.deepEqual(p.qualityCalls.slice(1), [['tiny', 'hd720']], 'the next song too');
+  p.window.__aay.car(true); p.window.__aay.audioMode(false, false); p.flush();
+  assert.equal(p.qualityCalls.length, 2, 'the way back to the picture keeps the stream');
+});
+
 test('captured media loadstart binds a new video immediately without DOM ticks', () => {
   const p = playerPage({ noVideo: true });
   const next = new p.video.constructor();
@@ -2290,6 +2345,11 @@ test('diagnostics separate a silent clock stall from buffering and read displaye
   p.runIntervals();
   assert.equal(p.perfReports.at(-1).clockStallMs, 0);
   assert.equal(p.perfReports.at(-1).displayed, 600, 'compositor-presented frames between readings');
+  // The next video begins at 0 again: a smaller time is no stall.
+  p.video.currentTime = 3;
+  p.advance(31000);
+  p.runIntervals();
+  assert.equal(p.perfReports.at(-1).clockStallMs, 0);
   // Buffering: readyState < 3 is buffering, never a clock stall.
   p.video.readyState = 2;
   p.video.trigger('waiting');
@@ -2298,7 +2358,7 @@ test('diagnostics separate a silent clock stall from buffering and read displaye
   const buffering = p.perfReports.at(-1);
   assert.equal(buffering.clockStallMs, 0);
   assert.ok(buffering.bufferMs >= 30000);
-  assert.ok(rvfc <= 4, 'one frame callback per window, never per frame');
+  assert.ok(rvfc <= 5, 'one frame callback per window, never per frame');
 });
 
 test('at most one outstanding frame callback; a new video element cancels and invalidates it', () => {
@@ -3486,4 +3546,26 @@ test('after an end the app goes on only when YouTube should have and did not', (
   assert.equal(b.following('two'), true, 'a next video that is loaded silent is wanted');
   b.PAUSED = true;
   assert.equal(b.following('two'), false);
+});
+
+test('Next fades the old song out before it goes, and the next one is as loud as before', () => {
+  const p = playerPage({});
+  p.video.volume = 0.8;
+  p.flush();
+  p.video.muted = false;
+  p.window.__aay.hush();
+  p.flush();
+  assert.ok(p.video.volume > 0 && p.video.volume < 0.001, 'unheard, but not muted: the buffer goes on being filled');
+  assert.equal(p.video.muted, false);
+  assert.equal(p.video.paused, false);
+  assert.equal(p.emitWindow('volumechange', { target: p.video }), false, 'YouTube does not take it for a volume that was chosen');
+  p.emitWindow('emptied', { target: p.video });
+  assert.equal(p.video.volume, 0.8);
+  p.window.__aay.hush();
+  p.advance(5000);
+  p.flush();
+  assert.equal(p.video.volume, 0.8, 'the page did not load: this one is heard again');
+  p.window.__aay.cmd('pause');
+  p.window.__aay.hush();
+  assert.equal(p.video.volume, 0.8, 'nothing to fade in a paused video');
 });

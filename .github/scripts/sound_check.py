@@ -440,6 +440,7 @@ GROUPS = {
     "call": [nothing, go_home, unseen_screen_off],
     "others": [nothing, go_home, unseen_screen_off],
     "icon": [],
+    "car": [],
     "ends": [],
     "floating": [nothing, floating, floating_screen_off, floating_back],
 }
@@ -575,6 +576,105 @@ def behind_another_app():
     shell("am start -W -a android.settings.SETTINGS")
 
 
+def focus_times():
+    """Who had Android's audio focus and when, as [seconds, taken or given back, client]: its own history of today."""
+    times = []
+    for line in shell("dumpsys audio", check=False).splitlines():
+        found = re.search(r"(\d\d):(\d\d):(\d\d):(\d\d\d) (requestAudioFocus|abandonAudioFocus)\(\) from uid/pid.*? clientId=(\S+)", line)
+        if found:
+            h, m, sec, ms = (int(x) for x in found.groups()[:4])
+            times.append((h * 3600 + m * 60 + sec + ms / 1000, found[5].startswith("request"), found[6]))
+    return times
+
+
+def free_stretches(since):
+    """Milliseconds in which nobody had the focus, once it was taken: Android Auto lets go of the car's speakers then."""
+    holder, free_at, free = None, None, []
+    for at, taken, client in focus_times():
+        if taken:
+            if free_at is not None and free_at >= since:
+                free.append(round((at - free_at) * 1000))
+            holder, free_at = client, None
+        elif client == holder:
+            holder, free_at = None, at
+    return free
+
+
+def today():
+    h, m, sec = shell("date +%H:%M:%S").strip().split(":")
+    return int(h) * 3600 + int(m) * 60 + int(sec)
+
+
+def tones(raw):
+    """What is heard as [milliseconds, 330, 990 or 0]: the songs of the list PLsongs have these tones in turn."""
+    samples = array.array("h", raw[:len(raw) // FRAME * FRAME])[::2]
+    size, heard = RATE // 100, []
+    for at in range(0, len(samples) - size, size):
+        part = samples[at:at + size]
+        power = {}
+        for hz in (330, 990):
+            c = sum(x * math.cos(2 * math.pi * hz * i / RATE) for i, x in enumerate(part))
+            q = sum(x * math.sin(2 * math.pi * hz * i / RATE) for i, x in enumerate(part))
+            power[hz] = math.hypot(c, q) / size
+        hz = max(power, key=power.get)
+        kind = hz if power[hz] > 30 else 0
+        if heard and heard[-1][1] == kind:
+            heard[-1][0] += 10
+        else:
+            heard.append([10, kind])
+    return heard
+
+
+def starts(heard):
+    """What is wrong with the way each song begins: a burst before a cut, or the old song once more."""
+    wrong, last = [], 0
+    songs = [part for part in heard if part[1] == 0 and part[0] >= 100 or part[1]]
+    for at, (ms, hz) in enumerate(songs):
+        if not hz:
+            continue
+        # What the slow machine drops within a song is no cut: only a silence before and after makes a burst.
+        # Bursts were up to 150 ms long. Next may also be pressed a second into a song.
+        if 0 < at < len(songs) - 1 and not songs[at - 1][1] and not songs[at + 1][1] and ms < 400:
+            wrong.append(f"{ms} ms of {hz} Hz between two silences")
+        elif at and not songs[at - 1][1] and hz == last:
+            wrong.append(f"{hz} Hz again")
+        last = hz
+    return wrong
+
+
+def car(label):
+    """One song follows another, on the phone and in the car: the sound of each begins once."""
+    result = {}
+    begin("&list=PLsongs")
+    for where in ("phone", "car"):
+        if where == "car":
+            to_the_other_screen()
+        for title, presses in (("by itself", 0), ("Next", 5)):
+            shell(f"logcat -c; logcat -b events -c; log -t CHECK 'step {where} {title}'", check=False)
+            since, recording = today(), Recording()
+            for _ in range(presses):
+                time.sleep(5)
+                shell("cmd media_session dispatch next")
+            time.sleep(5 if presses else 42)
+            with LISTENER.lock:
+                raw = bytes(LISTENER.data[recording.start:])
+            heard, free = tones(raw), free_stretches(since)
+            wrong = starts(heard)
+            result[f"{where} {title}"] = recording.gaps()
+            print(f"  {label:8} {where} {title}: wrong {wrong}, focus free for {free} ms, heard (ms, tone) {heard}", flush=True)
+            died = shell("logcat -d -b events | grep -E 'am_anr|am_crash|am_kill' | grep aayoutube", check=False)
+            if label != "after":
+                continue
+            print(shell("logcat -d -v time | grep -E 'AAYouTube-(JS|PLAY|MEDIA|FOCUS)' | grep -vE 'standin. at|positions heard|HISTORY' | cut -c7-200 | tail -60", check=False))
+            if wrong:
+                PROBLEMS.append(f"{where}, {title}: {'; '.join(wrong)}")
+            if where == "car" and any(ms > 500 for ms in free):
+                PROBLEMS.append(f"car, {title}: nobody had the focus for {max(free)} ms")
+            if died.strip():
+                PROBLEMS.append(f"{where}, {title}: {died.strip()}")
+    return result
+
+
 def ends(label):
     """A video plays to its end with the screen off: the next one comes, or nothing does."""
     result = {}
@@ -632,10 +732,10 @@ def use(label, apk):
     for name, steps in GROUPS.items():
         if os.environ.get("SOUND") in GROUPS and os.environ["SOUND"] != name:
             continue
-        if name in ("display", "moves"):
+        if name in ("display", "moves", "car"):
             SCREEN[:] = [second_display()]
-        if name == "ends":
-            result.update(ends(label))
+        if name in ("ends", "car"):
+            result.update((ends if name == "ends" else car)(label))
             continue
         begin(autoPip=name in ("floating", "fast"))
         for step in steps:
