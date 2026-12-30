@@ -43,6 +43,8 @@ class ProjectedPhoneNavigationTest {
         val cover = pane.substringAfter("private fun VideoCover(").substringBefore("/** The mirror WebView")
         assertTrue("edge to edge at every size", cover.contains("Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop"))
         assertFalse(cover.contains("Button"))
+        // The car gives the page back while the window is open.
+        assertTrue(read("Screens.kt").contains("VideoCover(cover, snap.title, shown = handingOver, Modifier.fillMaxSize())"))
     }
 
     @Test fun phonePipDoesNotChangeProjectedPlayer() {

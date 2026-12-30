@@ -167,6 +167,9 @@ object WebHost {
     private var skipTraceOrigin = ""
     private var skipTraceStartedAt = 0L
     private var modeHandoffStartedAt = 0L
+        set(value) { field = value; if (value == 0L) handingOver.value = false }
+    /** The page went to the car or came back, and does not play again yet. */
+    val handingOver = MutableStateFlow(false)
     private val modeMeter = ModeTransitionMeter()
     private val modeDeadline = Runnable {
         modeMeter.expire(SystemClock.elapsedRealtime())?.let { e ->
@@ -197,6 +200,7 @@ object WebHost {
         modeHandoffStartedAt = now
         main.removeCallbacks(modeDeadline)
         if (modeMeter.running) main.postDelayed(modeDeadline, 30_000L)
+        handingOver.value = modeMeter.running
         AppLog.add("CAR", "Mode handoff start direction=$direction positionMs=${state.posMs} " +
             "generation=$webGeneration playing=${state.playing} buffering=${state.buffering}")
     }
