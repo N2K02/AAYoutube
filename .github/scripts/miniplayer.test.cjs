@@ -3555,9 +3555,9 @@ test('after an end the app goes on only when YouTube should have and did not', (
 function fakeCover(why = '') {
   const cover = { busy: false, why, starts: 0, stops: [], at: null,
     ready() { return this.busy ? 'busy' : this.why; },
-    start(player, change, done, same) {
+    start(player, change, done, same, wait) {
       if (this.busy || this.why) return this.why || 'busy';
-      this.busy = true; this.starts++; this.done = done; this.same = same;
+      this.busy = true; this.starts++; this.done = done; this.same = same; this.wait = wait;
       change();
       return '';
     },
@@ -3617,7 +3617,20 @@ test('song mode: with the screen off it begins before the page is hidden from th
   assert.equal(p.window.__aay.unseenReady(), 'song mode comes first', 'nor in the middle of it');
   p.player.setCurrentQuality('tiny'); cover.end(); p.flush();
   p.advance(9000);
+  assert.equal(p.window.__aay.unseenReady(), 'covering', 'the sound is carried over that too');
+  assert.equal(cover.starts, 2);
+  assert.equal(p.window.__aay.unseenReady(), 'covering');
+  cover.at = 30;
   assert.equal(p.window.__aay.unseenReady(), 'ok');
+  p.navigator.userActivation = { isActive: true };
+  assert.equal(p.window.__aay.unseenGo(), 'ok');
+  p.advance(500);
+  assert.equal(cover.wait(), true);
+  p.advance(200);
+  assert.equal(cover.wait(), false, 'the browser is done with its pause');
+  cover.end(); p.flush();
+  assert.equal(p.window.__aay.unseenReady(), 'ok', 'one try for each stream');
+  assert.equal(cover.starts, 2);
 });
 
 test('song mode: a page that cannot do it is hidden as before', () => {

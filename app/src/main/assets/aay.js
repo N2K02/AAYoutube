@@ -549,14 +549,31 @@
   // These answer 'ok' or, in a few words for the log, why not.
   A.unseenReady = function () {
     var v = getVideo();
-    var no = !A.isBg || !unseen ? 'seen' : lightPending(v) ? 'song mode comes first' : !v ? 'no video' : v.ended ? 'ended' :
+    var no = !A.isBg || !unseen ? 'seen' : !hiding.on && lightPending(v) ? 'song mode comes first' : !v ? 'no video' : v.ended ? 'ended' :
       v.paused ? 'paused' : v.readyState < 3 ? 'loading' : isAd() ? 'ad' : streamJustStarted(v) ? 'just started' :
       useless && useless === qualityVideoId() ? 'decoded anyway' : '';
     if (no) return no;
+    if (hidingCovered(v)) return 'covering';
     unseenTapUntil = Date.now() + 1000;
     return 'ok';
   };
+  /* The browser pauses the video as it hides it, for about a tenth of a second. The copy of the sound (cover.js)
+   * is heard over that: first it starts, then the app hides the page, then the player gets the sound back. */
+  var hiding = { on: false, src: '', wentAt: 0 };
+  function hidingCovered(v) {
+    var cover = window.__aayCover;
+    if (hiding.on) return cover.busy && cover.heardAt() === null;
+    if (!cover || !songModeOn() || light.fails >= 2 || hiding.src === v.currentSrc) return false;
+    hiding.src = v.currentSrc; // one try for each stream
+    var id = qualityVideoId(), began = Date.now();
+    hiding.wentAt = 0;
+    hiding.on = !cover.start(getVideo, function () {}, function () { hiding.on = false; schedReport(0); },
+      function () { return qualityVideoId() === id; },
+      function () { return Date.now() - began < 9000 && (!hiding.wentAt || Date.now() - hiding.wentAt < 600); });
+    return hiding.on;
+  }
   A.unseenGo = function () {
+    hiding.wentAt = Date.now();
     var v = getVideo();
     if (!A.isBg || !v || v.paused) return 'not playing';
     if (!(navigator.userActivation && navigator.userActivation.isActive)) return 'tap not counted';
@@ -3491,7 +3508,7 @@
     var v = getVideo();
     return !(v && v.duration === Infinity); // a live stream
   }
-  function isLight() { return !!light.key && qualityApply.key === light.key && light.key.indexOf(qualityVideoId() + ':') === 0; }
+  function isLight() { return !!light.key && qualityApply.last === light.key && light.key.indexOf(qualityVideoId() + ':') === 0; }
   function stopCover(why, stay) { if (window.__aayCover && window.__aayCover.busy) window.__aayCover.stop(why, stay); }
   function seenChanged() {
     if (BROWSE) return;

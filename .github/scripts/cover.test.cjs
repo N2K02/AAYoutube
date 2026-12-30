@@ -301,3 +301,20 @@ test('a new element of the player is as silent as the old one, from its first mo
   assert.equal(seen.how, 'done', p.logs.join('; '));
   assert.equal(next.volume_, 1);
 });
+
+test('an interruption of the same stream is covered for as long as it lasts', async () => {
+  const p = page();
+  p.feed(MP4, [1, 2, 3]);
+  p.video.paused = false; p.video.currentTime = 40;
+  let over = false, how = '', least = 1;
+  assert.equal(p.cover.start(() => p.video, () => {}, h => { how = h; }, null, () => !over), '');
+  await p.advance(6000);
+  assert.ok(p.cover.heardAt() > 45, 'it waits');
+  p.video.paused = true;
+  await p.advance(180);
+  p.video.paused = false; over = true;
+  await p.advance(4000, () => { least = Math.min(least, p.video.volume_ + (p.cover.busy ? p.audio().volume_ : 0)); });
+  assert.equal(how, 'done', p.logs.join('; '));
+  assert.ok(least >= 0.99);
+  assert.ok(Math.abs(p.video.currentTime - 50.18) < 0.03, String(p.video.currentTime));
+});

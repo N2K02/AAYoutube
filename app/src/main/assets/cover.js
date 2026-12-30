@@ -334,9 +334,10 @@
       if (v && Math.abs(v.currentTime - a.currentTime) > 0.5) v.currentTime = a.currentTime;
       return drop('no more sound, the player goes on alone');
     }
+    if (c.wait && !c.reloaded && !c.wait()) c.reloaded = true;
     if (!v || !c.reloaded) {
       // The player kept its stream after all: there is nothing to wait for.
-      if (now - c.changedAt > 3500 && v && !v.paused && v.readyState >= 3 && v.currentSrc === c.src) c.reloaded = true;
+      if (!c.wait && now - c.changedAt > 3500 && v && !v.paused && v.readyState >= 3 && v.currentSrc === c.src) c.reloaded = true;
       return;
     }
     if (v.paused || v.readyState < 1) return;
@@ -378,12 +379,13 @@
     },
     /** Plays the copy, then calls [change], which makes the player load another stream. [done] hears how it ended:
      *  'done', 'stopped' by stop(), 'covering' if the change was made but not hidden to its end, or 'loading' if nothing changed.
-     *  [same] says whether it is still the same video. */
-    start: function (player, change, done, same) {
+     *  [same] says whether it is still the same video. Where the stream stays and something else interrupts the
+     *  player, [wait] is true until that is over. */
+    start: function (player, change, done, same, wait) {
       var v = player(), why = this.ready(v);
       if (why) return why;
       var units = tapeOf(v).playable(), source = new MS(), audio = document.createElement('audio');
-      c = { player: player, first: v, change: change, done: done || function () {}, same: same || function () { return true; }, audio: audio, phase: 'loading',
+      c = { player: player, first: v, change: change, done: done || function () {}, same: same || function () { return true; }, wait: wait, audio: audio, phase: 'loading',
         began: performance.now(), speed: rate.get.call(v), url: createUrl.call(URL, source) };
       var mine = c;
       audio.preservesPitch = true;

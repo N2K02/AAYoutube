@@ -11,6 +11,10 @@ internal object UnseenVideoPolicy {
     /** A new stream (next video, other quality) is hidden again as soon as it plays. */
     const val RELOAD_POLL_MS = 400L
     const val RELOAD_POLLS = 40
+    /** The page plays a copy of the sound first (cover.js), so that nobody hears the video being hidden. */
+    const val COVERING = "covering"
+    const val COVER_POLL_MS = 150L
+    const val COVER_POLLS = 35
     const val TAP_MS = 150L
     const val PROOF_MS = 2_500L
     /** Chromium stops the decoder 10 s after the page was hidden. */
@@ -57,7 +61,7 @@ internal object UnseenVideoPolicy {
  * The same happens when Chromium itself plays on after another app's sound or a call. So every pause gives
  * the picture back, silently, and the steps follow once it has played on for a while.
  *
- * Every hiding is a short gap in the sound, and the sound comes first. So it happens only with the screen
+ * Every hiding is a short gap in the sound, unless the page can cover it, and the sound comes first. So it happens only with the screen
  * off, once for each time the video plays unseen, never as another try, and not again for a video that
  * Chromium decodes anyway. What is hidden stays hidden when the screen goes on, until the app is seen.
  *
@@ -82,6 +86,7 @@ internal class UnseenVideo(
     private var busySince = 0L
     private var polls = 0
     private var played = 0
+    private var covering = 0
     private val start = Runnable { begin() }
 
     /** Call on every change of screen, window or car, and on every report that the video plays. */
@@ -175,6 +180,11 @@ internal class UnseenVideo(
             return
         }
         ask("unseenReady") { ready ->
+            if (ready == UnseenVideoPolicy.COVERING && covering++ < UnseenVideoPolicy.COVER_POLLS) {
+                main.postDelayed(start, UnseenVideoPolicy.COVER_POLL_MS)
+                return@ask
+            }
+            covering = 0
             if (ready != "ok") {
                 state = "not hidden: $ready"
                 busySince = 0L // the next report that it plays starts over
