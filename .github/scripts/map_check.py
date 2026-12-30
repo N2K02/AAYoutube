@@ -202,7 +202,8 @@ def main(apk, map_apk):
     key("POWER")
     time.sleep(10)
     print("    " + str(said(r"sharing stopped.*")), flush=True)
-    expect(bool(said(r"sharing stopped: Android")), "Android ended the sharing")
+    if sdk() >= 36:  # Android 15 only hides the app, up to its first quarterly release
+        expect(bool(said(r"sharing stopped: Android")), "Android ended the sharing")
     expect(playing(), "the video plays on")
     locked = box(shot("locked"))
     expect(locked is None, "no card for a locked phone")
