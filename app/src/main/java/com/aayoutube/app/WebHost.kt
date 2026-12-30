@@ -1295,10 +1295,10 @@ object WebHost {
         syncWebAudioMode(pipEntering = on)
     }
 
-    /** The window gets another size: see [FirstPicture]. */
-    fun waitForFirstPicture(root: View) {
-        web?.takeIf { it.isAttachedToWindow && it.isShown && it.rootView === root && fullscreenView.value == null }
-            ?.let { FirstPicture.waitFor(root, it) }
+    /** The window gets another size: see [FirstPicture]. [video] is where the video was in it. */
+    fun waitForFirstPicture(window: android.view.Window, floating: Boolean, video: android.graphics.Rect?) {
+        web?.takeIf { it.isAttachedToWindow && it.isShown && it.rootView === window.decorView && fullscreenView.value == null }
+            ?.let { FirstPicture.waitFor(window, it, floating, video) }
     }
 
     /** Android begins to shrink the app: the controls over the video go now, not after the move. */
