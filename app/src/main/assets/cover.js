@@ -213,7 +213,7 @@
    * element that fell silent plays on unheard for EMPTY_MS before it goes or loads something else. */
   // Nobody hears QUIET. At 0 Chromium takes an element for muted, stops filling its sound and may give Android's away.
   var QUIET = 0.0002;
-  var NEAR_S = 0.012, FADE_MS = 30, RISE_MS = 70, EMPTY_MS = 300, NUDGE_S = 0.4, SETTLE_MS = 150;
+  var NEAR_S = 0.012, FADE_MS = 30, RISE_MS = 70, EMPTY_MS = 300, NUDGE_S = 0.4, STEADY_MS = 300, SHOWN_MS = 1200;
   /* Brings an element nobody hears to where the other one is: a jump if it is far, then a little faster or slower.
    * Both clocks are read in the same moment. Answers true once it is there twice in a row. */
   var losses = {};      // what a change of speed itself costs an element, learned from the last time
@@ -224,7 +224,8 @@
     this.jumps = 0;
     this.lead = 0.15;
     this.until = 0;
-    this.good = 0;
+    this.seen = [];       // how far apart they were lately
+    this.expects = null;  // what the last change of speed should bring
     this.began = 0;
     this.trace = [];    // for the log: how far apart, each time it was looked at
     this.nudged = false;
@@ -233,21 +234,22 @@
   }
   Meeting.prototype.step = function (now, normal) {
     var off = this.from.currentTime - this.to.currentTime;
-    if (this.from.seeking || this.from.readyState < 3 || this.from.paused) { this.good = 0; return false; }
+    if (this.from.seeking || this.from.readyState < 3 || this.from.paused) { this.seen = []; return false; }
     if (this.backAt && now >= this.backAt) { this.backAt = 0; this.speed(normal); }
     if (now < this.until) return false;
-    this.off = off;
     if (!this.began) this.began = now;
-    if (this.trace.length < 24) this.trace.push(Math.round(off * 1000));
+    off = this.settled(now, off, normal);
+    if (off === null) return false;
+    this.off = off;
+    if (this.trace.length < 12) this.trace.push(Math.round(off * 1000));
     // A slow device may never read its clocks that finely; 40 ms apart is still one sound, not two.
     var near = now - this.began < 3000 ? NEAR_S : now - this.began < 5000 ? 0.025 : 0.04;
     if (Math.abs(off) <= near * normal) {
       this.speed(normal);
-      this.until = now + 60;
       if (this.nudged) losses[this.from.tagName] = this.loss;
-      return ++this.good >= 2;
+      return true;
     }
-    this.good = 0;
+    this.seen = [];
     if (off > 2 || off < -0.3) {
       if (this.jumps >= 4) return false;
       // Loading takes time there: as long as the last jump took.
@@ -256,6 +258,7 @@
       this.speed(normal);
       this.from.currentTime = this.to.currentTime + this.lead * normal;
       this.until = now + 100;
+      this.expects = null;
       return false;
     }
     // Standing still is a speed of 0; YouTube notices nothing of it, unlike of a pause. A short change of speed
@@ -267,8 +270,28 @@
     this.speed(normal * factor);
     // The sound that is on its way out already keeps its speed: read the clocks only once that has settled.
     this.backAt = now + Math.min(2000, takes);
-    this.until = this.backAt + SETTLE_MS;
+    this.until = this.backAt;
+    this.before = off;
+    this.expects = off + this.loss * normal;
     return false;
+  };
+
+  /* A change of speed, or a jump, is heard only once the sound that is on its way out is through: some 50 ms on a
+   * computer, 300 ms and more on a phone or in a car. The clocks show it no earlier. So they count only when they
+   * have stayed together for a while, and when the last change has shown. Null: not yet. */
+  Meeting.prototype.settled = function (now, off, normal) {
+    var seen = this.seen, first = 0, i;
+    seen.push([now, off]);
+    while (seen.length - first > 2 && now - seen[first + 1][0] >= STEADY_MS) first++;
+    if (first) seen.splice(0, first);
+    if (now - seen[0][0] < STEADY_MS) return null;
+    var values = seen.map(function (x) { return x[1]; }).sort(function (x, y) { return x - y; });
+    // Clocks that jitter by more than that never settle: from then on their middle has to do.
+    if (values[values.length - 1] - values[0] > 0.012 * normal && now - this.until < SHOWN_MS * 2) return null;
+    i = values[values.length >> 1];
+    if (this.expects !== null && now - this.until < SHOWN_MS && Math.abs(i - this.before) < Math.abs(this.expects) / 2) return null;
+    this.expects = null;
+    return i;
   };
 
   var READY_MS = 9000, NEED_S = 18, LONGEST_MS = 25000;
@@ -279,7 +302,7 @@
       if (buffered.start(i) <= v.currentTime + 0.1 && buffered.end(i) > v.currentTime) return buffered.end(i) - v.currentTime;
     return 0;
   }
-  function traced(m) { return m && m.trace.length ? ' (' + m.trace.join(' ') + ')' : ''; }
+  function traced(m) { return m && m.trace.length ? ' (' + m.trace.join('/') + ')' : ''; }
   function log(text) { console.log('[aay] sound cover: ' + text); }
   function tapeOf(v) { return v && (bySrc.get(v.currentSrc) || bySrc.get(v.src)); }
 
@@ -298,6 +321,8 @@
     clearInterval(was.timer);
     if (was.shield) was.shield.end();
     var end = function () {
+      var v = was.player();
+      if (was.phase === 'done' && v) log('a moment later ' + was.held + '/' + Math.round((v.currentTime - was.audio.currentTime) * 1000) + ' ms apart');
       guarded(function () { pause.call(was.audio); was.audio.removeAttribute('src'); was.audio.load(); });
       guarded(function () { URL.revokeObjectURL(was.url); });
     };
@@ -349,7 +374,13 @@
         c.src = v.currentSrc;
         log('heard, ' + Math.round(c.off * 1000) + ' ms apart, ' + Math.round(ahead(a, a.buffered)) + ' s of sound' + c.trace);
         var mine = c;
-        setTimeout(function () { if (c === mine) { c.changedAt = performance.now(); c.src = v.currentSrc; c.change(); } }, EMPTY_MS);
+        setTimeout(function () {
+          if (c !== mine) return;
+          c.changedAt = performance.now();
+          c.src = v.currentSrc;
+          c.held = Math.round((a.currentTime - v.currentTime) * 1000);
+          c.change();
+        }, EMPTY_MS);
       });
     }
     if (c.phase !== 'covering') return;
