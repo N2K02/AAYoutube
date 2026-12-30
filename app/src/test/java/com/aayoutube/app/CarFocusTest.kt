@@ -48,7 +48,7 @@ class CarFocusTest {
     @Test fun chromiumTakesItWithoutAMomentOfNobody() {
         val focus = read("CarFocus.kt")
         val ask = focus.substringAfter("private fun ask() {").substringBefore("\n    }")
-        assertTrue("never from a video that plays", ask.indexOf("if (plays()) return") in 0 until ask.indexOf("requestAudioFocus"))
+        assertTrue("never from a video that is heard", ask.indexOf("if (heard()) return") in 0 until ask.indexOf("requestAudioFocus"))
         assertTrue(ask.contains("AUDIOFOCUS_LOSS) release("))
         assertFalse("a play that is only reported has no focus yet", read("WebHost.kt").contains("carFocus.release(\"it plays"))
     }
