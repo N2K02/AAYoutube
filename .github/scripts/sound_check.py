@@ -122,7 +122,8 @@ class Recording:
         samples = array.array("h", raw[:len(raw) // FRAME * FRAME])[::2]
         self.missing = int((seconds - len(samples) / RATE) * 1000)
         self.loudest = max(samples, default=0)
-        self.range, self.odd = (0, 0), self.uneven(samples)
+        self.range = (0, 0)
+        self.odd = self.uneven(samples)
         return silent_stretches(samples)
 
 
