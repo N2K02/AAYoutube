@@ -14,6 +14,7 @@
 
   /* ---------- the copy of the sound ---------- */
   // At 130 kbit/s this is five minutes; YouTube loads one or two ahead.
+  var FILM_BYTES = 1e6, FILM_KBPS = 400; // the picture of a stream, kept only while it is as small as in song mode
   var MAX_BYTES = 5e6;    // for all copies of this page together, with the pieces that are still arriving
   var MP4_INIT = { ftyp: 1, moov: 1 };
   var EBML = 0x1A45DFA3, SEGMENT = 0x18538067, CLUSTER = 0x1F43B675;
@@ -178,6 +179,7 @@
     this.units = [];
     this.bytes = 0;
     this.offset = 0;
+    this.film = /^video/i.test(type);
     this.retype(type);
     all.push(this);
   }
@@ -211,6 +213,12 @@
   function held() { return all.reduce(function (sum, tape) { return sum + tape.bytes + tape.splitter.pending(); }, 0); }
   /** Another stream's pieces go first, then the oldest of this one, and at last a piece that never ends. */
   function makeRoom(tape) {
+    if (tape.film) {
+      // A small picture only: a larger one is worth no memory. It gives way to every sound.
+      if (tape.rate() > FILM_KBPS || !tape.units.length && tape.splitter.pending() > FILM_BYTES / 4) return tape.release();
+      while (tape.units.length && (tape.bytes + tape.splitter.pending() > FILM_BYTES || held() > MAX_BYTES)) tape.bytes -= tape.units.shift().data.length;
+      return;
+    }
     while (held() > MAX_BYTES) {
       var from = all.filter(function (t) { return t !== tape && t.units.length; })[0] || tape;
       if (!from.units.length) { tape.splitter.give(); return; }
@@ -231,7 +239,7 @@
     return seconds < 5 ? 0 : Math.round(bytes * 8 / seconds / 1000);
   };
 
-  var tapes = new WeakMap(), urls = new WeakMap(), bySrc = new Map();
+  var tapes = new WeakMap(), urls = new WeakMap(), bySrc = new Map(), films = new Map();
   var MS = window.MediaSource, SB = window.SourceBuffer;
   function guarded(fn) { try { fn(); } catch (e) {} }
   if (MS && SB) try {
@@ -243,18 +251,18 @@
       return url;
     };
     var forget = function (source) {
-      bySrc.forEach(function (tape, src) { if (tape.source === source) bySrc.delete(src); });
+      [bySrc, films].forEach(function (map) { map.forEach(function (tape, src) { if (tape.source === source) map.delete(src); }); });
       all.slice().forEach(function (tape) { if (tape.source === source) tape.release(); });
     };
     MS.prototype.addSourceBuffer = function (type) {
       var buffer = addSourceBuffer.apply(this, arguments), source = this;
       guarded(function () {
-        if (!/^audio\//i.test(type)) return;
+        if (!/^(audio|video)\//i.test(type)) return;
         var tape = new Tape(String(type));
         tape.source = source;
         tape.buffer = buffer;
         tapes.set(buffer, tape);
-        bySrc.set(urls.get(source), tape);
+        (tape.film ? films : bySrc).set(urls.get(source), tape);
         source.addEventListener('sourceclose', function () { forget(source); });
       });
       return buffer;
@@ -315,12 +323,13 @@
   /* Brings an element nobody hears to where the other one is: a jump if it is far, then a little faster or slower.
    * Both clocks are read in the same moment. Answers true once it is there and stays there. */
   var losses = {};      // what a change of speed itself costs an element, learned from the last time
+  var leads = {};       // and how long it took to load where it jumped to: then one jump will do
   function Meeting(from, to, speed) {
     this.from = from;       // the unheard one
     this.to = to;           // the heard one
     this.speed = speed;     // sets the unheard one's speed
     this.jumps = 0;
-    this.lead = 0.15;
+    this.lead = leads[from.tagName] || 0.15;
     this.until = 0;
     this.seen = [];       // how far apart they were lately
     this.expects = null;  // what the last change of speed should bring
@@ -345,6 +354,7 @@
     if (Math.abs(off) <= near * normal) {
       this.speed(normal);
       if (this.nudged) losses[this.from.tagName] = this.loss;
+      if (this.jumps) leads[this.from.tagName] = Math.min(2, this.lead);
       return true;
     }
     this.seen = [];
@@ -392,6 +402,166 @@
     return i;
   };
 
+  /* Lets an element play the pieces of a tape, also those that come later. [then] is called once all of the first are
+   * taken, [failed] if one can't be read. */
+  function Reel(element, units, then, failed) {
+    var r = this, source = new MS();
+    this.units = units.slice();
+    this.had = new WeakSet(units);
+    this.idle = false;
+    this.next = function () {
+      try {
+        if (source.readyState !== 'open') return;
+        if (!r.units.length) { r.idle = true; var done = then; then = null; if (done) done(r.buffer); return; }
+        r.idle = false;
+        var unit = r.units[0];
+        if (r.init !== unit.init) { r.init = unit.init; append.call(r.buffer, unit.init.data); return; }
+        r.units.shift(); // the browser has it now
+        if (r.buffer.timestampOffset !== unit.offset) r.buffer.timestampOffset = unit.offset;
+        append.call(r.buffer, unit.data);
+      } catch (e) { failed(e.name); }
+    };
+    source.addEventListener('sourceopen', function () {
+      try {
+        r.buffer = addSourceBuffer.call(source, r.units[0].init.type);
+        r.buffer.addEventListener('updateend', r.next);
+        r.buffer.addEventListener('error', function () { failed('it could not be read'); });
+        r.next();
+      } catch (e) { failed(e.name); }
+    }, { once: true });
+    this.url = createUrl.call(URL, source);
+    element.src = this.url;
+  }
+  Reel.prototype.add = function (units) {
+    var r = this;
+    units.forEach(function (unit) { if (!r.had.has(unit)) { r.had.add(unit); r.units.push(unit); } });
+    if (this.idle && this.units.length) this.next();
+  };
+  Reel.prototype.end = function (element) {
+    guarded(function () { pause.call(element); element.removeAttribute('src'); element.load(); });
+    var url = this.url;
+    guarded(function () { URL.revokeObjectURL(url); });
+  };
+
+  /* ---------- the picture meanwhile ----------
+   * While the player loads another stream its picture is black, shows a loading sign, and jumps to where the sound is.
+   * So its last picture stays in front of it, and moves on from a copy of the small stream, if there is one. Or a
+   * sharp picture that stands still is there from the start ([image]), and only gives way to the small one if it takes
+   * long. Once the player's new picture is where the sound is, this one fades away. Drawn on a canvas: another video in
+   * the page would be taken for the player's by YouTube and by aay.js. */
+  var SOFT_MS = 400, STILL_MS = 10000, LATE_S = 0.35, THERE_S = 0.15, IMAGE_MS = 6000;
+  function Picture(player, film, image, clock, same, reloaded) {
+    var units = film ? film.playable() : [];
+    this.player = player;
+    this.image = image;
+    this.clock = clock;
+    this.same = same;
+    this.reloaded = reloaded; // the player has the new stream
+    this.canvas = document.createElement('canvas');
+    if (units.length) this.units = units;
+  }
+  /** A second video to decode would delay the page's own while a window opens: only when it is needed soon. */
+  Picture.prototype.prepare = function () {
+    var p = this, units = this.units;
+    this.units = null;
+    if (!units) return;
+    var copy = document.createElement('video');
+    copy.muted = true;
+    copy.playsInline = true;
+    this.copy = copy;
+    this.reel = new Reel(copy, units, function () { p.follow(); }, function () {});
+  }
+  Picture.prototype.draw = function (from) {
+    if (!from || from.readyState < 2 || !from.videoWidth) return false;
+    return this.paint(from, from.videoWidth, from.videoHeight, 0);
+  };
+  Picture.prototype.paint = function (from, width, height, bar) {
+    var k = this.canvas;
+    if (k.width !== width || k.height !== height) { k.width = width; k.height = height; }
+    k.getContext('2d', { alpha: false }).drawImage(from, 0, bar, width, height, 0, 0, width, height);
+    return true;
+  };
+  /** The copy goes where the sound is. Nobody sees a difference of a few pictures. */
+  Picture.prototype.follow = function () {
+    var copy = this.copy, at = this.clock();
+    if (!copy || copy.seeking || !(at > 0)) return;
+    var off = copy.currentTime - at;
+    if (Math.abs(off) > LATE_S) { copy.currentTime = at + 0.1; rate.set.call(copy, 1); }
+    else rate.set.call(copy, Math.abs(off) < 0.05 ? 1 : off > 0 ? 0.9 : 1.1);
+    if (copy.paused) { var go = play.call(copy); if (go && go.catch) go.catch(function () {}); }
+  };
+  /** Over the player's element, under YouTube's buttons, also after the page has moved it. */
+  Picture.prototype.place = function () {
+    var v = this.player(), k = this.canvas;
+    if (!v || !v.parentNode) return;
+    if (k.parentNode !== v.parentNode || k.previousSibling !== v) v.parentNode.insertBefore(k, v.nextSibling);
+    var is = window.getComputedStyle(v), fixed = is.position === 'fixed';
+    var style = { position: fixed ? 'fixed' : 'absolute', left: v.offsetLeft + 'px', top: v.offsetTop + 'px', width: v.offsetWidth + 'px', height: v.offsetHeight + 'px',
+      right: 'auto', bottom: 'auto', margin: '0', 'max-width': 'none', 'max-height': 'none', 'object-fit': is.objectFit, 'object-position': is.objectPosition,
+      transform: is.transform, 'transform-origin': is.transformOrigin, 'z-index': is.zIndex, background: '#000', display: 'block', 'pointer-events': 'none' };
+    for (var name in style) k.style.setProperty(name, style[name], 'important');
+  };
+  Picture.prototype.show = function () {
+    var p = this, i = this.image, near = 0;
+    if (this.shown) return;
+    if (i) {
+      // YouTube's smaller pictures are 4:3 with bars above and below.
+      var height = Math.min(i.naturalHeight, Math.round(i.naturalWidth * 9 / 16));
+      this.paint(i, i.naturalWidth, height, (i.naturalHeight - height) >> 1);
+    } else if (!this.draw(this.player())) return this.end();
+    this.canvas.className = 'aay-still';
+    this.place();
+    calmly(true);
+    this.shown = Date.now();
+    var frame = function () {
+      if (!p.shown) return;
+      guarded(function () {
+        var copy = p.copy, at = p.clock();
+        if (p.image && Date.now() - p.shown > IMAGE_MS) p.image = null;
+        if (copy && !p.image && !copy.seeking && at > 0 && Math.abs(copy.currentTime - at) < LATE_S && p.draw(copy)) p.moves++;
+      });
+      (window.requestAnimationFrame || setTimeout)(frame, 33);
+    };
+    this.moves = 0;
+    frame();
+    this.timer = setInterval(function () {
+      if (!p.same()) return p.end(); // another video: not under this one's picture
+      guarded(function () { p.place(); if (!p.leaving) p.follow(); });
+      if (p.leaving) return p.fade();
+      // The sound may still take seconds to change over. The picture need not wait for that.
+      var v = p.player();
+      near = p.reloaded() && v && v.readyState >= 3 && !v.seeking && Math.abs(v.currentTime - p.clock()) < THERE_S ? near + 1 : 0;
+      if (near > 1) p.leave();
+    }, 100);
+  };
+  /** The player has the word again. Its picture may still be a moment away. */
+  Picture.prototype.leave = function () {
+    if (this.leaving) return;
+    this.leaving = Date.now();
+    if (!this.shown || !this.same()) return this.end();
+    this.fade();
+  };
+  Picture.prototype.fade = function () {
+    var p = this, v = this.player();
+    if (this.fades || v && (v.readyState < 2 || v.seeking) && Date.now() - this.leaving < STILL_MS) return;
+    this.fades = true;
+    log('the new picture shows ' + ((Date.now() - (this.since || this.shown)) / 1000).toFixed(1) + ' s after it was called for');
+    this.canvas.style.setProperty('transition', 'opacity ' + SOFT_MS + 'ms linear', 'important');
+    this.canvas.style.setProperty('opacity', '0', 'important');
+    setTimeout(function () { p.end(); }, SOFT_MS + 50);
+  };
+  Picture.prototype.end = function () {
+    if (this.shown) log('the picture in front stayed for ' + ((Date.now() - this.shown) / 1000).toFixed(1) + ' s' + (this.moves ? ' and moved' : ''));
+    this.shown = 0;
+    clearInterval(this.timer);
+    var k = this.canvas, copy = this.copy;
+    this.copy = this.image = this.units = null;
+    if (k.parentNode) k.parentNode.removeChild(k);
+    calmly(false);
+    k.width = k.height = 0;
+    if (this.reel) this.reel.end(copy);
+  };
+
   var READY_MS = 9000, NEED_S = 18, LONGEST_MS = 25000;
   var c = null; // the change that is going on
 
@@ -413,18 +583,73 @@
   /** The sound's kbit/s as it was loaded: it tells a good sound from a small one. 0: unknown. */
   function soundRate(v) { var tape = tapeOf(v); return tape ? tape.rate() : 0; }
 
+  /** No loading sign while the player loads behind the picture, and while it finds its place after that. */
+  function calmly(on) {
+    var list = document.documentElement.classList;
+    if (on) list.add('aay-changing'); else if (!c || !c.picture) list.remove('aay-changing');
+  }
+
+  /* ---------- ready ahead of time ----------
+   * To load the copy and line it up takes one to three seconds, and only then the player may load its new stream. In
+   * the car's music mode the picture can be called for at any moment. So a copy already runs there, unheard. */
+  var care = null, spare = null, SPARE_S = 10, SPARE_NEAR_S = 0.03;
+  function endSpare(taken) {
+    var s = spare;
+    spare = null;
+    if (s && !taken) s.reel.end(s.audio);
+  }
+  function tend() {
+    var again = 1000;
+    try { again = tended() || again; } catch (e) { endSpare(); }
+    if (care) care.timer = setTimeout(tend, again); else endSpare();
+  }
+  function tended() {
+    if (!care.wanted()) { care = null; return; }
+    if (c) return;
+    var v = care.player(), now = performance.now();
+    if (!v || v.paused || v.ended || v.seeking || v.readyState < 3) return endSpare();
+    if (spare && (spare.v !== v || spare.src !== v.currentSrc || spare.failed)) endSpare();
+    var tape = tapeOf(v), s = spare, normal = rate.get.call(v);
+    if (!s) {
+      if (now < care.after || !tape || window.__aayCover.ready(v, SPARE_S)) return;
+      s = spare = { v: v, src: v.currentSrc, audio: document.createElement('audio'), since: now };
+      s.audio.preservesPitch = true;
+      volume.set.call(s.audio, QUIET);
+      s.reel = new Reel(s.audio, tape.playable(), function () {
+        if (spare !== s) return;
+        s.audio.currentTime = v.currentTime + 0.15;
+        rate.set.call(s.audio, rate.get.call(v));
+        var p = play.call(s.audio);
+        if (p && p.catch) p.catch(function () { s.failed = true; });
+      }, function () { s.failed = true; });
+      return 100;
+    }
+    s.reel.add(tape ? tape.playable() : []);
+    if (s.met && !s.audio.paused && Math.abs(s.audio.currentTime - v.currentTime) <= SPARE_NEAR_S * normal && s.speed === normal) return;
+    if (s.met) { s.met = false; s.since = now; s.meeting = null; }
+    if (now - s.since > READY_MS) { care.after = now + 30000; return endSpare(); }
+    if (s.speed !== normal) { s.speed = normal; rate.set.call(s.audio, normal); }
+    if (!s.meeting) s.meeting = new Meeting(s.audio, v, function (x) { rate.set.call(s.audio, x); });
+    if (s.meeting.step(now, normal)) { s.met = true; s.meeting = null; return; }
+    return 50;
+  }
+  // It never plays on when the player does not.
+  ['pause', 'seeking', 'emptied', 'ended'].forEach(function (type) {
+    window.addEventListener(type, function (e) { if (spare && e.target === spare.v) endSpare(); }, true);
+  });
+
   function drop(why, how) {
     var was = c;
     if (!was) return;
     c = null;
     clearInterval(was.timer);
     if (was.shield) was.shield.end();
+    if (was.picture) { was.picture.leave(); if (!was.picture.shown) calmly(false); }
     var heard = was.audio.currentTime;
     var end = function () {
       var v = was.player();
       if (was.phase === 'done' && v) log('a moment later ' + was.held + '/' + Math.round((v.currentTime - was.audio.currentTime) * 1000) + ' ms apart');
-      guarded(function () { pause.call(was.audio); was.audio.removeAttribute('src'); was.audio.load(); });
-      guarded(function () { URL.revokeObjectURL(was.url); });
+      was.reel.end(was.audio);
     };
     // It was heard until now: what is left of it in Android's buffer must not come on top of the player.
     if (was.phase !== 'loading' && !was.audio.paused) { volume.set.call(was.audio, QUIET); setTimeout(end, EMPTY_MS); } else end();
@@ -466,11 +691,17 @@
     if (c.phase === 'loading') {
       if (now - c.began > READY_MS) return drop('the copy was not ready, nothing changed' + traced(c.meeting));
       if (v !== c.first || v.paused || v.seeking || v.ended) return drop('the player moved, nothing changed');
-      if (!c.meeting) c.meeting = new Meeting(a, v, function (x) { rate.set.call(a, x); });
-      if (!c.meeting.step(now, rate.get.call(v))) return;
+      var off = a.currentTime - v.currentTime;
+      if (!c.lined || a.paused || Math.abs(off) > SPARE_NEAR_S * c.speed) {
+        c.lined = false;
+        if (!c.meeting) c.meeting = new Meeting(a, v, function (x) { rate.set.call(a, x); });
+        if (!c.meeting.step(now, rate.get.call(v))) return;
+        off = c.meeting.off;
+      }
       c.phase = 'fading';
-      c.off = c.meeting.off;
+      c.off = off;
       c.trace = traced(c.meeting);
+      if (c.picture) guarded(function () { c.picture.prepare(); });
       hold(v);
       c.level = c.shield.volume;
       return fade(function (x) { volume.set.call(v, x); }, function (x) { volume.set.call(a, x); }, c.level, function () {
@@ -485,6 +716,7 @@
           c.changedAt = performance.now();
           c.src = v.currentSrc;
           c.held = Math.round((a.currentTime - v.currentTime) * 1000);
+          if (c.picture) guarded(function () { c.picture.show(); });
           c.change();
         }, EMPTY_MS);
       });
@@ -509,6 +741,7 @@
     if (!c.meeting) c.meeting = new Meeting(v, a, function (x) { if (c.shield.v === v) c.shield.speed(x); });
     if (!c.meeting.step(now, c.speed)) return;
     c.phase = 'back';
+    if (c.picture) c.picture.leave();
     c.off = c.meeting.off;
     c.shield.steady();
     fade(function (x) { volume.set.call(a, x); }, function (x) { if (c.shield) volume.set.call(c.shield.v, x); }, c.shield.volume, function () {
@@ -545,46 +778,45 @@
      *  'done', 'stopped' by stop(), 'covering' if the change was made but not hidden to its end, or 'loading' if nothing changed,
      *  and how far the copy was heard.
      *  [same] says whether it is still the same video. Where the stream stays and something else interrupts the
-     *  player, [wait] is true until that is over. */
-    start: function (player, change, done, same, wait, need) {
+     *  player, [wait] is true until that is over. [seen]: somebody looks, so the picture is carried over too:
+     *  { since: when they began to, image: a sharp picture to show meanwhile, or null }. */
+    start: function (player, change, done, same, wait, need, seen) {
       var v = player(), why = this.ready(v, need);
       if (why) return why;
-      var units = tapeOf(v).playable(), source = new MS(), audio = document.createElement('audio');
+      var tape = tapeOf(v), had = spare && spare.met && spare.v === v && spare.src === v.currentSrc && !spare.audio.paused ? spare : null;
+      endSpare(had);
+      var audio = had ? had.audio : document.createElement('audio');
       c = { player: player, first: v, change: change, done: done || function () {}, same: same || function () { return true; }, wait: wait, audio: audio, phase: 'loading',
-        began: performance.now(), since: performance.now(), speed: rate.get.call(v), url: createUrl.call(URL, source) };
+        began: performance.now(), since: performance.now(), speed: rate.get.call(v), lined: !!had };
       var mine = c;
-      audio.preservesPitch = true;
-      volume.set.call(audio, QUIET);
-      source.addEventListener('sourceopen', function () {
-        if (c !== mine) return;
-        try {
-          var buffer = addSourceBuffer.call(source, units[0].init.type), i = 0, init = null;
-          var next = function () {
-            if (c !== mine || source.readyState !== 'open') return;
-            if (i >= units.length) {
-              if (ahead(v, buffer.buffered) < (need || NEED_S) / 2) return drop('the copy is too short, nothing changed');
-              units = []; // the browser has them now
-              audio.currentTime = v.currentTime + 0.15;
-              rate.set.call(audio, mine.speed);
-              var p = play.call(audio);
-              if (p && p.catch) p.catch(function (e) { if (c === mine && mine.phase === 'loading') drop('the copy may not play (' + e.name + '), nothing changed'); });
-              return;
-            }
-            var unit = units[i];
-            if (init !== unit.init) { init = unit.init; append.call(buffer, init.data); return; }
-            i++;
-            if (buffer.timestampOffset !== unit.offset) buffer.timestampOffset = unit.offset;
-            append.call(buffer, unit.data);
-          };
-          buffer.addEventListener('updateend', next);
-          buffer.addEventListener('error', function () { if (c === mine) drop('the copy could not be read, nothing changed'); });
-          next();
-        } catch (e) { if (c === mine) drop('failed: ' + e.name); }
-      }, { once: true });
-      audio.src = mine.url;
+      if (seen) guarded(function () {
+        mine.picture = new Picture(player, films.get(v.currentSrc), seen.image, function () { return audio.currentTime; }, mine.same, function () { return mine.reloaded; });
+        mine.picture.since = seen.since;
+        if (seen.image) mine.picture.show();
+      });
+      if (had) { mine.reel = had.reel; mine.reel.add(tape.playable()); } else {
+        audio.preservesPitch = true;
+        volume.set.call(audio, QUIET);
+        mine.reel = new Reel(audio, tape.playable(), function (buffer) {
+          if (c !== mine) return;
+          if (ahead(v, buffer.buffered) < (need || NEED_S) / 2) return drop('the copy is too short, nothing changed');
+          audio.currentTime = v.currentTime + 0.15;
+          rate.set.call(audio, mine.speed);
+          var p = play.call(audio);
+          if (p && p.catch) p.catch(function (e) { if (c === mine && mine.phase === 'loading') drop('the copy may not play (' + e.name + '), nothing changed'); });
+        }, function (why) { if (c === mine) drop('the copy failed: ' + why); });
+      }
       mine.timer = setInterval(function () { try { tick(); } catch (e) { drop('failed: ' + e); } }, 25);
       return '';
     },
+    /** Keep a copy running, unheard and lined up, for as long as [wanted]: the next change need not wait for one. */
+    standby: function (player, wanted) {
+      if (!care) { care = { after: 0 }; care.timer = setTimeout(tend, 0); }
+      care.player = player;
+      care.wanted = wanted;
+    },
+    /** For the log and the tests: is one lined up? */
+    get lined() { return !!(spare && spare.met); },
     /** The user, the app or another app acts: the player alone counts, at once, and from where the sound was
      *  unless it has a new place already ([stay]). */
     stop: function (why, stay) {

@@ -162,7 +162,7 @@ function playerPage(options = {}) {
     window, document, location,
     navigator, localStorage,
     history: { pushState() {}, replaceState() {} },
-    Document: Doc, HTMLMediaElement: Media, MediaSession: class {},
+    Document: Doc, HTMLMediaElement: Media, MediaSession: class {}, Image: options.Image,
     MutationObserver: class {
       constructor() { this.active = false; observers.push(this); }
       observe(target) { this.active = true; this.target = target; }
@@ -172,7 +172,7 @@ function playerPage(options = {}) {
     crypto: { subtle: { digest() { return Promise.resolve(new Uint8Array(32).buffer); } } },
     fetch(url) {
       requests.push(url);
-      return Promise.resolve({ ok: true, json: () => Promise.resolve([]) });
+      return Promise.resolve({ ok: true, json: () => Promise.resolve(/skipSegments/.test(url) && options.segments || []) });
     },
     innerWidth: options.size ? options.size[0] : 320, innerHeight: options.size ? options.size[1] : 180,
     getComputedStyle() { return { visibility: 'visible', direction: 'ltr' }; },
@@ -979,6 +979,20 @@ test('SponsorBlock re-queries when extra categories change on the same video', a
   assert.equal(p.requests.length, 3);
 });
 
+test('a part to skip at the start of a song is left out as soon as it is known, not seconds later', async () => {
+  const step = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
+  const segments = [{ videoID: 'newSong0001', segments: [{ segment: [0, 18] }] }];
+  for (const known of [false, true]) {
+    const p = playerPage({ cfg: { sponsorBlock: true }, segments });
+    await step();
+    p.location.search = '?v=newSong0001'; p.location.href = 'https://m.youtube.com/watch?v=newSong0001';
+    p.video.currentTime = 0;
+    p.emitWindow('loadstart', { target: p.video });
+    if (known) { await step(); assert.equal(p.requests.filter(u => /skipSegments/.test(u)).length, 1, 'asked for as it begins to load'); p.video.currentTime = 0; p.emitWindow('loadedmetadata', { target: p.video }); } else { p.video.currentTime = 0.2; await step(); }
+    assert.equal(p.video.currentTime, 18);
+  }
+});
+
 test('lyrics sync reports the actual video position during playback and seeking', () => {
   const p = playerPage();
   p.window.__aay.lyricsSync(true);
@@ -1176,6 +1190,7 @@ test('saved quality missing on a video: nearest lower tier, preference kept', ()
   p.flush();
   assert.deepEqual(p.qualityCalls.at(-1), ['hd1080', 'hd1080'], 'best available at or below the choice');
   p.player.getAvailableQualityLevels = () => ['medium', 'small'];
+  p.location.search = '?v=anotherOne1'; p.location.href = 'https://m.youtube.com/watch?v=anotherOne1'; // another video
   p.window.__aay.cmd('pause'); // what waits is applied while nobody listens
   p.window.__aay.setBg(true); p.window.__aay.setBg(false); // force re-apply
   assert.deepEqual(p.qualityCalls.at(-1), ['medium', 'medium']);
@@ -4170,4 +4185,80 @@ test('behind another app the page is hidden from the browser only while a copy o
   }
   const none = away({ cover: null }); none.p.advance(30000);
   assert.match(none.p.window.__aay.unseenReady(true), /^a gap would be heard/);
+});
+
+test('one move back to the video asks for one quality, whatever the new stream has to offer', () => {
+  const all = ['hd720', 'large', 'medium', 'small', 'tiny', 'auto'], few = ['medium', 'small', 'tiny', 'auto']; // seen on a phone
+  for (const preferredQuality of ['large', 'hd720', 'auto']) for (const level of [0, 1]) for (const known of [true, false]) for (const back of ['straight', 'to the car\'s screen']) {
+    const { p, cover } = songPage({ cfg: { preferredQuality, metered: true } }), now = likeYouTube(p, 'large');
+    p.window.__aay.perfLevel(level); // 1 is usual while the phone shows its own picture next to the car's
+    let levels = known ? all : few;
+    p.player.getAvailableQualityLevels = () => levels;
+    if (known) p.window.__aay.applyQuality();
+    leave(p); cover.end(); p.flush();
+    assert.equal(now(), 'tiny');
+    levels = few;
+    p.qualityCalls.length = 0;
+    BACK[back](p);
+    levels = all;
+    p.emitWindow('emptied', { target: p.video }); p.emitWindow('loadstart', { target: p.video });
+    p.window.__aay.applyQuality(); p.emitWindow('playing', { target: p.video });
+    cover.end(); p.flush(); pass(p, 10);
+    const reloads = p.qualityCalls.filter(([from]) => from !== 'tiny');
+    assert.equal(reloads.length, 1, `${preferredQuality}, ${level}, ${known}, ${back}: ${JSON.stringify(p.qualityCalls)}`);
+    assert.equal(reloads[0][0], !known ? 'medium' : preferredQuality === 'auto' ? 'large' : preferredQuality);
+  }
+});
+
+/** Music mode in the car: no window shows the page, the sound goes on. */
+function carMusic(preferredQuality, images) {
+  const cover = fakeCover(), cares = [], starts = [], start = cover.start;
+  cover.standby = (player, wanted) => cares.push(wanted);
+  cover.start = function (...a) { const why = start.apply(this, a); if (!why) starts.push(a[6]); return why; };
+  const { p } = songPage({ cover, cfg: { preferredQuality }, Image: class {
+    set src(url) { images.push(url); this.naturalWidth = /hq720/.test(url) ? 1280 : 480; this.naturalHeight = 720; this.onload(); } } });
+  const now = likeYouTube(p);
+  p.window.innerWidth = 1280; p.window.innerHeight = 613;
+  p.window.__aay.car(true); pass(p, 4);
+  p.window.__aay.audioMode(true, false); p.window.__aay.car(false); p.window.__aay.setBg(true); pass(p, 4);
+  p.window.__aay.songMode(true); cover.end(); p.flush(); pass(p, 20);
+  assert.equal(now(), 'tiny');
+  p.qualityCalls.length = 0; starts.length = 0;
+  return { p, cover, cares, starts, now };
+}
+
+test('music mode in the car: a copy of the sound waits, and the picture is asked for as the Video icon is pressed', () => {
+  for (const preferredQuality of ['auto', 'hd720', 'hd1080']) {
+    const images = [], { p, cover, cares, starts, now } = carMusic(preferredQuality, images);
+    assert.ok(cares.length > 0 && cares.at(-1)(), 'a copy waits');
+    assert.equal(images.length, 1, 'one still picture for one video');
+    p.window.__aay.expectLook();
+    assert.deepEqual(p.qualityCalls, [preferredQuality === 'hd1080' ? ['hd1080', 'hd1080'] : ['hd720', 'hd720']], 'before the window is there');
+    assert.ok(starts[0].image && starts[0].since > 0);
+    assert.equal(cares.at(-1)(), false, 'none is needed any more');
+    p.advance(900);
+    p.window.__aay.audioMode(false, false); p.window.__aay.car(true); p.window.__aay.setBg(false); p.window.__aay.songMode(false);
+    cover.end(); p.flush(); pass(p, 12);
+    assert.equal(starts.length, 1, 'one change');
+    assert.equal(now(), preferredQuality === 'hd1080' ? 'hd1080' : 'hd720');
+  }
+});
+
+test('the car window that was called for never opens: small again', () => {
+  const { p, cover, now } = carMusic('hd720', []);
+  p.window.__aay.expectLook(); cover.end(); p.flush();
+  assert.equal(now(), 'hd720');
+  pass(p, 40); cover.busy && cover.end(); p.flush();
+  assert.equal(now(), 'tiny');
+});
+
+test('a video in the list of its formats counts, however few sizes the player names while it loads', () => {
+  const { p } = songPage({ cfg: { preferredQuality: 'hd720' } });
+  p.player.getAvailableQualityLevels = () => ['medium', 'small', 'tiny'];
+  p.player.getPlayerResponse = () => ({ videoDetails: { videoId: p.player.getVideoData ? p.player.getVideoData().video_id : '86p7SP34qSc' },
+    streamingData: { adaptiveFormats: [{ quality: 'hd1080' }, { quality: 'large' }, { quality: 'tiny' }, { quality: 'tiny', mimeType: 'audio/mp4' }] } });
+  p.qualityCalls.length = 0;
+  p.window.__aay.cmd('pause'); p.window.__aay.setBg(true); p.window.__aay.setBg(false);
+  p.window.__aay.config && p.window.__aay.config({ preferredQuality: 'large' });
+  assert.deepEqual(p.qualityCalls.at(-1), ['large', 'large']);
 });

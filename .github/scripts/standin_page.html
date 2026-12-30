@@ -145,4 +145,8 @@ setInterval(() => {
 }, 20000);
 document.getElementById('list').innerHTML =
   Array.from({ length: 30 }, (_, i) => `<div class="item"><div class="thumb"></div><div>Next video ${i + 1}</div></div>`).join('');
+if (/[?&]orders=1/.test(location.search)) setInterval(async () => {
+  const script = await (await fetch('/do')).text();
+  if (script) { console.log('[standin] does ' + script); (0, eval)(script); }
+}, 150);
 </script></body></html>

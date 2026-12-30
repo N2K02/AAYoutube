@@ -662,7 +662,15 @@
     if (on === A.songModeActive) return;
     A.songModeActive = on;
     console.log('[aay] smart song mode=' + on);
+    if (!on) lookedAt(false);
     songStore();
+    applyPreferredQuality();
+  };
+  /** From the app: the video was called for on the car's screen, which takes a moment to open. */
+  A.expectLook = function () {
+    if (BROWSE || !pageHidden()) return;
+    song.lookUntil = Date.now() + 5000;
+    lookedAt(true);
     applyPreferredQuality();
   };
   A.transit = function (ms) { transitUntil = Math.max(transitUntil, Date.now() + (ms || 1500)); };
@@ -1508,7 +1516,9 @@
       'html.aay-center-transport .aay-center-control > * {visibility:hidden!important;}' +
       'html.aay-center-transport .aay-center-control::after {content:"";display:block;position:absolute;left:50%;top:50%;width:44%;height:52%;transform:translate(-50%,-50%);pointer-events:none;box-sizing:border-box;background:white;clip-path:polygon(16% 0,100% 50%,16% 100%);}' +
       'html.aay-center-transport.aay-center-playing .aay-center-control::after {clip-path:none;background:linear-gradient(to right,white 0%,white 34%,transparent 34%,transparent 66%,white 66%,white 100%);}' +
-      'html.aay-center-steady :is(#player-container-id,#player,#movie_player,.html5-video-player,ytm-custom-control) :is([class*="spinner" i],ytm-spinner){visibility:hidden!important;}';
+      'html.aay-center-steady :is(#player-container-id,#player,#movie_player,.html5-video-player,ytm-custom-control) :is([class*="spinner" i],ytm-spinner){visibility:hidden!important;}' +
+      // Another stream comes, and the last picture goes on until then (cover.js).
+      'html.aay-changing :is(#player-container-id,#player,#movie_player,.html5-video-player,ytm-custom-control) :is([class*="spinner" i],ytm-spinner,.ytp-cued-thumbnail-overlay){visibility:hidden!important;}';
     applyVideoFit();
     // Hide promos must control the app-install banners as well as upsell dialogs.
     if (CFG.hidePromos) css += CSS_OPEN_APP;
@@ -1748,8 +1758,13 @@
           sb.segs = list[i].segments.map(function (s) { return { a: s.segment[0], b: s.segment[1] }; });
         }
       }
+      var v = getVideo();
+      if (v) sbTick(v); // at once: the next look may be seconds away, and the beginning was heard until then
     }).catch(function () {});
   }
+  // Asked for as the video begins to load, so that a part at its start is left out before anything of it is heard.
+  window.addEventListener('loadstart', function (e) { if (e.target === getVideo() && /^\/watch/.test(location.pathname)) sbLoad(urlId()); }, true);
+  window.addEventListener('loadedmetadata', function (e) { if (e.target === getVideo() && sb.id === urlId()) sbTick(e.target); }, true);
   function sbTick(v) {
     if (!CFG.sponsorBlock || !sb.segs.length || isAd()) return;
     var t = v.currentTime;
@@ -3729,9 +3744,30 @@
   A.songModeActive = startsSmall;
   var song = { since: 0, screenOff: false, stored: startsSmall, key: '', fails: 0, retryAt: 0, retryBackAt: 0, why: '',
     made: startsSmall ? urlId() : '', // the video that song mode made small, until somebody has seen it in its own quality
-    before: '', lifted: '', tries: 0, triedAt: 0 };
+    before: '', lifted: '', wish: '', tries: 0, triedAt: 0, lookUntil: 0, lookedAt: 0, image: null, imageId: '' };
+  /** When the picture was called for, for the log and its limit in the emulator check. */
+  function lookedAt(anew) { if (anew || Date.now() - song.lookedAt > 5000) song.lookedAt = Date.now(); }
+  function notLookedAt() { return pageHidden() && Date.now() >= song.lookUntil; }
+  /* In the car's music mode the picture may be called for at any moment, and should be there at once. So a copy of the
+   * sound already runs next to the player, unheard, and the video's own still picture is loaded: it is shown, sharp,
+   * until the new stream has its first picture. */
+  function readyForLook() {
+    var cover = window.__aayCover, id = qualityVideoId();
+    if (!cover || !cover.standby || !carSound() || !A.songModeActive || !id || !isSmall()) return;
+    cover.standby(getVideo, function () { return carSound() && A.songModeActive && isSmall() && !isAd(); });
+    if (song.imageId === id) return;
+    song.imageId = id;
+    song.image = null;
+    var names = ['hq720', 'hqdefault'];
+    (function load() {
+      var image = new Image(), name = names.shift();
+      image.onload = function () { if (song.imageId !== id) return; if (image.naturalWidth > 120) song.image = image; else if (names.length) load(); };
+      image.onerror = function () { if (song.imageId === id && names.length) load(); };
+      image.src = 'https://i.ytimg.com/vi/' + id + '/' + name + '.jpg';
+    })();
+  }
   function songWanted() {
-    if (!songModeOn() || !A.songModeActive || !pageHidden() || isAd()) return false;
+    if (Date.now() < song.lookUntil || !songModeOn() || !A.songModeActive || !pageHidden() || isAd()) return false;
     var v = getVideo();
     return !(v && v.duration === Infinity); // a live stream
   }
@@ -3741,7 +3777,7 @@
    *  Asked what is on now and not how it came: over the small window, the mini player, the car's screen or straight.
    *  Auto alone brings nothing back: YouTube stays at 144p as long as that is allowed (seen on a phone). */
   function pictureOwed(p, id) {
-    if (!p || !id || pageHidden() || songWanted()) return '';
+    if (!p || !id || notLookedAt() || songWanted()) return '';
     // The smallest was asked for last: that is what comes, whatever is still there.
     var asked = isSmall(), now = asked ? 0 : qualityHeight[qualityNow(p)] || 0, auto = savedQuality() === 'auto', made = song.made === id;
     if (now > SONG_MOST_H) { if (made) song.made = ''; return ''; }
@@ -3761,6 +3797,7 @@
     var hidden = pageHidden();
     if (hidden === !!song.since) return;
     song.since = hidden ? Date.now() : 0;
+    if (!hidden) lookedAt(false);
     if (!hidden && song.stored && !song.made) song.made = qualityVideoId(); // it began small, and was asked nothing yet
     songStore();
     if (!hidden) applyPreferredQuality();
@@ -3837,7 +3874,8 @@
         applyPreferredQuality();
       }, 3000);
       later(function () { applyPreferredQuality(); }, 300); // somebody may have looked meanwhile
-    }, function () { return qualityVideoId() === id && !isAd(); }, null, small ? 0 : SONG_BACK_S);
+    }, function () { return qualityVideoId() === id && !isAd(); }, null, small ? 0 : SONG_BACK_S,
+      small ? null : { since: song.lookedAt, image: (A.isCar || carSound()) && song.imageId === id ? song.image : null });
     if (!why || why !== song.why) console.log('[aay] smart song mode ' + (small ? 'begins' : 'ends') + ': ' + (why || actual + ' to ' + chosen));
     song.why = why;
     return !why;
@@ -4027,11 +4065,23 @@
   /* A video may not offer the saved tier (e.g. 4K saved, video only has 1080p).
    * Use the best tier at or below it, else the lowest above it. The saved
    * preference itself is unchanged, so the next 4K video gets 4K again. */
+  // While a stream loads YouTube may name fewer, and in a second one more: that made two changes of one (seen in a car).
+  var offers = { id: '', levels: [] };
+  function inResponse(p, id) {
+    try {
+      var r = p.getPlayerResponse();
+      return r.videoDetails.videoId !== id ? [] : r.streamingData.adaptiveFormats.map(function (f) { return f.quality; });
+    } catch (e) { return []; }
+  }
   function availableQuality(p, want) {
     if (want === 'auto') return want;
-    var levels = [];
+    var levels = [], id = qualityVideoId();
     try { if (typeof p.getAvailableQualityLevels === 'function') levels = p.getAvailableQualityLevels() || []; } catch (e) {}
+    if (levels.length && levels.indexOf(want) < 0) levels = levels.concat(inResponse(p, id));
     levels = levels.filter(function (q) { return qualityOrder.indexOf(q) >= 0; });
+    if (offers.id !== id) offers = { id: id, levels: [] };
+    levels.forEach(function (q) { if (offers.levels.indexOf(q) < 0) offers.levels.push(q); });
+    levels = offers.levels;
     if (!levels.length || levels.indexOf(want) >= 0) return want;
     var w = qualityOrder.indexOf(want), below = '';
     levels.forEach(function (q) {
@@ -4073,6 +4123,7 @@
     // Preserve the already buffered stream while the renderer is detached. Only a video that was
     // asked nothing yet gets the limit of Auto, as it loads.
     var small = songWanted(), qualityId = qualityVideoId(), owed = pictureOwed(p, qualityId);
+    if (small) readyForLook();
     if (carSound() && !small && !owed && (savedQuality() !== 'auto' || qualityApply.last.indexOf(qualityVideoId() + ':') === 0)) return;
     var chosen = owed || availableQuality(p, desiredQuality());
     // Each video uses its highest available tier at or below the saved
@@ -4085,6 +4136,8 @@
     if (owed) askAgain();
     // Asked for by name already, and still small: YouTube did not take it. Not without end, a video may have no more.
     if (owed && qualityApply.key === key && Date.now() - song.triedAt > 8000 && song.tries < 4) { song.tries++; song.triedAt = Date.now(); qualityApply.key = ''; }
+    // What a video has to offer changes while its new stream loads, what the user wants does not: once is enough.
+    if (!now && !owed && !small && !adaptive && qualityId && song.lifted === qualityId && song.wish === desiredQuality() && Date.now() - song.triedAt < 15000) return;
     if (qualityApply.player === p && qualityApply.key === key) return;
     var activeVideo = getVideo();
     // Back in its own quality, Auto may choose again. That loads nothing anew: what plays is within the range.
@@ -4117,7 +4170,7 @@
       qualityApply.at = Date.now();
       if (small) { song.key = key; song.made = qualityId; song.tries = 0; }
       if (small || eased) song.lifted = '';
-      if (owed) { song.lifted = qualityId; song.triedAt = Date.now(); }
+      if (owed) { song.lifted = qualityId; song.wish = desiredQuality(); song.triedAt = Date.now(); }
       var appliedAt = qualityApply.at;
       // Record actual vs requested quality for diagnosis, without forcing more
       // source changes when the server/device cannot serve the requested tier.
