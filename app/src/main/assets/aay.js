@@ -272,6 +272,14 @@
     var v = getVideo();
     return v ? [v.currentTime, Date.now(), v.playbackRate || 1, v.paused || v.ended ? 0 : 1] : null;
   };
+  /** For the still picture over a new page in the car, CarStart.kt: is the video to be seen, and in its own quality? */
+  A.shows = function () {
+    var v = getVideo(), p = ytPlayer();
+    if (!v) return null;
+    var q = typeof v.getVideoPlaybackQuality === 'function' ? v.getVideoPlaybackQuality() : null, wanted = availableQuality(p, desiredQuality());
+    return [v.readyState, v.paused || v.ended ? 1 : 0, v.seeking ? 1 : 0, isAd() ? 1 : 0, v.videoWidth ? qualityHeight[qualityNow(p)] || 0 : 0,
+      qualityHeight[wanted] || 0, q ? q.totalVideoFrames || 0 : Math.round(v.currentTime * 10)];
+  };
   var still = null, jumps = 0, jumpAt = 0;
   function standStill(v, ms) {
     if (still && (still.v !== v || !v)) {

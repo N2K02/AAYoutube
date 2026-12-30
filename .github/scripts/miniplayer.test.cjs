@@ -4309,3 +4309,14 @@ test('Play from the car reaches the video when YouTube\'s own handler does nothi
     assert.equal(plays, pause ? 0 : 1);
   }
 });
+
+test('the page says whether its video is to be seen, for the still picture in the car', () => {
+  const p = playerPage({ paused: false });
+  p.flush();
+  const seen = p.window.__aay.shows();
+  assert.equal(seen.length, 7);
+  assert.ok(seen.every(n => typeof n === 'number' && Number.isFinite(n)), JSON.stringify(seen));
+  assert.equal(seen[1], 0);
+  p.video.paused = true;
+  assert.equal(p.window.__aay.shows()[1], 1);
+});
