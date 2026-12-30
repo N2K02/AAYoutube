@@ -384,12 +384,67 @@ test('an interruption of the same stream is covered for as long as it lasts', as
   assert.ok(Math.abs(p.video.currentTime - 50.18) < 0.03, String(p.video.currentTime));
 });
 
-test('the rate of the sound comes from what was loaded', () => {
+/** Pieces of five seconds, with the times that MP4 and WebM give them. */
+const u32 = x => [x >>> 24, x >> 16 & 255, x >> 8 & 255, x & 255];
+const wrap = (type, ...inside) => { const d = [].concat(...inside.map(x => [...x])); return bytes(u32(d.length + 8), type, d); };
+const elem = (id, d) => bytes(id, [0x10 | d.length >> 24, d.length >> 16 & 255, d.length >> 8 & 255, d.length & 255], [...d]);
+const TIMED = {
+  mp4: { type: 'audio/mp4', header: [wrap('ftyp', []), wrap('moov', wrap('trak', wrap('mdia', wrap('mdhd', [0, 0, 0, 0, ...u32(0), ...u32(0), ...u32(44100), ...u32(0)]))),
+    wrap('mvex', wrap('trex', [0, 0, 0, 0, ...u32(1), ...u32(1), ...u32(1050), ...u32(0), ...u32(0)])))],
+  // 210 frames of 1050 samples: 5 s
+  segment: size => [wrap('moof', wrap('traf', wrap('tfhd', [0, 2, 0, 0, ...u32(1)]), wrap('trun', [0, 0, 0, 1, ...u32(210), ...u32(0)]))), wrap('mdat', Array(size).fill(1))] },
+  webm: { type: 'audio/webm', header: [WEBM.header[0], WEBM.header[1], elem([0x15, 0x49, 0xA9, 0x66], elem([0x2A, 0xD7, 0xB1], [0x0F, 0x42, 0x40])), WEBM.header[3]],
+  segment: size => [elem([0x1F, 0x43, 0xB6, 0x75], [...elem([0xE7], [0]), ...[].concat(...Array.from({ length: 250 }, (_, i) =>
+    [...elem([0xA3], [0x81, i * 20 >> 8, i * 20 & 255, 0x80, ...Array(Math.round(size / 250)).fill(1)])]))])] },
+};
+
+for (const [name, kind] of Object.entries(TIMED)) {
+  test(`the rate of ${name} sound comes from the pieces that are kept, by their own length`, () => {
+    const p = page();
+    assert.equal(p.cover.soundRate(p.video), 0);
+    const { source, buffer } = p.feed(kind, [80000, 80000, 80000]);
+    const rate = p.cover.soundRate(p.video);
+    assert.ok(Math.abs(rate - 130) < 5, `${rate}`);
+    source.range = [40, 47]; // the browser dropped the old part, or the user jumped: that is not about these pieces
+    assert.equal(p.cover.soundRate(p.video), rate);
+    for (let i = 0; i < 80; i++) for (const part of kind.segment(80000)) buffer.appendBuffer(Uint8Array.from(part)); // more than is kept
+    assert.ok(Math.abs(p.cover.soundRate(p.video) - rate) <= 1, `${p.cover.soundRate(p.video)}`);
+  });
+}
+
+test('pieces without a time say nothing about the rate', () => {
   const p = page();
+  p.feed(MP4, Array(200).fill(1));
   assert.equal(p.cover.soundRate(p.video), 0);
-  const { source, all } = p.feed(MP4, Array(200).fill(1));
-  source.range = [0, 10];
-  assert.equal(p.cover.soundRate(p.video), Math.round(all.length * 8 / 10 / 1000));
-  source.range = [0, 3];
-  assert.equal(p.cover.soundRate(p.video), 0, 'too little to tell');
+});
+
+test('all copies together stay below one limit, and the piece that is arriving counts too', () => {
+  const p = page(), big = [500000, 500000, 500000, 500000, 500000, 500000];
+  const first = p.feed(TIMED.mp4, big, 65536);
+  assert.ok(p.cover.stats().all > 3e6);
+  const next = new (first.source.constructor)();
+  const buffer = next.addSourceBuffer(TIMED.mp4.type);
+  let most = 0;
+  for (const part of [...TIMED.mp4.header, ...big.flatMap(TIMED.mp4.segment), wrap('mdat', Array(7e6).fill(1))])
+    for (let i = 0; i < part.length; i += 65536) { buffer.appendBuffer(Uint8Array.from(part.subarray(i, i + 65536))); most = Math.max(most, p.cover.stats().all); }
+  assert.ok(most <= 5e6, `${most}`);
+  assert.ok(most > 4e6, `${most}`);
+});
+
+test('the copy goes with its stream, even if the player keeps the buffer and feeds it on', () => {
+  const p = page(), { source, buffer } = p.feed(TIMED.webm, [80000, 80000]);
+  assert.ok(p.cover.stats(p.video).all > 1e5);
+  source.fire('sourceclose');
+  assert.equal(p.cover.stats(p.video).all, 0);
+  buffer.appendBuffer(Uint8Array.from(joined(TIMED.webm.segment(80000))));
+  assert.equal(p.cover.stats(p.video).all, 0);
+});
+
+test('events of the old stream that come late do not take the new one its copy', () => {
+  const p = page();
+  p.feed(MP4, [1, 2]);
+  p.video.paused = false;
+  p.feed(MP4, [3, 4]);
+  p.emit('emptied', p.video); p.emit('loadstart', p.video);
+  assert.equal(p.cover.ready(p.video), '');
 });

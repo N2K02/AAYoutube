@@ -101,4 +101,35 @@ class SmartSongControllerTest {
         pass(SmartSongPolicy.BACKGROUND_DELAY_MS / 2)
         assertEquals(listOf(true), told)
     }
+
+    @Test fun destroyCancelsPendingAndExits() {
+        signals(seen = false)
+        pass(SmartSongPolicy.BACKGROUND_DELAY_MS)
+        assertEquals(listOf(true), told)
+        song.destroy()
+        assertEquals(listOf(true, false), told)
+        assertFalse(song.active)
+        // Pending transitions are cleared — no further callbacks fire.
+        pass(60_000)
+        assertEquals(listOf(true, false), told)
+    }
+
+    @Test fun destroyBeforeEntryPreventsIt() {
+        signals(seen = false)
+        pass(1_000) // timer pending but not yet fired
+        song.destroy()
+        pass(60_000)
+        assertEquals("timer was cancelled", emptyList<Boolean>(), told)
+    }
+
+    @Test fun contentClearedOnDestroy() {
+        song.onContentChanged("Music Video", "VEVO", 240_000)
+        song.destroy()
+        // After destroy, content metadata is reset — music detection won't trigger faster delay.
+        signals(seen = false)
+        pass(SmartSongPolicy.BACKGROUND_DELAY_MS / 2)
+        assertEquals("music content cleared, needs full delay", emptyList<Boolean>(), told)
+        pass(SmartSongPolicy.BACKGROUND_DELAY_MS)
+        assertEquals(listOf(true), told)
+    }
 }

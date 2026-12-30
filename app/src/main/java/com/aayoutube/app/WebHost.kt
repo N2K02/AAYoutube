@@ -1836,6 +1836,8 @@ object WebHost {
             PhoneMirror.release()
         }
         // No renderer, no playback session: the performance engine stops with it (any release).
+        // A crashed page is replaced at once and nobody looks any more than before: the new one starts small, too.
+        if (!preserveCarOwners) smartSong.destroy()
         PerformanceMonitor.reset()
         NetworkMonitor.stop()
         main.removeCallbacks(networkResume)

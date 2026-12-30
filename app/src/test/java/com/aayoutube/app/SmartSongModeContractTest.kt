@@ -41,4 +41,10 @@ class SmartSongModeContractTest {
         for (way in listOf("fetch(", "XMLHttpRequest", "localStorage", "indexedDB", "AAYNative", "sendBeacon", "caches"))
             assertFalse(way, cover.contains(way))
     }
+
+    @Test fun lifecycleCleanupOnRendererRelease() {
+        val host = src("java/com/aayoutube/app/WebHost.kt")
+        val release = host.substringAfter("fun release(preserveCarOwners").substringBefore("PerformanceMonitor.reset()")
+        assertTrue("a page that is replaced after a crash keeps the mode", release.contains("if (!preserveCarOwners) smartSong.destroy()"))
+    }
 }

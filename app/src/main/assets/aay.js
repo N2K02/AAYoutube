@@ -3534,7 +3534,11 @@
    * video has another length. So the same video plays on with its smallest picture: same sound, same place,
    * same queue and lyrics. Once somebody looks again, the usual picture is back. The app decides when
    * (SmartSongPolicy), and cover.js carries the sound over both changes. If that is not possible, nothing
-   * changes until the next video. */
+   * changes until the next video.
+   *
+   * 144p is as small as it gets. YouTube's web player offers nothing below it and always loads a picture; a page
+   * that says it is hidden is stopped, not played as sound alone (read on m.youtube.com, Dec 30, 2026). At 144p the
+   * picture was about 57 kbit/s and the sound 127: some 25 of 82 MB an hour. */
   var SONG_LEAST_S = 60, SONG_RETRY_MS = 30000, SONG_RETRY_BACK_MS = 5000, SONG_WAIT_MS = 24000;
   A.songModeActive = startsSmall;
   var song = { since: 0, screenOff: false, stored: startsSmall, key: '', fails: 0, retryAt: 0, retryBackAt: 0, why: '' };
@@ -3574,7 +3578,8 @@
   /** Answers whether the change is made or on its way; false: not now, it waits like every other change. */
   function changeCovered(key, chosen) {
     var cover = window.__aayCover, v = getVideo(), p = ytPlayer(), id = qualityVideoId(), small = songWanted();
-    if (!cover || song.fails >= 2 || navigator.onLine === false) return false;
+    // Back to the picture is asked for again as long as somebody looks, whatever went wrong on the way there.
+    if (!cover || small && song.fails >= 2 || navigator.onLine === false) return false;
     if (cover.busy) return true;
     if (Date.now() < (small ? song.retryAt : song.retryBackAt)) return false;
     if (small && !(v.duration - v.currentTime >= SONG_LEAST_S)) return false;
@@ -3585,15 +3590,30 @@
       qualityApply.key = qualityApply.last = song.key = key; // it started like this
       return true;
     }
+    var transitionStart = Date.now();
     var why = cover.start(getVideo, function () { applyPreferredQuality(true); }, function (how) {
+      var transitionMs = Date.now() - transitionStart;
       if (how === 'covering') song.fails++;
       if (how === 'loading') { song.retryAt = Date.now() + SONG_RETRY_MS; song.retryBackAt = Date.now() + SONG_RETRY_BACK_MS; }
       schedReport(0);
+      // Diagnostics: resolution, bitrate, decoded frames, transition duration, fallback reason.
+      // No personal media details (no title, channel or URL).
+      var diag = { from: actual || '?', to: chosen, outcome: how, durationMs: transitionMs, audioKbpsBefore: sound, fails: song.fails, floor: songFloor };
+      try {
+        var vNow = getVideo();
+        if (vNow) {
+          var q = typeof vNow.getVideoPlaybackQuality === 'function' ? vNow.getVideoPlaybackQuality() : null;
+          if (q) { diag.decodedFrames = q.totalVideoFrames; diag.droppedFrames = q.droppedVideoFrames; }
+          diag.resolution = vNow.videoWidth + 'x' + vNow.videoHeight;
+        }
+        var cs = cover.stats(vNow);
+        diag.audioKbps = cs.rate; diag.audioHeldBytes = cs.held; diag.audioAllBytes = cs.all;
+      } catch (e) {}
+      console.log('[aay] song transition: ' + JSON.stringify(diag));
       if (small && how === 'done') later(function () {
-        var now = cover.soundRate(getVideo());
-        console.log('[aay] smart song mode: ' + (actual || '?') + ' to ' + chosen + ', sound ' + (sound || '?') + ' to ' + (now || '?') + ' kbit/s');
+        var nowRate = cover.soundRate(getVideo());
         // The picture may go, the sound may not: take the next size, which comes with the better sound.
-        if (id !== qualityVideoId() || !poorer(sound, now) || songFloor >= SONG_TIERS.length - 1) return;
+        if (id !== qualityVideoId() || !poorer(sound, nowRate) || songFloor >= SONG_TIERS.length - 1) return;
         songFloor++;
         try { localStorage.setItem('aay-song-tier', String(songFloor)); } catch (e) {}
         song.stored = null;
@@ -3801,7 +3821,7 @@
    * seconds. So while a video is heard, the app changes nothing by itself: not for a small window, the
    * background, the way back or a cooler phone. The next video, or this one once it is paused, gets it.
    * [now] is for the user's own choice and for a picture that this phone can't play or show. */
-  var qualityWaits = '';
+  var qualityWaits = '', songRetry = 0;
   function heard(v, id) {
     if (!v || v.ended) return false;
     // A pause nobody asked for (a resize, another app's sound) ends by itself: it must not end in a reload.
@@ -3835,7 +3855,13 @@
     var activeVideo = getVideo();
     if (now !== true && heard(activeVideo, qualityId) && !blackInSmallWindow(p)) {
       if ((small || wasSmall) && changeCovered(key, chosen)) return;
-      if (qualityWaits !== key) console.log('[aay] quality ' + chosen + ' waits for a pause or the next video');
+      // Back from song mode it waits only until enough is loaded, and asks again for as long as somebody looks.
+      if (wasSmall && !small && songModeOn() && !songRetry) songRetry = setInterval(function () {
+        if (isSmall() && !pageHidden()) return applyPreferredQuality();
+        clearInterval(songRetry); songRetry = 0;
+      }, 2000);
+      if (qualityWaits !== key) console.log('[aay] quality ' + chosen + ' waits for ' +
+        (wasSmall && !small && songModeOn() ? 'enough sound to carry over, a pause or the next video' : 'a pause or the next video'));
       qualityWaits = key;
       return;
     }

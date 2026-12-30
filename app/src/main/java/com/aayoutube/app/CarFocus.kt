@@ -7,7 +7,7 @@ import android.os.Handler
 
 internal object CarFocusPolicy {
     /** Chromium gives the focus up as the video ends or its page goes. Taken before that, it would pause Chromium. */
-    const val AFTER_MS = 60L
+    const val AFTER_MS = 30L
     /** No next video by then: other apps may have the sound. */
     const val LIMIT_MS = 15_000L
 
