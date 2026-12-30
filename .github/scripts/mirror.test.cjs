@@ -1029,3 +1029,28 @@ test('the window\'s own size gives the small layout, without waiting for the app
   assert.match(css, /@media \(max-width:420px\) and \(max-height:260px\)\{html,html body\{/);
   assert.match(css, /@media \(max-height:360px\)\{html\.aaym-video-only,/);
 });
+
+test('until there is a picture, the video\'s cover stands in the player', () => {
+  const p = page();
+  const html = p.sandbox.document.documentElement.classList;
+  assert.equal(html.contains('aaym-cover'), true);
+  aligned(p, 5000);
+  assert.equal(html.contains('aaym-cover'), false);
+  p.M.stop();
+  assert.equal(html.contains('aaym-cover'), true);
+});
+
+test('the video is not loaded again because its window became small', () => {
+  const p = page();
+  p.video.clientHeight = 400;
+  aligned(p, 0);
+  const asked = () => JSON.stringify(p.qualityCalls);
+  const n = asked();
+  p.video.clientHeight = 200;
+  p.M.layout(true);
+  p.advance(20_000);
+  p.M.sync(20_000, true, 1, 'AAAAAAAAAAA', false, 'medium');
+  assert.equal(asked(), n);
+  p.M.setCap('small'); // the phone is warm: the limit does count
+  assert.equal(p.qualityCalls.at(-1)[0], 'small');
+});

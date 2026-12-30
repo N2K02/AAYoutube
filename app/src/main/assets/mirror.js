@@ -395,8 +395,21 @@
   document.addEventListener('loadstart', function (e) { if (e.target === vid()) M.painted = false; }, true);
   function seen(v) {
     if (v.readyState >= 2) M.painted = true;
-    try { return M.painted && !M.stopped && !document.documentElement.classList.contains('aaym-aligning'); } catch (e) { return false; }
+    try {
+      var yes = M.painted && !M.stopped && !document.documentElement.classList.contains('aaym-aligning');
+      cover(!yes);
+      return yes;
+    } catch (e) { return false; }
   }
+  /** The video's own cover stands where its picture will be: the player was black until then. */
+  function cover(on) {
+    try {
+      var root = document.documentElement, id = on ? currentVideoId() : '';
+      root.classList.toggle('aaym-cover', on);
+      if (/^[\w-]{11}$/.test(id)) root.style.setProperty('--aaym-cover', 'url(https://i.ytimg.com/vi/' + id + '/hqdefault.jpg)');
+    } catch (e) {}
+  }
+  cover(true);
   function out(drift, action, v, seekInfo) {
     return [Math.round(drift), action, v.videoHeight || 0, M.phase, Math.round(v.currentTime * 1000),
       seekInfo ? seekInfo.target : -1, seekInfo ? seekInfo.landedMs : -1, seen(v) ? 1 : 0].join('|');
@@ -531,6 +544,7 @@
     broadcast();
     if (v && !v.paused) expectOwn('pause');
     pauseAll();
+    cover(true);
   };
 
   // Mini-player / PiP: only the video, filling the small WebView.
@@ -575,7 +589,9 @@
     'ytm-mobile-topbar-renderer a[href*="intent://"],ytm-mobile-topbar-renderer a[aria-label="Open App"],' +
     'ytm-mobile-topbar-renderer button[aria-label="Open App"]{display:none!important}' +
     'ytm-inline-playback-renderer,.inline-player-container,#inline-preview-player{display:none!important}';
-  CSS += 'html.aaym-aligning video{opacity:0!important}';
+  CSS += 'html.aaym-aligning video{opacity:0!important}' +
+    'html.aaym-cover #movie_player,html.aaym-cover .html5-video-player{' +
+    'background:#000 var(--aaym-cover) center/cover no-repeat!important}';
   function installCss() {
     if (document.getElementById('aaym-css')) return;
     var root = document.head || document.documentElement;
@@ -635,6 +651,9 @@
                   : (M.videoOnly ? 'medium' : 'large');
     if (M.videoOnly && TIERS.indexOf(want) > 1) want = 'medium';
     if (M.cap && TIERS.indexOf(M.cap) < TIERS.indexOf(want)) want = M.cap;
+    // A smaller window is no reason to load the video again: it goes on with what it has, as far as the limit allows.
+    else if (M.videoOnly && want === 'small' && M.quality === 'medium' &&
+      (!M.cap || TIERS.indexOf(M.cap) > 0)) want = M.quality;
     return want;
   }
   function applyQuality() {

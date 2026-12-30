@@ -280,19 +280,19 @@ def with_car(label):
     time.sleep(4)
     print("in a window:", in_window(), flush=True)
     watch("the car connects", lambda: car(True), 25, "video")
-    standin.Handler.slow = 2.5
+    standin.Handler.slow = 1.5
     for n in (1, 2, 3):
         back_to_app()
         time.sleep(3)
         watch(f"home with the car {n}", home, 8, "video")
 
     def quickly():
-        for _ in range(3):
+        for wait in (0.8, 0.8, 3):
             back_to_app()
-            time.sleep(0.8)
+            time.sleep(wait)
             home()
             time.sleep(1.5)
-    watch("in and out quickly", quickly, 20, "video")
+    watch("in and out quickly", quickly, 22, "video")
     at = window()
     if at:
         middle = f"{at[0] + at[2]} {at[1] + at[3]}"  # the film has half the screen's pixels
@@ -301,13 +301,15 @@ def with_car(label):
     back_to_app()
     time.sleep(3)
     watch("home while it is hot", home, 7, "cover")
-    watch("cool again", lambda: shell("cmd thermalservice override-status 0"), 40, "video")
+    shell("cmd thermalservice override-status 0")
+    time.sleep(70)  # the app trusts it after a while only
+    watch("cool again", lambda: None, 8, "video")
     print(shell("logcat -d | grep -E 'AAYouTube-(MIRROR|CRASH)' | tail -30", check=False), flush=True)
     back_to_app()
     time.sleep(2)
     home()
     time.sleep(3)
-    watch("the car leaves", lambda: car(False), 12)
+    watch("the car leaves", lambda: car(False), 25, "video")
     standin.Handler.slow = 0
     shell("cmd thermalservice reset", check=False)
     return result

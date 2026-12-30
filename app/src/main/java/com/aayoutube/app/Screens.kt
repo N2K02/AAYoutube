@@ -722,8 +722,10 @@ fun WebPane(modifier: Modifier = Modifier, bottomInset: androidx.compose.ui.unit
     val onCar by WebHost.carScreen.collectAsState()
     val projectedToCar by WebHost.carProjectionActive.collectAsState()
     val audioRetained by WebHost.carAudioRetained.collectAsState()
-    if ((projectedToCar || audioRetained) && !onCar) {
-        ProjectedPhonePane(snap, previewVisible, modifier)
+    val phoneCopy = (projectedToCar || audioRetained) && !onCar
+    val cover = videoCover(snap, wanted = phoneCopy)
+    if (phoneCopy) {
+        ProjectedPhonePane(snap, previewVisible, cover, modifier)
         return
     }
     // Picture in picture always shows the video full size, whatever the mode.
@@ -879,6 +881,11 @@ fun WebPane(modifier: Modifier = Modifier, bottomInset: androidx.compose.ui.unit
             } else {
                 // A projection may begin between compositions: never steal the car's player.
                 Box(Modifier.fillMaxSize().background(Color.Black))
+            }
+            // The car gave the page back to the floating window: its new page takes a moment to load.
+            if (inPip) {
+                val handingOver by WebHost.handingOver.collectAsState()
+                VideoCover(cover, snap.title, shown = handingOver, Modifier.fillMaxSize())
             }
 
             if (scrim.value > 0f && !onCar) Box(
@@ -1393,7 +1400,7 @@ fun InfoPage() {
  *  - HIDDEN: browse page only (the mirror stops decoding).
  */
 @Composable
-private fun ProjectedPhonePane(snap: Snap, visible: Boolean, modifier: Modifier) {
+private fun ProjectedPhonePane(snap: Snap, visible: Boolean, cover: android.graphics.Bitmap?, modifier: Modifier) {
     val phoneMode by BrowseHost.phoneMode.collectAsState()
     val revision by BrowseHost.phone.revision.collectAsState()
     val mirrorRevision by PhoneMirror.revision.collectAsState()
@@ -1418,16 +1425,6 @@ private fun ProjectedPhonePane(snap: Snap, visible: Boolean, modifier: Modifier)
     // Allocation follows visibility: nothing is composed (and so nothing is recreated) while hidden.
     val mirrorWanted = PhoneMirrorPolicy.wanted(started, visible, pip)
     val small = phoneMode == WebHost.PlayerMode.MINI && !pip
-    // Loaded before anybody needs it: the small window opens with it.
-    var coverTick by remember { mutableIntStateOf(0) }
-    val coverLoader = remember { MediaArtworkLoader(width = 480) { coverTick++ } }
-    DisposableEffect(coverLoader) { onDispose { coverLoader.shutdown() } }
-    val coverUrl = MediaArtworkLoader.urlFor(snap.art, snap.id)
-    LaunchedEffect(coverUrl) { coverLoader.request(coverUrl) }
-    // A better cover can follow the first one: that one stays until it is loaded.
-    val covers = remember(snap.id) { arrayOfNulls<android.graphics.Bitmap>(1) }
-    if (coverTick >= 0) coverLoader.bitmapFor(coverUrl)?.let { covers[0] = it }
-    val cover = covers[0]
     LaunchedEffect(hasVideo) {
         val next = ProjectedPhoneNav.onVideoChanged(BrowseHost.phoneMode.value, hasVideo)
         if (next != BrowseHost.phoneMode.value) {
@@ -1473,6 +1470,20 @@ private fun ProjectedPhonePane(snap: Snap, visible: Boolean, modifier: Modifier)
             revision = mirrorRevision, cover = cover)
         if (pip && mirrorBlocked) VideoCover(cover, snap.title, shown = true, Modifier.fillMaxSize().zIndex(12f))
     }
+}
+
+/** The cover of the engine's video, loaded before anybody needs it: the small window opens with it. */
+@Composable
+private fun videoCover(snap: Snap, wanted: Boolean): android.graphics.Bitmap? {
+    var tick by remember { mutableIntStateOf(0) }
+    val loader = remember { MediaArtworkLoader(width = 480) { tick++ } }
+    DisposableEffect(loader) { onDispose { loader.shutdown() } }
+    val url = MediaArtworkLoader.urlFor(snap.art, snap.id)
+    LaunchedEffect(url, wanted) { if (wanted) loader.request(url) }
+    // A better cover can follow the first one: that one stays until it is loaded.
+    val last = remember(snap.id) { arrayOfNulls<android.graphics.Bitmap>(1) }
+    if (tick >= 0) loader.bitmapFor(url)?.let { last[0] = it }
+    return last[0]
 }
 
 /**
