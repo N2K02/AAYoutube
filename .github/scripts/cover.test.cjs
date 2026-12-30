@@ -16,6 +16,14 @@ const WEBM = { type: 'audio/webm; codecs="opus"',
   segment: n => [ebml([0x1F, 0x43, 0xB6, 0x75], 600 + n)] };
 const joined = list => Buffer.concat(list.map(x => Buffer.from(x)));
 
+const four = n => [n >>> 24 & 255, n >>> 16 & 255, n >>> 8 & 255, n & 255];
+const atom = (type, ...parts) => { const body = joined(parts.map(x => Uint8Array.from(x))); return joined([bytes(four(body.length + 8), type), body]); };
+/** A picture's stream as it is on the wire: a clock of 1000 a second, and pieces of five seconds. */
+const FILM = {
+  header: new Uint8Array(joined([atom('ftyp', Array(16).fill(1)), atom('moov', atom('trak', atom('mdia', atom('mdhd', [0, 0, 0, 0], Array(8).fill(0), four(1000), four(0)))),
+    atom('mvex', atom('trex', [0, 0, 0, 0], four(1), four(1), four(5000), four(0), four(0))))])),
+  segment: size => new Uint8Array(joined([atom('moof', atom('traf', atom('tfhd', [0, 0, 0, 0], four(1)), atom('trun', [0, 0, 0, 0], four(1)))), atom('mdat', Buffer.alloc(size))])) };
+
 /** A page with media elements on one clock; [advance] moves it, runs the timers and plays what plays. */
 function page(options = {}) {
   const clock = { t: 1000 }, timers = [], windowListeners = new Map(), logs = [], created = [];
@@ -23,7 +31,7 @@ function page(options = {}) {
   class Media {
     constructor(tag) {
       Object.assign(this, { tagName: tag, paused: true, ended: false, seeking: false, readyState: 4, duration: 300, currentTime: 0, currentSrc: '', src: '',
-        volume_: 1, rate_: 1, buffered_: [] });
+        volume_: 1, rate_: 1, buffered_: [], videoWidth: 256, videoHeight: 144 });
       this.buffered = { get length() { return self.buffered_.length; }, start: i => self.buffered_[i][0], end: i => self.buffered_[i][1] };
       const self = this;
     }
@@ -58,14 +66,23 @@ function page(options = {}) {
   const window = { MediaSource, SourceBuffer, __AAY_BROWSE: !!options.browse,
     addEventListener(t, fn) { windowListeners.set(t, [...windowListeners.get(t) || [], fn]); } };
   window.top = window.self = window;
-  const document = { createElement: tag => { const e = new Media(tag.toUpperCase()); elements.push(e); e.buffered_ = [[0, options.copied === undefined ? 90 : options.copied]]; return e; } };
-  vm.runInNewContext(source, { window, document, location: { hostname: 'm.youtube.com' }, HTMLMediaElement: Media, URL, performance: { now: () => clock.t },
+  const classes = new Set(), drawn = [];
+  const box_ = { children: [], insertBefore(k, next) { this.removeChild(k); const i = next ? this.children.indexOf(next) : -1; this.children.splice(i < 0 ? this.children.length : i, 0, k); k.parentNode = this; link(); },
+    removeChild(k) { this.children = this.children.filter(x => x !== k); k.parentNode = null; link(); } };
+  const link = () => box_.children.forEach((x, i) => { x.nextSibling = box_.children[i + 1] || null; x.previousSibling = box_.children[i - 1] || null; });
+  window.getComputedStyle = () => ({ position: 'absolute', objectFit: 'contain', objectPosition: '50% 50%', transform: 'none', transformOrigin: '0 0', zIndex: 'auto' });
+  window.requestAnimationFrame = fn => later(fn, 16);
+  const canvas = () => ({ tagName: 'CANVAS', width: 0, height: 0, style: { set: {}, setProperty(n, v) { this.set[n] = v; } }, getContext: () => ({ drawImage: from => drawn.push([clock.t, from.tagName === 'VIDEO' && from !== video ? 'copy' : 'player', from.currentTime]) }) });
+  const document = { documentElement: { classList: { add: x => classes.add(x), remove: x => classes.delete(x) } }, createElement: tag => { if (tag === 'canvas') return canvas(); const e = new Media(tag.toUpperCase()); elements.push(e); e.buffered_ = [[0, options.copied === undefined ? 90 : options.copied]]; return e; } };
+  vm.runInNewContext(source, { window, document, location: { hostname: 'm.youtube.com' }, HTMLMediaElement: Media, URL, performance: { now: () => clock.t }, Date: { now: () => clock.t },
     console: { log: x => logs.push(x) }, setTimeout: later, setInterval: (fn, ms) => later(fn, ms, ms), clearInterval: clear, clearTimeout: clear,
     ArrayBuffer, Uint8Array, WeakMap, Map, Object, Math, String, Error }, { filename: 'cover.js' });
   const video = new Media('VIDEO');
+  Object.assign(video, { videoWidth: 256, videoHeight: 144, offsetLeft: 0, offsetTop: 0, offsetWidth: 400, offsetHeight: 225 });
+  box_.children.push(video); video.parentNode = box_; video.nextSibling = null;
   elements.push(video);
   const self = {
-    window, logs, elements, created, heard, emit, clock, cover: window.__aayCover, video,
+    window, logs, elements, created, heard, emit, clock, cover: window.__aayCover, video, box: box_, classes, drawn,
     audio: () => elements.filter(e => e.tagName === 'AUDIO').at(-1),
     /** The player feeds its video element like YouTube: in pieces of [size] bytes. */
     feed(kind, segments, size = 333, v = video) {
@@ -74,6 +91,12 @@ function page(options = {}) {
       const all = joined([...kind.header, ...segments.flatMap(kind.segment)]);
       for (let i = 0; i < all.length; i += size) b.appendBuffer(Uint8Array.from(all.subarray(i, i + size)));
       return { source: s, buffer: b, all };
+    },
+    /** The picture of the same stream: [kbps] over pieces of 5 s. */
+    film(source, kbps, pieces = 12) {
+      const b = source.addSourceBuffer('video/mp4; codecs="avc1.4d400c"');
+      b.appendBuffer(FILM.header); for (let i = 0; i < pieces; i++) b.appendBuffer(FILM.segment(kbps * 625));
+      return b;
     },
     async advance(ms, each) {
       for (const end = clock.t + ms; clock.t < end;) {
@@ -177,8 +200,9 @@ test('when a cover may start', () => {
 });
 
 /** Plays, then changes the stream under cover: the player is away for [gone] ms and comes back [late] seconds behind. */
-async function change(p, { gone = 900, late = 0, paused = false } = {}) {
-  p.feed(MP4, [1, 2, 3]);
+async function change(p, { gone = 900, late = 0, paused = false, looks = false, film = null } = {}) {
+  const fed = p.feed(MP4, [1, 2, 3]);
+  if (film) p.film(fed.source, film);
   p.video.paused = false; p.video.currentTime = 40;
   const seen = { least: 1, levels: [], how: '' };
   const loud = () => { const a = p.audio(); return (p.video.paused || p.video.readyState < 3 ? 0 : p.video.volume_) + (a && !a.paused && p.cover.busy ? a.volume_ : 0); };
@@ -188,7 +212,7 @@ async function change(p, { gone = 900, late = 0, paused = false } = {}) {
     p.video.src = p.video.currentSrc = 'blob:new';
     p.emit('loadstart', p.video);
     seen.back = p.clock.t + gone; seen.at = at - late;
-  }, (how, heard) => { seen.how = how; seen.heard = heard; }, p.same);
+  }, (how, heard) => { seen.how = how; seen.heard = heard; }, p.same, null, 0, looks);
   assert.equal(why, '');
   seen.step = () => {
     if (seen.back && p.clock.t >= seen.back) { seen.back = 0; p.video.currentTime = seen.at; p.video.readyState = 4; }
@@ -472,4 +496,52 @@ test('a stream that arrives late, or is loaded once more meanwhile, is met by th
     assert.equal(seen.how, 'done', p.logs.join('; '));
     evenly(seen);
   }
+});
+
+test('somebody looks: the last picture moves on in front of the player until the new one is where the sound is', async () => {
+  for (const film of [60, null]) {
+    const p = page(), seen = await change(p, { looks: true, film, gone: 1500, late: 1 });
+    let most = 0, away = 0;
+    await p.advance(9000, () => {
+      seen.step();
+      most = Math.max(most, p.box.children.length);
+      const still = p.box.children[1];
+      // From the change on there is no moment without it while the player has no picture.
+      if (p.video.readyState < 2 && p.video.src === 'blob:new' && !(still && still.tagName === 'CANVAS' && still.style.set.opacity !== '0')) away++;
+    });
+    assert.equal(seen.how, 'done', p.logs.join('; '));
+    assert.equal(away, 0);
+    assert.equal(most, 2);
+    assert.deepEqual([p.box.children.length, p.classes.size], [1, 0], 'nothing is left of it');
+    const copies = p.drawn.filter(d => d[1] === 'copy');
+    if (film) {
+      assert.ok(copies.length > 50, `it moves: ${copies.length}`);
+      assert.ok(copies.every((d, i) => !i || d[2] >= copies[i - 1][2] - 0.4) && copies.at(-1)[2] > 41, 'forwards');
+    } else assert.equal(copies.length, 0, 'it stands still');
+    evenly(seen);
+  }
+});
+
+test('nobody looks: no picture is made', async () => {
+  const p = page(), seen = await change(p, { film: 60 });
+  await p.advance(7000, seen.step);
+  assert.equal(seen.how, 'done');
+  assert.equal(p.drawn.length, 0);
+});
+
+test('the user stops everything meanwhile: the last picture goes as soon as the player has one', async () => {
+  const p = page(), seen = await change(p, { looks: true, film: 60, gone: 3000 });
+  await p.advance(2500, seen.step);
+  assert.equal(p.box.children.length, 2);
+  p.cover.stop('pause');
+  assert.equal(p.box.children.length, 2, 'the player is still black');
+  await p.advance(3000, seen.step);
+  assert.deepEqual([p.box.children.length, p.classes.size], [1, 0]);
+});
+
+test('a small picture is kept, a large one is not, and all copies stay below the one limit', () => {
+  const kept = (kbps, pieces) => { const p = page(); const { source } = p.feed(MP4, [1, 2]); const before = p.cover.stats(p.video).all; p.film(source, kbps, pieces); return p.cover.stats(p.video).all - before; };
+  assert.ok(kept(60, 10) > 370000);
+  assert.ok(kept(60, 200) <= 1e6 && kept(60, 200) > 9e5, String(kept(60, 200)));
+  assert.equal(kept(1500, 10), 0);
 });

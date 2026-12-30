@@ -1480,7 +1480,9 @@
       'html.aay-center-transport .aay-center-control > * {visibility:hidden!important;}' +
       'html.aay-center-transport .aay-center-control::after {content:"";display:block;position:absolute;left:50%;top:50%;width:44%;height:52%;transform:translate(-50%,-50%);pointer-events:none;box-sizing:border-box;background:white;clip-path:polygon(16% 0,100% 50%,16% 100%);}' +
       'html.aay-center-transport.aay-center-playing .aay-center-control::after {clip-path:none;background:linear-gradient(to right,white 0%,white 34%,transparent 34%,transparent 66%,white 66%,white 100%);}' +
-      'html.aay-center-steady :is(#player-container-id,#player,#movie_player,.html5-video-player,ytm-custom-control) :is([class*="spinner" i],ytm-spinner){visibility:hidden!important;}';
+      'html.aay-center-steady :is(#player-container-id,#player,#movie_player,.html5-video-player,ytm-custom-control) :is([class*="spinner" i],ytm-spinner){visibility:hidden!important;}' +
+      // Another stream comes, and the last picture goes on until then (cover.js).
+      'html.aay-changing :is(#player-container-id,#player,#movie_player,.html5-video-player,ytm-custom-control) :is([class*="spinner" i],ytm-spinner,.ytp-cued-thumbnail-overlay){visibility:hidden!important;}';
     applyVideoFit();
     // Hide promos must control the app-install banners as well as upsell dialogs.
     if (CFG.hidePromos) css += CSS_OPEN_APP;
@@ -3653,7 +3655,7 @@
   A.songModeActive = startsSmall;
   var song = { since: 0, screenOff: false, stored: startsSmall, key: '', fails: 0, retryAt: 0, retryBackAt: 0, why: '',
     made: startsSmall ? urlId() : '', // the video that song mode made small, until somebody has seen it in its own quality
-    before: '', lifted: '', tries: 0, triedAt: 0 };
+    before: '', lifted: '', wish: '', tries: 0, triedAt: 0 };
   function songWanted() {
     if (!songModeOn() || !A.songModeActive || !pageHidden() || isAd()) return false;
     var v = getVideo();
@@ -3761,7 +3763,7 @@
         applyPreferredQuality();
       }, 3000);
       later(function () { applyPreferredQuality(); }, 300); // somebody may have looked meanwhile
-    }, function () { return qualityVideoId() === id && !isAd(); }, null, small ? 0 : SONG_BACK_S);
+    }, function () { return qualityVideoId() === id && !isAd(); }, null, small ? 0 : SONG_BACK_S, !small);
     if (!why || why !== song.why) console.log('[aay] smart song mode ' + (small ? 'begins' : 'ends') + ': ' + (why || actual + ' to ' + chosen));
     song.why = why;
     return !why;
@@ -3951,11 +3953,15 @@
   /* A video may not offer the saved tier (e.g. 4K saved, video only has 1080p).
    * Use the best tier at or below it, else the lowest above it. The saved
    * preference itself is unchanged, so the next 4K video gets 4K again. */
+  var offers = { id: '', levels: [] }; // while a stream loads YouTube may name fewer
   function availableQuality(p, want) {
     if (want === 'auto') return want;
-    var levels = [];
+    var levels = [], id = qualityVideoId();
     try { if (typeof p.getAvailableQualityLevels === 'function') levels = p.getAvailableQualityLevels() || []; } catch (e) {}
     levels = levels.filter(function (q) { return qualityOrder.indexOf(q) >= 0; });
+    if (offers.id !== id) offers = { id: id, levels: [] };
+    levels.forEach(function (q) { if (offers.levels.indexOf(q) < 0) offers.levels.push(q); });
+    levels = offers.levels;
     if (!levels.length || levels.indexOf(want) >= 0) return want;
     var w = qualityOrder.indexOf(want), below = '';
     levels.forEach(function (q) {
@@ -4009,6 +4015,8 @@
     if (owed) askAgain();
     // Asked for by name already, and still small: YouTube did not take it. Not without end, a video may have no more.
     if (owed && qualityApply.key === key && Date.now() - song.triedAt > 8000 && song.tries < 4) { song.tries++; song.triedAt = Date.now(); qualityApply.key = ''; }
+    // What a video has to offer changes while its new stream loads, what the user wants does not: once is enough.
+    if (!now && !owed && !small && !adaptive && qualityId && song.lifted === qualityId && song.wish === desiredQuality() && Date.now() - song.triedAt < 15000) return;
     if (qualityApply.player === p && qualityApply.key === key) return;
     var activeVideo = getVideo();
     // Back in its own quality, Auto may choose again. That loads nothing anew: what plays is within the range.
@@ -4041,7 +4049,7 @@
       qualityApply.at = Date.now();
       if (small) { song.key = key; song.made = qualityId; song.tries = 0; }
       if (small || eased) song.lifted = '';
-      if (owed) { song.lifted = qualityId; song.triedAt = Date.now(); }
+      if (owed) { song.lifted = qualityId; song.wish = desiredQuality(); song.triedAt = Date.now(); }
       var appliedAt = qualityApply.at;
       // Record actual vs requested quality for diagnosis, without forcing more
       // source changes when the server/device cannot serve the requested tier.
