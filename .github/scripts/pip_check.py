@@ -177,6 +177,11 @@ def shell_says():
     print("    " + said.strip().replace("\n", "\n    "), flush=True)
 
 
+def gestures():
+    shell("cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.gestural", check=False)
+    time.sleep(4)
+
+
 def swipe_home():
     shell(f"input swipe {WIDTH // 2} {HEIGHT - 4} {WIDTH // 2} {HEIGHT // 3} 200")
 
@@ -186,7 +191,28 @@ def tap_video():
 
 
 def in_window():
-    return "mWindowingMode=pinned" in shell("dumpsys activity activities", check=False) or "pinned" in shell("dumpsys activity activities", check=False)
+    return "pinned" in shell("dumpsys activity activities", check=False)
+
+
+def known():
+    """What Android's window code was told: may the app shrink by itself, and from where."""
+    said = shell("dumpsys activity service SystemUIService WMShell | grep com.aayoutube.app | grep -oE 'isAutoPipEnabled=[a-z]*|sourceRectHint=(null|Rect[^)]*.)'", check=False)
+    return " ".join(dict.fromkeys(said.split("\n"))).strip()[:200]
+
+
+def swipes(label, times=8):
+    """Every swipe to the home screen has to end in the window."""
+    opened = 0
+    for n in range(times):
+        told = known()
+        swipe_home()
+        time.sleep(3.5)
+        now = in_window()
+        opened += now
+        print(f"  {label} swipe {n + 1}: {'window' if now else 'NO WINDOW'}, Android knew {told}, playing {playing()}", flush=True)
+        back_to_app()
+        time.sleep(3.5)
+    return opened
 
 
 def use(label, apk):
@@ -198,11 +224,13 @@ def use(label, apk):
     shell(f"pm grant {PACKAGE} android.permission.POST_NOTIFICATIONS; settings put global hide_error_dialogs 1; svc power stayon true", check=False)
     begin(autoPip=True, topMenuTimeoutSeconds=3)
     result = {}
+    if os.environ.get("ONLY") == "swipes":
+        gestures()
+        return {"swipes": swipes(label)}
 
     def step(title, act, seconds=6):
         shell("logcat -c", check=False)
-        known = shell("dumpsys activity activities | grep -oE 'pictureInPictureArgs=.*|sourceRectHint=Rect[^)]*\\)|isAutoPipEnabled=[a-z]*' | sort -u | head -4", check=False)
-        print(f"    before {title}: playing {playing()}, Android knows {' '.join(known.split())[:300]}", flush=True)
+        print(f"    before {title}: playing {playing()}, Android knows {known()}", flush=True)
         times, frames = film(act, seconds)
         result[title] = look(label, title, times, frames)
         print(f"  {label:8} {title:34} {result[title]}", flush=True)
@@ -221,8 +249,7 @@ def use(label, apk):
     step("home soon after", home)
     back_to_app()
     time.sleep(4)
-    shell("cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.gestural", check=False)
-    time.sleep(4)
+    gestures()
     step("swipe home", swipe_home)
     step("back from swipe", back_to_app)
     time.sleep(3)
@@ -262,6 +289,8 @@ if __name__ == "__main__":
             print(f"{name}: {error}")
             print(shell("logcat -d | grep -E 'AAYouTube|chromium' | tail -80", check=False, timeout=60))
     print("RESULT " + json.dumps(results))
+    if os.environ.get("ONLY"):
+        sys.exit()
     for title in max(results.values(), key=len, default={}):
         print(f"{title:34}" + "".join(f"{label}: right after {r.get(title, {}).get('right_after_ms')} ms, not whole {r.get(title, {}).get('not_whole_ms')} ms   "
                                       for label, r in results.items()))
