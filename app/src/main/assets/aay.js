@@ -3613,7 +3613,8 @@
   }
   function desiredQuality() {
     if (bgSaverActive()) return BG_SAVER_QUALITY;
-    var q = capForDevice(savedQuality()), car = savedQuality() === 'auto' ? carCeiling() : '';
+    var q = capForDevice(savedQuality());
+    var car = savedQuality() === 'auto' ? carCeiling() : '';
     if (car && (q === 'auto' || qualityOrder.indexOf(q) > qualityOrder.indexOf(car))) q = car;
     if ((A.inPip || A.isMini) && (q === 'auto' || qualityOrder.indexOf(q) > qualityOrder.indexOf(PIP_MAX_QUALITY)))
       return PIP_MAX_QUALITY;
