@@ -31,9 +31,10 @@ const SONGS = wanted.get('list') === 'PLsongs';
 if (SONGS) window.ytInitialData = { contents: { singleColumnWatchNextResults: { playlist: Array.from({ length: 40 }, (_, i) =>
   ({ playlistPanelVideoRenderer: { videoId: 'standin' + String(i + 1).padStart(4, '0'), title: { simpleText: 'Song ' + (i + 1) } } })) } } };
 const first = SONGS && (wanted.get('v') || '').match(/^standin(\d{4})$/);
-let number = first ? +first[1] : 1, id = 'standin' + String(number).padStart(4, '0'), quality = '', state = -1, asked = '', loads = 0, asks = 0;
+let number = first ? +first[1] : 1, id = 'standin' + String(number).padStart(4, '0'), quality = '', state = -1, asked = '', loads = 0, asks = 0, starts = false;
 async function load(q, at, play) {
   const mine = ++loads, source = new MediaSource();
+  starts = play;
   quality = q;
   v.src = URL.createObjectURL(source);
   await new Promise(r => source.addEventListener('sourceopen', r, { once: true }));
@@ -43,6 +44,7 @@ async function load(q, at, play) {
   v.currentTime = at;
   if (SONGS) v.muted = true;
   if (play) start();
+  starts = false;
   const last = Math.floor(DURATION / SEG);
   const fill = async (t) => {
     while (mine === loads && t.next <= last && t.next * SEG < v.currentTime + 60) {
@@ -73,7 +75,7 @@ v.addEventListener('pause', () => { if (asked !== 'load' && !v.ended) state = 2;
 v.addEventListener('timeupdate', () => { if (state === 2 && !v.paused) v.pause(); });
 function change(q) {
   if (q === quality) return;
-  const at = v.currentTime, play = !v.paused;
+  const at = v.currentTime, play = !v.paused || starts;  // asked for while it loads, the video still starts
   asked = 'load';
   load(q, at, play);
 }

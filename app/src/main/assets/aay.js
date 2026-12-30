@@ -3602,7 +3602,7 @@
       }, 3000);
       later(function () { applyPreferredQuality(); }, 300); // somebody may have looked meanwhile
     }, function () { return qualityVideoId() === id && !isAd(); });
-    if (why !== song.why) console.log('[aay] smart song mode ' + (small ? 'begins' : 'ends') + ': ' + (why || actual + ' to ' + chosen));
+    if (!why || why !== song.why) console.log('[aay] smart song mode ' + (small ? 'begins' : 'ends') + ': ' + (why || actual + ' to ' + chosen));
     song.why = why;
     return !why;
   }

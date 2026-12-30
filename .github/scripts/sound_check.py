@@ -234,9 +234,9 @@ def song_mode_pause():
 
 def changed(before, after):
     """The page said that the quality changed under cover."""
-    said = shell("logcat -d -s AAYouTube-JS | grep -E 'smart song mode|sound cover' | tail -8", check=False)
+    said = shell("logcat -d -s AAYouTube-JS | grep -E 'smart song mode|sound cover' | tail -12", check=False)
     print("\n".join("    " + line[line.find("[aay]"):][:170] for line in said.splitlines()))
-    if f"{before} to {after}" not in said or "the player is heard again" not in said.splitlines()[-1] and "smart song mode:" not in said.splitlines()[-1]:
+    if not re.search(rf"smart song mode (begins|ends): {before} to {after}.*the player is heard again", said, re.S):
         MISSED.append(f"song mode: no change under cover from {before} to {after}")
 
 
@@ -837,7 +837,7 @@ def use(label, apk):
             shown = "no sound at all" if gaps is None else f"longest {max([g[1] for g in gaps], default=0)} ms, {len(gaps)} gaps, {sum(g[1] for g in gaps)} ms in all  {gaps}"
             shown += f"  arrived late {recording.stalls}, loudest {recording.loudest}, louder {recording.louder}, {recording.missing} ms less than the clock"
             print(f"  {label:8} {title:32} {shown}", flush=True)
-            if None not in (at, then, gaps) and "next" not in step.__name__:
+            if None not in (at, then, gaps) and "next" not in step.__name__ and step is not leave_while_starting:  # another video
                 # Behind the clock by the silence is no loss: the video waited. The rest was skipped or heard twice.
                 off = (round(then - at + sum(g[1] for g in gaps)) - (30_000 if step is forward_after_move else 0) + 5_000_000) % 10_000_000 - 5_000_000  # that clock starts anew
                 print(f"  {label:8} {title:32} {'skipped' if off > 0 else 'repeated'} {abs(off)} ms", flush=True)
