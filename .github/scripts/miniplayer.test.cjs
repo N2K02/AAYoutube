@@ -3584,7 +3584,7 @@ function fakeCover(why = '') {
       if (this.slow) this.go = change; else change();
       return '';
     },
-    end(how = 'done') { this.busy = false; this.at = null; this.done(how); },
+    end(how = 'done', heard = 0) { this.busy = false; this.at = null; this.done(how, heard); },
     stop(reason, stay) { this.stops.push([reason, !!stay]); this.end('stopped'); },
     stats() { return { held: 1000, units: 1, rate: this.rate, all: 2000 }; },
     heardAt() { return this.at; } };
@@ -4036,4 +4036,19 @@ test('on the screen a stream that waits gets twelve seconds, and its quality sta
   d.wait(4);
   assert.deepEqual(d.loads, [HERE]);
   assert.equal(p.qualityCalls.length, calls);
+});
+
+test('nothing arrives right after a covered change: it is loaded again while the copy is heard, a little ahead of it', () => {
+  const d = dryPage({ cover: fakeCover() }), { p, cover } = d;
+  leave(p);
+  assert.equal(cover.busy, true);
+  cover.at = 40; p.video.readyState = 0; p.video.currentTime = 0;
+  p.emitWindow('loadstart', { target: p.video });
+  d.wait(10, () => { cover.at += 1; });
+  assert.equal(d.loads.length, 1);
+  assert.ok(Math.abs(d.loads[0][1] - cover.at) < 3, `${d.loads[0][1]}, heard ${cover.at}`);
+  assert.deepEqual([d.state.playing, d.state.stuck], [true, false], 'nothing has stopped');
+  cover.end('covering', 70); p.flush();
+  d.wait(20);
+  assert.equal(Math.round(d.loads.at(-1)[1]), 70, 'nothing is heard twice');
 });

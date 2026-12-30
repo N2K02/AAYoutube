@@ -163,10 +163,13 @@ test('when a cover may start', () => {
   assert.equal(p.cover.ready(p.video), 'not playing');
   p.video.paused = false;
   assert.equal(p.cover.ready(p.video), 'no copy');
-  const { source } = p.feed(MP4, [1, 2]);
+  const { source, buffer } = p.feed(MP4, [1, 2]);
   assert.equal(p.cover.ready(p.video), '');
   p.video.buffered_ = [[0, 12]];
+  assert.equal(p.cover.ready(p.video), '', 'a large picture is loaded piece by piece, the sound is there already');
+  Object.defineProperty(buffer, 'buffered', { value: { length: 1, start: () => 0, end: () => 12 } });
   assert.equal(p.cover.ready(p.video), 'little loaded');
+  assert.equal(p.cover.ready(p.video, 10), '', 'enough where somebody waits for the picture');
   p.video.buffered_ = [[0, 90]];
   source.fire('sourceclose');
   assert.equal(p.cover.ready(p.video), 'no copy', 'a stream that is gone is forgotten');
@@ -185,7 +188,7 @@ async function change(p, { gone = 900, late = 0, paused = false } = {}) {
     p.video.src = p.video.currentSrc = 'blob:new';
     p.emit('loadstart', p.video);
     seen.back = p.clock.t + gone; seen.at = at - late;
-  }, how => { seen.how = how; }, p.same);
+  }, (how, heard) => { seen.how = how; seen.heard = heard; }, p.same);
   assert.equal(why, '');
   seen.step = () => {
     if (seen.back && p.clock.t >= seen.back) { seen.back = 0; p.video.currentTime = seen.at; p.video.readyState = 4; }
@@ -447,4 +450,26 @@ test('events of the old stream that come late do not take the new one its copy',
   p.feed(MP4, [3, 4]);
   p.emit('emptied', p.video); p.emit('loadstart', p.video);
   assert.equal(p.cover.ready(p.video), '');
+});
+
+test('nothing arrives after the change: the copy is heard to its end, and then says how far', async () => {
+  const p = page(), seen = await change(p, { gone: 1e9 });
+  await p.advance(35000, seen.step);
+  assert.equal(p.cover.busy, true, p.logs.join('; '));
+  assert.ok(seen.least > 0.6, 'never silent: ' + seen.least);
+  assert.ok(Math.abs(p.cover.heardAt() - 75) < 0.5, String(p.cover.heardAt()));
+  await p.advance(16000);
+  assert.equal(seen.how, 'covering');
+  assert.ok(Math.abs(seen.heard - 89.7) < 0.5 && Math.abs(p.video.currentTime - seen.heard) < 0.1, `${seen.heard}, ${p.video.currentTime}`);
+});
+
+test('a stream that arrives late, or is loaded once more meanwhile, is met by the copy', async () => {
+  for (const again of [false, true]) {
+    const p = page(), seen = await change(p, { gone: 32000 });
+    await p.advance(20000, seen.step);
+    if (again) { p.video.src = p.video.currentSrc = 'blob:newer'; p.emit('loadstart', p.video); seen.at = p.cover.heardAt() + 13; }
+    await p.advance(25000, seen.step);
+    assert.equal(seen.how, 'done', p.logs.join('; '));
+    evenly(seen);
+  }
 });

@@ -2332,7 +2332,7 @@
   }
   /** 0: it plays or is not meant to, 1: it is loading again, 2: the last try has failed. */
   function dryState() {
-    if (!dry.since || Date.now() - dry.since < DRY_SAY_MS) return 0;
+    if (!dry.since || Date.now() - dry.since < DRY_SAY_MS || coveredAt()) return 0;
     return dry.tries >= DRY_WAITS.length && Date.now() - dry.last >= DRY_WAITS[DRY_WAITS.length - 1] ? 2 : 1;
   }
   function dryCheck() {
@@ -2347,7 +2347,7 @@
         if (now - dry.since > DRY_SAY_MS) console.log('[aay] the stream is back after ' + Math.round((now - dry.since) / 1000) + 's, loads=' + dry.tries);
       }
       dryReset(dry.tries && !dry.since && now - dry.playedAt > 60000);
-    } else if (window.__aayCover && window.__aayCover.busy) dryReset(); // the copy is heard
+    } else if (window.__aayCover && window.__aayCover.busy && !coveredAt()) dryReset(); // about to change
     else if (!v.paused && !bgWatch.held) dryWaits(v, id, now);
     else dry.last = Math.max(dry.last, now - DRY_WAITS[0] / 2); // a play after a pause may be all it needs
     dry.id = id;
@@ -2356,6 +2356,8 @@
     if (!on && dry.timer) { clearInterval(dry.timer); dry.timer = 0; }
     if (dry.said !== dryState()) { dry.said = dryState(); schedReport(0); }
   }
+  /** The copy is heard while the player loads. It lasts for half a minute or more: time to load again unheard. */
+  function coveredAt() { return window.__aayCover ? window.__aayCover.heardAt() || 0 : 0; }
   function dryWaits(v, id, now) {
     var to = loadedTo(v);
     if (!dry.since || !dry.tries && Math.abs(v.currentTime - dry.pos) > 0.5) {
@@ -2363,14 +2365,14 @@
       return;
     }
     if (Math.abs(to - dry.loaded) > 0.2) { dry.loaded = to; dry.aliveAt = now; }
-    if (!dry.small && songWanted() && !isSmall() && now - dry.since >= DRY_SMALL_MS) {
+    if (!dry.small && !coveredAt() && songWanted() && !isSmall() && now - dry.since >= DRY_SMALL_MS) {
       dry.small = true; dry.last = now;
       console.log('[aay] nothing is heard: the small picture comes now');
       applyPreferredQuality(true);
       return;
     }
     if (dry.tries >= DRY_WAITS.length) return;
-    var wait = Math.max(DRY_WAITS[dry.tries], v.readyState && pageHidden() ? 0 : DRY_START_MS), waited = now - dry.last;
+    var wait = Math.max(DRY_WAITS[dry.tries], v.readyState && pageHidden() || coveredAt() ? 0 : DRY_START_MS), waited = now - dry.last;
     if (waited < wait || now - dry.aliveAt < DRY_ALIVE_MS && waited < Math.max(wait, DRY_MOST_MS)) return;
     dryLoad(v, id, now);
   }
@@ -2378,7 +2380,7 @@
     var p = ytPlayer();
     if (!p || typeof p.loadVideoById !== 'function') return;
     // YouTube's player may have gone back to the start.
-    var pos = dry.pos > 1 && v.currentTime < 1 ? dry.pos : v.currentTime;
+    var pos = coveredAt() ? coveredAt() + 1 : dry.pos > 1 && v.currentTime < 1 ? dry.pos : v.currentTime;
     dry.tries++; dry.last = dry.aliveAt = now;
     console.log('[aay] the stream ran dry ' + Math.round((now - dry.since) / 1000) + 's ago: loading it again, try ' + dry.tries +
       ' at ' + Math.round(pos) + 's ready=' + v.readyState + ' net=' + v.networkState);
@@ -3625,7 +3627,8 @@
    * 144p is as small as it gets. YouTube's web player offers nothing below it and always loads a picture; a page
    * that says it is hidden is stopped, not played as sound alone (read on m.youtube.com, Dec 30, 2026). At 144p the
    * picture was about 57 kbit/s and the sound 127: some 25 of 82 MB an hour. */
-  var SONG_LEAST_S = 60, SONG_RETRY_MS = 30000, SONG_RETRY_BACK_MS = 5000, SONG_WAIT_MS = 24000, SONG_MOST_H = 240;
+  var SONG_LEAST_S = 60, SONG_RETRY_MS = 30000, SONG_RETRY_BACK_MS = 5000, SONG_WAIT_MS = 24000, SONG_MOST_H = 240,
+    SONG_BACK_S = 10; // somebody waits for the picture: that much sound is enough, a new stream comes in two to five seconds
   A.songModeActive = startsSmall;
   var song = { since: 0, screenOff: false, stored: startsSmall, key: '', fails: 0, retryAt: 0, retryBackAt: 0, why: '',
     made: startsSmall ? urlId() : '', // the video that song mode made small, until somebody has seen it in its own quality
@@ -3700,9 +3703,16 @@
       return true;
     }
     var transitionStart = Date.now();
-    var why = cover.start(getVideo, function () { applyPreferredQuality(true); }, function (how) {
+    var why = cover.start(getVideo, function () { applyPreferredQuality(true); }, function (how, heard) {
       var transitionMs = Date.now() - transitionStart;
-      if (how === 'covering') song.fails++;
+      if (how === 'covering') {
+        song.fails++;
+        // The copy ended and the new stream is not there: it goes on from here, and nothing is heard twice.
+        if (id === qualityVideoId() && heard > qualityState.position) {
+          qualityState.position = dry.pos = heard;
+          if (qualityState.reset) qualityState.reset.seconds = heard;
+        }
+      }
       if (how === 'loading') { song.retryAt = Date.now() + SONG_RETRY_MS; song.retryBackAt = Date.now() + SONG_RETRY_BACK_MS; }
       schedReport(0);
       // Diagnostics: resolution, bitrate, decoded frames, transition duration, fallback reason.
@@ -3730,7 +3740,7 @@
         applyPreferredQuality();
       }, 3000);
       later(function () { applyPreferredQuality(); }, 300); // somebody may have looked meanwhile
-    }, function () { return qualityVideoId() === id && !isAd(); });
+    }, function () { return qualityVideoId() === id && !isAd(); }, null, small ? 0 : SONG_BACK_S);
     if (!why || why !== song.why) console.log('[aay] smart song mode ' + (small ? 'begins' : 'ends') + ': ' + (why || actual + ' to ' + chosen));
     song.why = why;
     return !why;
