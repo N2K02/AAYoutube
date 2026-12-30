@@ -23,7 +23,8 @@ jobs:
           X264="-c:v libx264 -preset ultrafast -profile:v baseline -pix_fmt yuv420p -g 125 -sc_threshold 0"
           wait
           cp .github/probe/cover.mjs probe.mjs; cp .github/probe/real.mjs real.mjs
-          xvfb-run -a node real.mjs new & sleep 1; xvfb-run -a node real.mjs old & wait
+          cp .github/probe/range.mjs range.mjs
+          xvfb-run -a node real.mjs new & sleep 1; xvfb-run -a node real.mjs old & sleep 1; xvfb-run -a node range.mjs & wait
           python3 -I .github/probe/gaps.py real || true
   unit:
     runs-on: ubuntu-latest

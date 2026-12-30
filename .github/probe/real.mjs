@@ -23,14 +23,16 @@ await g.waitForTimeout(8000); let s = await look(); say(at(), JSON.stringify(s))
 if (s.paused && /^OK/.test(s.status)) { await g.evaluate(() => document.getElementById('movie_player').playVideo && document.getElementById('movie_player').playVideo()); }
 await g.waitForTimeout(12000); s = await look(); say(at(), JSON.stringify(s));
 await g.screenshot({ path: 'real.png' });
+// A small window, then the background, while the picture is large. Then nothing arrives any more.
 if (/^OK/.test(s.status) && !s.paused) {
-  say(at(), 'leaves, recorded second', ((Date.now() - began) / 1000).toFixed(1));
-  await g.evaluate(() => { __aay.setBg(true, false); __aay.audioMode(false, true); setTimeout(() => __aay.songMode(true), 4000); });
-  for (let i = 0; i < 8; i++) { await g.waitForTimeout(4500); say(at(), JSON.stringify(await look())); }
-  say(at(), 'comes back, recorded second', ((Date.now() - began) / 1000).toFixed(1));
-  await g.evaluate(() => { __aay.pip(true); __aay.setBg(false); __aay.audioMode(false, false); __aay.songMode(false); });
-  for (let i = 0; i < 4; i++) { await g.waitForTimeout(4000); say(at(), 'small window', JSON.stringify(await look())); }
-  await g.evaluate(() => { __aay.pip(false); });
-  for (let i = 0; i < 6; i++) { await g.waitForTimeout(4000); say(at(), 'full', JSON.stringify(await look())); }
+  await g.evaluate(() => { __aay.pip(true); }); await g.waitForTimeout(2500); say(at(), 'small window', JSON.stringify(await look()));
+  await g.evaluate(() => { __aay.pip(false); __aay.setBg(true, false); __aay.audioMode(false, true); setTimeout(() => __aay.songMode(true), 4000); });
+  await g.waitForTimeout(5000); say(at(), 'background', JSON.stringify(await look()));
+  let held = 0; await g.route(/videoplayback/, () => { held++; }); say(at(), 'requests hang from now on');
+  for (let i = 0; i < 9; i++) { await g.waitForTimeout(4000); say(at(), 'held=' + held, JSON.stringify(await look())); }
+  await g.unroute(/videoplayback/); say(at(), 'the network answers new requests again');
+  for (let i = 0; i < 12; i++) { await g.waitForTimeout(4000); say(at(), JSON.stringify(await look())); }
+  say(at(), 'comes back'); await g.evaluate(() => { __aay.setBg(false); __aay.audioMode(false, false); __aay.songMode(false); });
+  for (let i = 0; i < 8; i++) { await g.waitForTimeout(4000); say(at(), 'full', JSON.stringify(await look())); }
 }
 rec.kill(); await b.close(); out.end();
