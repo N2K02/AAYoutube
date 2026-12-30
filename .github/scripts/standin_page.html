@@ -32,9 +32,11 @@ if (SONGS) window.ytInitialData = { contents: { singleColumnWatchNextResults: { 
   ({ playlistPanelVideoRenderer: { videoId: 'standin' + String(i + 1).padStart(4, '0'), title: { simpleText: 'Song ' + (i + 1) } } })) } } };
 const first = SONGS && (wanted.get('v') || '').match(/^standin(\d{4})$/);
 let number = first ? +first[1] : 1, id = 'standin' + String(number).padStart(4, '0'), quality = '', state = -1, asked = '', loads = 0, asks = 0, starts = false;
+let jumped = () => true;
 async function load(q, at, play) {
   const mine = ++loads, source = new MediaSource();
   starts = play;
+  console.log('[standin] load ' + q + ' at ' + Math.round(at) + (innerHeight < 300 ? ' small' : ''));
   quality = q;
   v.src = URL.createObjectURL(source);
   await new Promise(r => source.addEventListener('sourceopen', r, { once: true }));
@@ -61,7 +63,17 @@ async function load(q, at, play) {
     if (tracks.every((other) => other.done)) source.endOfStream(); // or the video would wait at its end
   };
   tracks.forEach(fill);
+  // A jump to a place that is not loaded: YouTube goes on loading there.
+  jumped = () => {
+    if (mine !== loads) return true;
+    const to = v.currentTime;
+    for (let i = 0; i < v.buffered.length; i++) if (to >= v.buffered.start(i) - 0.1 && to < v.buffered.end(i) + SEG) return true;
+    for (const t of tracks) t.next = Math.max(1, Math.floor(to / SEG));
+    return false;
+  };
 }
+
+v.addEventListener('seeking', () => jumped());
 function start() { asked = 'play'; v.play().catch(() => {}); }
 v.addEventListener('play', () => { state = 3; });
 v.addEventListener('playing', () => { state = 1; });

@@ -606,7 +606,7 @@ LOUDER, QUIETER = 1.35, 0.65
 
 def begin(watch="", **settings):
     shell(f"am force-stop {PACKAGE}")
-    features(topMenuTimeoutSeconds=0, **settings)
+    features(**{"topMenuTimeoutSeconds": 0, **settings})
     wake()
     shell(f"am start -W -n {PACKAGE}/.MainActivity")
     time.sleep(5)

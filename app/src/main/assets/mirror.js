@@ -101,6 +101,7 @@
   // YouTube reads the quality when it makes its player, long before the first picture has a size.
   storeQuality({ small: 240, medium: 360, large: 480, hd720: 720 }[M.cap] || 360);
   M.doc = 0; M.seq = 0;
+  M.late = 0; M.lead = 0.25; M.missed = false; M.painted = false; M.hold = 0;
   // Every command names this document: a newer document invalidates the commands of older ones.
   try { var bb = window.AAYMirror; if (bb && bb.open) M.doc = bb.open(TOKEN) || 0; } catch (e) {}
   var auth = null, ourActAt = 0, lifted = [], layoutTimers = [], touchStart = null;
@@ -320,14 +321,19 @@
    * busy: the engine is seeking or buffering. cap: quality ceiling under load ('' = none).
    */
   // Alignment: a freshly loaded or resumed page is hidden until it shows the engine's position.
-  var ALIGN_SHOW_MS = 1000, STABLE_MS = 300, SEEK_DRIFT_MS = 1500, ALIGN_SEEK_MS = 1000;
-  var SEEK_VERIFY_MS = 4000, SEEK_TOLERANCE_MS = 1000, MAX_SEEK_FAILS = 3, ALIGN_GIVE_UP_MS = 8000;
+  var STABLE_MS = 300, SEEK_DRIFT_MS = 1500, ALIGN_SEEK_MS = 1000;
+  var SEEK_VERIFY_MS = 4000, SEEK_LOAD_MS = 20000, SEEK_TOLERANCE_MS = 1000, MAX_SEEK_FAILS = 3, ALIGN_GIVE_UP_MS = 8000;
   var LIVE_DRIFT_MS = 3000;
+  // The picture has no sound, so a few seconds late is still the right picture. Android Auto on mobile data: every
+  // jump to where the car was loaded anew, came out late again and was followed by the next one, all of it unseen.
+  var NEAR_MS = 10000, PATIENCE_MS = 8000, MAX_LEAD_S = 10;
   function setAligning(on) {
     try { document.documentElement.classList.toggle('aaym-aligning', !!on); } catch (e) {}
   }
   function beginAlign() {
     M.phase = 'align'; M.seek = null; M.seekFails = 0; M.alignSince = Date.now();
+    M.late = 0; M.missed = false;
+    clearTimeout(M.hold); M.hold = 0;
     setAligning(true);
   }
   function isLive(v) {
@@ -353,22 +359,64 @@
     M.seek.done = true;
     M.seek.landedMs = Math.round(v.currentTime * 1000);
   }, true);
+  /** Is this moment loaded already? Then going there costs nothing. */
+  function loadedAt(v, sec) {
+    try {
+      for (var i = 0; i < v.buffered.length; i++)
+        if (sec >= v.buffered.start(i) && sec <= v.buffered.end(i) - 0.5) return true;
+    } catch (e) {}
+    return false;
+  }
+  /** A jump to a place that is not loaded stops the picture. Close by it waits: what is loading gets there by itself. */
+  function mayJump(v, posMs, abs) {
+    var since = Date.now() - M.lastSeekAt;
+    if (M.missed) return since > 3000;
+    if (loadedAt(v, posMs / 1000 + 0.25)) return since > 1000;
+    if (abs > NEAR_MS) return !M.late || since > PATIENCE_MS * M.late;
+    return Date.now() - Math.max(M.alignSince, M.lastSeekAt) > PATIENCE_MS * (M.late + 1);
+  }
+  function startPlaying(v) {
+    if (!v.paused) return;
+    expectOwn('play');
+    try { var p = v.play(); if (p && p.catch) p.catch(function () {}); } catch (e) {}
+  }
   function issueSeek(v, targetMs, playing) {
-    // Playing: aim a little ahead, the seek itself takes time.
-    var sec = clampTarget(v, targetMs / 1000 + (playing ? 0.25 : 0));
-    M.seek = { video: v, target: Math.round(sec * 1000), at: Date.now(), done: false, landedMs: -1 };
+    // Playing: aim a little ahead, the seek itself takes time. How much is learned from the one before.
+    var there = targetMs / 1000 + (playing ? 0.25 : 0);
+    M.blind = !loadedAt(v, there);
+    var sec = clampTarget(v, M.blind && playing ? targetMs / 1000 + M.lead : there);
+    M.seek = { video: v, target: Math.round(sec * 1000), at: Date.now(), done: false, landedMs: -1, blind: M.blind };
     M.lastSeekAt = Date.now();
     if (M.phase === 'stable') M.phase = 'seeking';
     expectOwn('seek');
     try { v.currentTime = sec; } catch (e) { M.seek.done = true; M.seek.landedMs = -1; }
   }
+  // A new video or stream starts without a picture. From its first one on there is always one, also while it seeks.
+  document.addEventListener('loadstart', function (e) { if (e.target === vid()) { M.painted = false; cover(true); } }, true);
+  function seen(v) {
+    if (v.readyState >= 2) M.painted = true;
+    try {
+      var yes = M.painted && !M.stopped && !document.documentElement.classList.contains('aaym-aligning');
+      cover(!yes);
+      return yes;
+    } catch (e) { return false; }
+  }
+  /** The video's own cover stands where its picture will be: the player was black until then. */
+  function cover(on) {
+    try {
+      var root = document.documentElement, id = on ? currentVideoId() : '';
+      root.classList.toggle('aaym-cover', on);
+      if (/^[\w-]{11}$/.test(id)) root.style.setProperty('--aaym-cover', 'url(https://i.ytimg.com/vi/' + id + '/hqdefault.jpg)');
+    } catch (e) {}
+  }
+  cover(true);
   function out(drift, action, v, seekInfo) {
     return [Math.round(drift), action, v.videoHeight || 0, M.phase, Math.round(v.currentTime * 1000),
-      seekInfo ? seekInfo.target : -1, seekInfo ? seekInfo.landedMs : -1].join('|');
+      seekInfo ? seekInfo.target : -1, seekInfo ? seekInfo.landedMs : -1, seen(v) ? 1 : 0].join('|');
   }
 
   /**
-   * Follow the engine. Result: "<driftMs>|<action>|<height>|<phase>|<phoneMs>|<seekTargetMs>|<seekLandedMs>"
+   * Follow the engine. Result: "<driftMs>|<action>|<height>|<phase>|<phoneMs>|<seekTargetMs>|<seekLandedMs>|<seen>"
    * or a bare reason (novideo, mismatch, ad, user, seekfail). Phases: align (just loaded or resumed,
    * hidden), seeking (a correction in flight, verified before the next one), stable.
    */
@@ -397,8 +445,15 @@
     var drift = v.currentTime * 1000 - posMs;
     var live = isLive(v);
     ourActAt = now;
-    if (playing && !busy && M.phase === 'stable') {
-      if (v.paused) { expectOwn('play'); try { var p = v.play(); if (p && p.catch) p.catch(function () {}); } catch (e) {} }
+    // Aimed too far ahead: the picture stands still until the car gets there.
+    var ahead = playing && !busy && !live && !v.seeking && v.readyState >= 2 && drift > SEEK_DRIFT_MS && drift <= NEAR_MS &&
+      !loadedAt(v, posMs / 1000);
+    clearTimeout(M.hold); M.hold = 0;
+    if (ahead) {
+      if (!v.paused) { expectOwn('pause'); v.pause(); }
+      M.hold = setTimeout(function () { if (M.following && !M.stopped && v === vid()) startPlaying(v); }, drift / rate);
+    } else if (playing && !busy && M.phase === 'stable') {
+      startPlaying(v);
     } else if (!v.paused && (!playing || busy)) {
       expectOwn('pause');
       v.pause();
@@ -407,13 +462,20 @@
     var seekInfo = null;
     if (M.seek && M.seek.video !== v) beginAlign();
     if (M.seek) {
-      if (!M.seek.done && now - M.seek.at < SEEK_VERIFY_MS) {
+      // Still loading there is not a failure: to start over would only load it again.
+      if (!M.seek.done && now - M.seek.at < (v.seeking ? SEEK_LOAD_MS : SEEK_VERIFY_MS)) {
         if (v.playbackRate !== rate) v.playbackRate = rate;
         return out(drift, 'wait', v, null);
       }
       seekInfo = M.seek;
       M.seek = null;
       var landed = seekInfo.done && Math.abs(seekInfo.landedMs - seekInfo.target) <= SEEK_TOLERANCE_MS;
+      M.missed = !landed;
+      if (landed && playing && !busy && seekInfo.blind) {
+        // How long it took to load there, as the drift now says it.
+        M.lead = Math.min(MAX_LEAD_S, Math.max(0.25, M.lead - drift / 1000));
+        if (Math.abs(drift) > ALIGN_SEEK_MS) M.late++;
+      }
       if (landed) M.seekFails = 0;
       else if (++M.seekFails >= MAX_SEEK_FAILS) {
         // Controlled recovery: the app reloads the page at the engine's position.
@@ -424,13 +486,14 @@
       if (M.phase === 'seeking') M.phase = 'stable';
     }
     // Initial alignment does not wait for the car to finish buffering: its position is known.
-    if (M.phase === 'align' && busy && !v.seeking && v.readyState >= 1 && Math.abs(drift) > (isLive(v) ? LIVE_DRIFT_MS : ALIGN_SEEK_MS)) {
+    if (M.phase === 'align' && busy && !v.seeking && v.readyState >= 1 && Math.abs(drift) > (live ? LIVE_DRIFT_MS : ALIGN_SEEK_MS) &&
+        mayJump(v, posMs, Math.abs(drift))) {
       issueSeek(v, posMs, false);
       return out(drift, 'seek', v, seekInfo);
     }
     // Never leave the phone black while the car buffers: close enough (or waited long enough) is shown.
     if (M.phase === 'align' && !v.seeking && v.readyState >= 2 &&
-        (Math.abs(drift) <= ALIGN_SEEK_MS || now - M.alignSince > ALIGN_GIVE_UP_MS) && (busy || !playing)) {
+        (Math.abs(drift) <= NEAR_MS || now - M.alignSince > ALIGN_GIVE_UP_MS) && (busy || !playing)) {
       M.phase = 'stable';
       setAligning(false);
     }
@@ -438,30 +501,25 @@
     var abs = Math.abs(drift), action = 'ok', want = rate;
     if (M.phase === 'align') {
       // A paused or never-buffered page still aligns: seeking does not need readyState >= 3.
-      if (!v.seeking && v.readyState >= 1 && abs > (live ? LIVE_DRIFT_MS : ALIGN_SEEK_MS)) {
+      if (!v.seeking && !ahead && v.readyState >= 1 && abs > (live ? LIVE_DRIFT_MS : ALIGN_SEEK_MS) && mayJump(v, posMs, abs)) {
         issueSeek(v, posMs, playing);
         return out(drift, 'seek', v, seekInfo);
       }
       if (v.seeking || v.readyState < 1) return out(drift, 'wait', v, seekInfo);
-      // Within 1 s: show now and let the steady correction close the rest (a long hidden nudge looked black).
-      if (abs <= (live ? LIVE_DRIFT_MS : ALIGN_SHOW_MS) || !playing || now - M.alignSince > ALIGN_GIVE_UP_MS) {
-        M.phase = 'stable';
-        setAligning(false);
-        if (playing && v.paused) { expectOwn('play'); try { var p2 = v.play(); if (p2 && p2.catch) p2.catch(function () {}); } catch (e) {} }
-      } else {
-        // Close enough to play: converge by rate while still hidden.
-        if (playing && v.paused) { expectOwn('play'); try { var p3 = v.play(); if (p3 && p3.catch) p3.catch(function () {}); } catch (e) {} }
-        want = rate * (drift > 0 ? 0.94 : 1.06);
-        if (v.playbackRate !== want) v.playbackRate = want;
-        return out(drift, 'nudge', v, seekInfo);
-      }
+      // Close, or as close as this connection allows: seen and playing from now on, the rest is closed on the way.
+      M.phase = 'stable';
+      setAligning(false);
+      if (playing && !ahead) startPlaying(v);
     }
+    if (abs <= SEEK_DRIFT_MS) M.late = 0;
+    placeSoon();
+    if (ahead) return out(drift, 'hold', v, seekInfo);
     if (v.seeking || v.readyState < 3) { if (v.playbackRate !== rate) v.playbackRate = rate; return out(drift, 'wait', v, seekInfo); }
     if (live) {
       // Live: no rate games against a moving edge; one seek inside the window when far off.
-      if (abs > LIVE_DRIFT_MS && now - M.lastSeekAt > SEEK_VERIFY_MS) { issueSeek(v, posMs, playing); action = 'seek'; }
+      if (abs > LIVE_DRIFT_MS && now - M.lastSeekAt > SEEK_VERIFY_MS && mayJump(v, posMs, abs)) { issueSeek(v, posMs, playing); action = 'seek'; }
     } else if (abs > SEEK_DRIFT_MS) {
-      if (now - M.lastSeekAt > 3000) { issueSeek(v, posMs, playing); action = 'seek'; }
+      if (mayJump(v, posMs, abs)) { issueSeek(v, posMs, playing); action = 'seek'; }
       else action = 'wait';
     } else if (playing && abs > STABLE_MS) {
       // Direction follows the current sign of the drift on every sync: never an obsolete correction.
@@ -478,6 +536,7 @@
     M.stopped = true;
     M.following = false;
     M.phase = 'align'; M.seek = null;
+    clearTimeout(M.hold); M.hold = 0;
     setAligning(true);
     var v = vid();
     ourActAt = Date.now();
@@ -485,10 +544,11 @@
     broadcast();
     if (v && !v.paused) expectOwn('pause');
     pauseAll();
+    cover(true);
   };
 
   // Mini-player / PiP: only the video, filling the small WebView.
-  var CSS =
+  var VIDEO_ONLY =
     'html.aaym-video-only,html.aaym-video-only body{background:#000!important;overflow:hidden!important;' +
     'width:100%!important;height:100%!important;margin:0!important;padding:0!important}' +
     'html.aaym-video-only #player-container-id,html.aaym-video-only .player-container,' +
@@ -513,19 +573,25 @@
     'html.aaym-video-only .ytp-pause-overlay,html.aaym-video-only .ytp-ce-element,' +
     'html.aaym-video-only .player-controls-background,html.aaym-video-only player-middle-controls,' +
     'html.aaym-video-only .ytp-endscreen-content{display:none!important}' +
-    '.ytp-unmute,ytm-unmute-button,.ytmUnmuteButton,.ytp-unmute-button,' +
-    '[class*="tap-to-unmute" i],[class*="unmute-overlay" i]{display:none!important}' +
-    'ytm-mobile-topbar-renderer a[href*="intent://"],ytm-mobile-topbar-renderer a[aria-label="Open App"],' +
-    'ytm-mobile-topbar-renderer button[aria-label="Open App"]{display:none!important}' +
-    'ytm-inline-playback-renderer,.inline-player-container,#inline-preview-player{display:none!important}';
-  CSS += 'html.aaym-aligning video{opacity:0!important}' +
-    // Mini-player / PiP: never the page chrome, also while YouTube swaps the watch page.
+    // Never the page chrome, also while YouTube swaps the watch page.
     'html.aaym-video-only ytm-mobile-topbar-renderer,html.aaym-video-only #header-bar,' +
     'html.aaym-video-only header,html.aaym-video-only #masthead-container,html.aaym-video-only #masthead,' +
     'html.aaym-video-only ytm-pivot-bar-renderer,html.aaym-video-only .mobile-topbar-header,' +
     'html.aaym-video-only ytm-single-column-watch-next-results-renderer,html.aaym-video-only #below,' +
     'html.aaym-video-only ytm-engagement-panel,html.aaym-video-only .watch-below-the-player,' +
     'html.aaym-video-only ytm-slim-video-metadata-section-renderer{display:none!important}';
+  // The window's own size decides, in the same drawing. The app's word for it (M.layout) comes a moment later,
+  // on the way in and on the way out: the page was seen in the small window, and the small layout on the page.
+  var CSS = '@media (max-height:360px){' + VIDEO_ONLY + '}' +
+    '@media (max-width:420px) and (max-height:260px){' + VIDEO_ONLY.replace(/html\.aaym-video-only/g, 'html') + '}' +
+    '.ytp-unmute,ytm-unmute-button,.ytmUnmuteButton,.ytp-unmute-button,' +
+    '[class*="tap-to-unmute" i],[class*="unmute-overlay" i]{display:none!important}' +
+    'ytm-mobile-topbar-renderer a[href*="intent://"],ytm-mobile-topbar-renderer a[aria-label="Open App"],' +
+    'ytm-mobile-topbar-renderer button[aria-label="Open App"]{display:none!important}' +
+    'ytm-inline-playback-renderer,.inline-player-container,#inline-preview-player{display:none!important}';
+  CSS += 'html.aaym-aligning video{opacity:0!important}' +
+    'html.aaym-cover #movie_player,html.aaym-cover .html5-video-player{' +
+    'background:#000 var(--aaym-cover) center/cover no-repeat!important}';
   function installCss() {
     if (document.getElementById('aaym-css')) return;
     var root = document.head || document.documentElement;
@@ -585,6 +651,9 @@
                   : (M.videoOnly ? 'medium' : 'large');
     if (M.videoOnly && TIERS.indexOf(want) > 1) want = 'medium';
     if (M.cap && TIERS.indexOf(M.cap) < TIERS.indexOf(want)) want = M.cap;
+    // A smaller window is no reason to load the video again: it goes on with what it has, as far as the limit allows.
+    else if (M.videoOnly && want === 'small' && M.quality === 'medium' &&
+      (!M.cap || TIERS.indexOf(M.cap) > 0)) want = M.quality;
     return want;
   }
   function applyQuality() {
@@ -600,6 +669,8 @@
       if (M.quality === want && Date.now() - M.qualityAt < 15000) return; // no churn
       // Recovering sync: only ever lower quality; raising it would rebuffer and undo the alignment.
       if (M.quality && M.phase !== 'stable' && TIERS.indexOf(want) > TIERS.indexOf(M.quality)) return;
+      // Each change loads the video anew. In the small window a sharper one is worth that once in a while only.
+      if (M.videoOnly && M.quality && TIERS.indexOf(want) > TIERS.indexOf(M.quality) && Date.now() - M.qualityAt < 60000) return;
       p.setPlaybackQualityRange(want, want);
       M.quality = want;
       storeQuality(limit);
@@ -636,6 +707,23 @@
       }, ms));
     });
   };
+  // Where the video is on the full page: from there Android opens the small window (StandardPipPolicy).
+  var saidPlace = '';
+  function sayPlace() {
+    try {
+      var v = vid(), b = bridge();
+      if (!v || !b || !b.place || M.videoOnly || M.stopped || (innerWidth <= 420 && innerHeight <= 260)) return;
+      var r = v.getBoundingClientRect(), place = [r.left, r.top, r.width, r.height, innerWidth, innerHeight];
+      if (!(r.width > 0 && r.height > 0) || place.map(Math.round).join() === saidPlace) return;
+      saidPlace = place.map(Math.round).join();
+      b.place(place[0], place[1], place[2], place[3], place[4], place[5], TOKEN);
+    } catch (e) {}
+  }
+  var placeTimer = 0;
+  function placeSoon() { clearTimeout(placeTimer); placeTimer = setTimeout(sayPlace, 150); }
+  window.addEventListener('resize', function () { saidPlace = ''; placeSoon(); });
+  document.addEventListener('scroll', placeSoon, { capture: true, passive: true });
+  document.addEventListener('playing', placeSoon, true);
   // A new watch document keeps the requested layout.
   window.addEventListener('yt-navigate-finish', function () { if (M.videoOnly) M.layout(true); });
 })();

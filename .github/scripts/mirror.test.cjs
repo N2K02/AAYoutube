@@ -922,3 +922,146 @@ test('YouTube cannot stop the picture between two syncs; the app and the user ca
   p.M.stop();
   assert.equal(p.video.paused, true, 'hidden');
 });
+
+/**
+ * The page on a slow connection: a jump to a place that is not loaded takes [loadMs], and then 1.2 s of video
+ * load every second. The app asks as it does (every 0.5 s while it lines up, 1.5 s when off, 4 s in step).
+ */
+function drive(p, { loadMs, seconds, from, moves = [] }) {
+  const v = p.video;
+  let engine = from, landAt = 0, target = 0, start = v.currentTime, end = v.currentTime, writes = p.seekWrites();
+  let next = 0, unseen = 0, still = 0, jumps = 0, stopped = false;
+  v.buffered = { get length() { return end > start ? 1 : 0; }, start: () => start, end: () => end };
+  for (let t = 0; t < seconds * 1000; t += 100) {
+    if (moves.includes(t)) p.M.stop();
+    if (t >= next) {
+      const r = p.M.sync(engine, true, 1, 'AAAAAAAAAAA').split('|');
+      if (r[1] === 'seek') jumps++;
+      const off = Math.abs(+r[0]);
+      next = t + (r[3] !== 'stable' ? 500 : off <= 300 ? 4000 : 1500);
+      stopped = r[7] !== '1' && r.length > 7 || r.length < 8 && p.sandbox.document.documentElement.classList.contains('aaym-aligning');
+      if (p.seekWrites() !== writes) {
+        writes = p.seekWrites();
+        target = v.currentTime;
+        const there = target >= start && target <= end;
+        landAt = t + (there ? 100 : loadMs);
+        if (!there) { start = end = target; }
+        v.seeking = true; v.readyState = there ? 4 : 1;
+      }
+    }
+    p.advance(100); engine += 100;
+    if (v.seeking && t >= landAt) {
+      v.seeking = false; v.readyState = 4; if (end - target < 1) end = target + 2;
+      p.fire('seeked', v);
+    } else if (!v.seeking) {
+      end = Math.min(end + 0.12, v.currentTime + 60);
+      if (!v.paused && v.currentTime < end) { p.setTime(v.currentTime + 0.1 * v.playbackRate); writes = p.seekWrites(); } else if (v.paused || v.currentTime >= end) still += 100;
+    }
+    if (stopped) unseen += 100;
+  }
+  return { jumps, unseen, still, off: Math.abs(v.currentTime * 1000 - engine) };
+}
+
+test('on a slow connection the copy lines up in two jumps, instead of chasing the car unseen', () => {
+  for (const loadMs of [2500, 3800, 6000]) {
+    const p = page();
+    p.video.duration = 3000;
+    p.setTime(0);
+    const r = drive(p, { loadMs, seconds: 60, from: 260_000 });
+    assert.ok(r.jumps <= 3, `${loadMs} ms: ${r.jumps} jumps`);
+    assert.ok(r.unseen <= loadMs + 1500, `${loadMs} ms: not seen for ${r.unseen} ms`);
+    assert.ok(r.off <= 1500, `${loadMs} ms: ${r.off} ms off at the end`);
+  }
+});
+
+test('a page that opens some seconds late is seen at once and catches up from what it has loaded', () => {
+  const p = page();
+  p.video.duration = 3000;
+  p.setTime(100);
+  const r = drive(p, { loadMs: 4000, seconds: 40, from: 104_000 });
+  assert.equal(r.unseen, 0);
+  assert.ok(r.off <= 1500, `${r.off} ms off`);
+  assert.ok(r.jumps <= 2, `${r.jumps} jumps`);
+});
+
+test('a jump that still loads is not started again', () => {
+  const p = page();
+  aligned(p, 0);
+  p.advance(4000);
+  assert.equal(parts(p.M.sync(60_000, true, 1, 'AAAAAAAAAAA')).action, 'seek');
+  p.video.seeking = true;
+  p.advance(9000);
+  const n = p.seekWrites();
+  assert.equal(parts(p.M.sync(69_000, true, 1, 'AAAAAAAAAAA')).action, 'wait');
+  assert.equal(p.seekWrites(), n);
+  assert.equal(p.M.seekFails, 0);
+});
+
+test('ahead of the car the picture stands still until the car is there', () => {
+  const p = page();
+  aligned(p, 10_000);
+  p.setTime(14);
+  assert.equal(parts(p.M.sync(10_000, true, 1, 'AAAAAAAAAAA')).action, 'hold');
+  assert.equal(p.video.paused, true);
+  assert.equal(p.seekWrites(), 0);
+  const wait = [...p.timers.values()].find((t) => Math.abs(t.ms - 4000) < 1);
+  wait.fn();
+  assert.equal(p.video.paused, false);
+});
+
+test('the app hears whether there is a picture, also after the video changed', () => {
+  const p = page();
+  const seen = (r) => r.split('|')[7];
+  p.video.readyState = 1;
+  p.setTime(5);
+  assert.equal(seen(p.M.sync(5000, true, 1, 'AAAAAAAAAAA')), '0');
+  p.video.readyState = 4;
+  assert.equal(seen(p.M.sync(5000, true, 1, 'AAAAAAAAAAA')), '1');
+  p.video.readyState = 1;
+  assert.equal(seen(p.M.sync(5000, true, 1, 'AAAAAAAAAAA')), '1', 'its last picture stays while it loads');
+  p.fire('loadstart', p.video);
+  assert.equal(seen(p.M.sync(5000, true, 1, 'AAAAAAAAAAA')), '0');
+});
+
+test('the window\'s own size gives the small layout, without waiting for the app', () => {
+  const p = page();
+  const css = p.sandbox.document.getElementById('aaym-css').textContent;
+  assert.match(css, /@media \(max-width:420px\) and \(max-height:260px\)\{html,html body\{/);
+  assert.match(css, /@media \(max-height:360px\)\{html\.aaym-video-only,/);
+});
+
+test('until there is a picture, the video\'s cover stands in the player', () => {
+  const p = page();
+  const html = p.sandbox.document.documentElement.classList;
+  assert.equal(html.contains('aaym-cover'), true);
+  aligned(p, 5000);
+  assert.equal(html.contains('aaym-cover'), false);
+  p.M.stop();
+  assert.equal(html.contains('aaym-cover'), true);
+});
+
+test('the video is not loaded again because its window became small', () => {
+  const p = page();
+  p.video.clientHeight = 400;
+  aligned(p, 0);
+  const asked = () => JSON.stringify(p.qualityCalls);
+  const n = asked();
+  p.video.clientHeight = 200;
+  p.M.layout(true);
+  p.advance(20_000);
+  p.M.sync(20_000, true, 1, 'AAAAAAAAAAA', false, 'medium');
+  assert.equal(asked(), n);
+  p.M.setCap('small'); // the phone is warm: the limit does count
+  assert.equal(p.qualityCalls.at(-1)[0], 'small');
+});
+
+test('in the small window a sharper picture is loaded once a minute at most', () => {
+  const p = page();
+  aligned(p, 0);
+  p.M.layout(true);
+  p.M.setCap('small');
+  const n = p.qualityCalls.length;
+  p.advance(20_000);
+  p.M.sync(20_000, true, 1, 'AAAAAAAAAAA', false, 'medium');
+  assert.equal(p.qualityCalls.length, n);
+});

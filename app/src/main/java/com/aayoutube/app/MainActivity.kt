@@ -36,7 +36,14 @@ class MainActivity : ComponentActivity() {
 
     private var compatConnection: CompatMediaConnection? = null
     private var watchTabVisible = true
-    internal val previewPip = mutableStateOf(false)
+    /** Where the video is, as Android was last told. */
+    private var lastHint: Rect? = null
+    /** On the way into the floating window: the app's own buttons are not part of the picture. */
+    internal val shrinking = mutableStateOf(false)
+    /** The app is the small floating window now. */
+    internal val floating = mutableStateOf(false)
+    /** That window belongs to the phone's own copy of the video, because the car has the page. */
+    private var previewPip = false
     internal val sharedLinkOpened = mutableStateOf(false)
     private val relinkPhone: () -> Unit = { runOnUiThread { sayHello() } }
     private val quitPhone: () -> Unit = { runOnUiThread { closeEverything() } }
@@ -127,6 +134,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         resumed += this
         if (!isInPictureInPictureMode) {
+            shrinking.value = false // the move was given up
             WebHost.setHold(false)
             if (!WebHost.phonePreviewOnly) WebHost.pip(false) // Clear an interrupted PiP entry without reloading.
         }
@@ -237,8 +245,14 @@ class MainActivity : ComponentActivity() {
         // SourceRectHint controls the transition animation, not the desired
         // floating window size. Never feed it a rect measured *inside* PiP:
         // that can keep shrinking the hint across state updates.
-        if (!WebHost.phonePreviewOnly && !isInPictureInPictureMode && WebHost.pipSourceRect(bounds))
-            builder.setSourceRectHint(bounds)
+        if (!isInPictureInPictureMode) {
+            val known = if (WebHost.phonePreviewOnly) PhoneMirror.pipSourceRect(bounds) else WebHost.pipSourceRect(bounds)
+            lastHint = if (known) Rect(bounds) else null
+            // Android keeps the last place until it gets another, and on the way back to the full page that is the
+            // right one. Without a copy on the screen (it is paused, or closed) there is no video to cut out.
+            if (!known && WebHost.phonePreviewOnly && !PhoneMirror.onScreen) window.decorView.getLocalVisibleRect(bounds)
+            if (!bounds.isEmpty) builder.setSourceRectHint(bounds)
+        }
         if (Build.VERSION.SDK_INT >= 31) {
             builder.setAutoEnterEnabled(
                 Features.current.autoPip && watchTabVisible && WebHost.snapshot.value.playing &&
@@ -265,11 +279,10 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT in 26..30 && Features.current.autoPip &&
             watchTabVisible && WebHost.snapshot.value.playing &&
             WebHost.isOnWatchPage() && onPhoneScreen()) {
-            // Capture full-player bounds BEFORE PiP CSS mutates the page.
-            val params = pipParams()
-            if (!WebHost.phonePreviewOnly) WebHost.pip(true)
-            val entered = runCatching { enterPictureInPictureMode(params) }.getOrDefault(false)
-            if (!entered && !WebHost.phonePreviewOnly) WebHost.pip(false)
+            // The page keeps its layout: Android cuts the video out of it, from the place it is told here.
+            // The small window's own layout comes with its size (SMALL_VIEW in aay.js).
+            if (!WebHost.phonePreviewOnly) WebHost.leavingToPip()
+            runCatching { enterPictureInPictureMode(pipParams()) }
         }
     }
 
@@ -279,13 +292,27 @@ class MainActivity : ComponentActivity() {
         WebHost.setCarScreen(!onPhoneScreen())
     }
 
+    /** Android 15 and newer say when the move begins. */
+    override fun onPictureInPictureUiStateChanged(pipState: android.app.PictureInPictureUiState) {
+        super.onPictureInPictureUiStateChanged(pipState)
+        if (Build.VERSION.SDK_INT < 35 || !pipState.isTransitioningToPip) return
+        // Android says that the move is over before the window has its new size: the buttons stay away until
+        // onPictureInPictureModeChanged, or until it is clear that the move was given up.
+        shrinking.value = true
+        window.decorView.postDelayed({ shrinking.value = false }, 3_000L)
+        if (!WebHost.phonePreviewOnly) WebHost.leavingToPip()
+    }
+
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        shrinking.value = false
+        floating.value = isInPictureInPictureMode
         // Car projection or audio retention: the phone PiP shows only a preview/artwork.
         // It must never switch the detached shared page into PiP layout.
-        if (WebHost.phonePreviewOnly || previewPip.value) {
+        if (WebHost.phonePreviewOnly || previewPip) {
             PhoneMirror.exitFullscreen(this)
-            previewPip.value = isInPictureInPictureMode
+            previewPip = isInPictureInPictureMode
+            PhoneMirror.waitForFirstPicture(window, isInPictureInPictureMode, lastHint)
             AppLog.add("VIEW", "Phone-only projected preview PiP=$isInPictureInPictureMode")
             MemoryCheckpoint.record(if (isInPictureInPictureMode) "pip-enter" else "pip-exit")
             return
@@ -297,6 +324,22 @@ class MainActivity : ComponentActivity() {
             WebHost.setHold(false)
         }
         WebHost.pip(isInPictureInPictureMode)
+        WebHost.waitForFirstPicture(window, isInPictureInPictureMode, lastHint)
+        WebHost.refreshBackgroundQuality()
+    }
+
+    /**
+     * The car can come and go while the floating window is open. Android does not call the function above then:
+     * the window went on waiting for a page that the car had taken, and stayed black.
+     */
+    fun carCameOrWent() {
+        if (!floating.value || previewPip == WebHost.phonePreviewOnly) return
+        previewPip = WebHost.phonePreviewOnly
+        AppLog.add("VIEW", "Floating window shows the ${if (previewPip) "phone's copy" else "player"}")
+        if (previewPip) return // WebHost.showOnCar took the page out of the window's layout
+        WebHost.noteVisibilityChange()
+        WebHost.inPip.value = true
+        WebHost.pip(true)
         WebHost.refreshBackgroundQuality()
     }
 }

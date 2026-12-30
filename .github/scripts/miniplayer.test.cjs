@@ -16,6 +16,7 @@ function playerPage(options = {}) {
   const accountReports = [];
   const lyricReports = [];
   let newStreams = 0;
+  const places = [];
   const intervals = [];
   const requests = [];
   const qualityCalls = [];
@@ -132,6 +133,7 @@ function playerPage(options = {}) {
       lyricsTime(...args) { lyricReports.push(args); },
       mini() { miniRequests++; },
       newStream() { newStreams++; },
+      place(...at) { places.push(at.slice(0, 6)); },
       quality(choice) { selectedQualities.push(choice); },
       speed(choice) { selectedSpeeds.push(choice); },
       perf(payload) { perfReports.push(JSON.parse(payload)); },
@@ -172,7 +174,7 @@ function playerPage(options = {}) {
       requests.push(url);
       return Promise.resolve({ ok: true, json: () => Promise.resolve(/skipSegments/.test(url) && options.segments || []) });
     },
-    innerWidth: 320, innerHeight: 180,
+    innerWidth: options.size ? options.size[0] : 320, innerHeight: options.size ? options.size[1] : 180,
     getComputedStyle() { return { visibility: 'visible', direction: 'ltr' }; },
     Event: class { constructor(type) { this.type = type; } },
     setTimeout(fn) { timers.push(fn); return timers.length; },
@@ -198,6 +200,8 @@ function playerPage(options = {}) {
     },
     get miniRequests() { return miniRequests; },
     get newStreams() { return newStreams; },
+    places,
+    resizeTo(width, height) { context.innerWidth = width; context.innerHeight = height; },
     get resizeEvents() { return resizeEvents; },
     replaceVideo() { activeVideo = new Media(); return activeVideo; },
     player: mockPlayer,
@@ -2745,6 +2749,84 @@ test('PiP: a page element covering the video centre is hidden, the player itself
   assert.equal(n.watch.classList.contains('aay-small-cover'), false);
   p.window.__aay.pip(false);
   p.flush();
+});
+
+test('the app is told where the video is, once for every place, and never the place in a small window', () => {
+  const p = playerPage({ size: [448, 947] });
+  let at = { left: 0, top: 48, width: 448, height: 252 };
+  p.video.getBoundingClientRect = () => at;
+  p.flush();
+  assert.deepEqual(p.places, [[0, 48, 448, 252, 448, 947]]);
+  p.emitWindow('scroll', {}); p.flush();
+  assert.equal(p.places.length, 1, 'nothing new, nothing said');
+  at = { left: 0, top: 0, width: 448, height: 252 }; // scrolled: YouTube's header is gone
+  p.emitWindow('scroll', {}); p.flush();
+  assert.deepEqual(p.places.at(-1), [0, 0, 448, 252, 448, 947]);
+
+  // Android makes the window small before the app hears of it, and tells the app of the way back too early.
+  p.resizeTo(240, 135);
+  at = { left: 0, top: 0, width: 240, height: 135 };
+  p.emitWindow('resize', {}); p.flush();
+  p.window.__aay.pip(true); p.flush();
+  p.window.__aay.pip(false); p.emitWindow('resize', {}); p.flush();
+  assert.equal(p.places.length, 2, 'the floating window itself is no place to start from');
+  p.resizeTo(448, 947);
+  at = { left: 0, top: 48, width: 448, height: 252 };
+  p.emitWindow('resize', {}); p.flush();
+  assert.deepEqual(p.places.at(-1), [0, 48, 448, 252, 448, 947]);
+});
+
+test('no place is told from the mini player, the car or a page without a video', () => {
+  const quiet = (options, act) => {
+    const p = playerPage({ size: [448, 947], ...options });
+    if (act) act(p);
+    p.flush();
+    return p.places.length;
+  };
+  assert.equal(quiet({}, p => p.window.__aay.mini(true)), 0);
+  assert.equal(quiet({ car: true }), 0);
+  assert.equal(quiet({ browse: true }), 0);
+  assert.equal(quiet({}, p => { p.location.pathname = '/results'; }), 0);
+});
+
+test('a small window shows only the video from its first layout, without a word from the app', () => {
+  const css = playerPage().styleElements.map((s) => s.textContent || '').join('');
+  const at = css.indexOf('@media (max-width:420px) and (max-height:260px){');
+  assert.ok(at >= 0);
+  const small = css.slice(at);
+  assert.match(small, /html:not\(\.aay-car\) \.player-container:has\(video\.html5-main-video\)/);
+  assert.match(small, /\.player-placeholder:not\(:has\(video\.html5-main-video\)\)\{visibility:hidden!important/);
+  assert.match(small, /html:not\(\.aay-car\) video\.html5-main-video\{position:absolute!important;inset:0!important/);
+  const browse = playerPage({ browse: true }).styleElements.map((s) => s.textContent || '').join('');
+  assert.doesNotMatch(browse, /@media \(max-width:420px\)/);
+});
+
+test('YouTube\'s buttons, their shade and the loading sign are not seen in a small window', () => {
+  const css = playerPage().styleElements.map((s) => s.textContent || '').join('');
+  for (const root of ['html.aay-video-only', 'html:not(.aay-car)', 'html.aay-leaving'])
+    assert.ok(css.includes(root + ' :where(#player-control-container,ytm-custom-control,.player-controls-background,#movie_player .ytp-spinner)'), root);
+});
+
+test('the buttons go when Android begins the move, and come back if it was given up', () => {
+  const p = playerPage({ size: [448, 947] });
+  p.flush();
+  p.window.__aay.leaving();
+  assert.equal(p.classNames.has('aay-leaving'), true);
+  p.flush(); // no floating window came
+  assert.equal(p.classNames.has('aay-leaving'), false);
+  p.window.__aay.leaving();
+  p.window.__aay.pip(true);
+  assert.equal(p.classNames.has('aay-leaving'), false);
+});
+
+test('several layers over the small picture all go, also beside its middle', () => {
+  const p = playerPage({ dom: watchPageDom() });
+  p.flush();
+  const n = p.domNodes;
+  const inMiddle = [n.watch, n.placeholder], seen = (e) => !e.classList.contains('aay-small-cover');
+  p.document.elementFromPoint = (x, y) => (x === 160 && y === 90 ? inMiddle : [n.controls]).find(seen) || p.video;
+  p.window.__aay.pip(true);
+  for (const e of [n.watch, n.placeholder, n.controls]) assert.equal(seen(e), false);
 });
 
 test('foreground quality source reload (mini player) also defers other-media judgement', () => {
