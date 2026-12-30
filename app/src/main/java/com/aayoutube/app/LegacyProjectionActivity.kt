@@ -687,6 +687,7 @@ class LegacyProjectionActivity : CarActivity(), LifecycleOwner, ViewModelStoreOw
                     ).then(railDrag).zIndex(20f),
             ) {
                 val fitShown = VideoFitPolicy.buttonShown(filled = !mini && !carWatchPage, playing = playing.playing)
+                val mapButton = rememberMapButton()
                 val updateStatus = LiveUpdater.controllerOrNull?.status?.collectAsState()?.value
                 FloatingVideoBar(
                     playing = playing.playing,
@@ -706,8 +707,9 @@ class LegacyProjectionActivity : CarActivity(), LifecycleOwner, ViewModelStoreOw
                     onNext = { WebHost.cmd("next"); controlsVersion++ },
                     // Landscape pill: size the icons so every button, Settings included, fits.
                     availableWidth = if (carLandscape) maxWidth else null,
-                    extraCount = if (fitShown) 3 else 2,
+                    extraCount = (if (fitShown) 3 else 2) + (if (mapButton) 1 else 0),
                 ) { size ->
+                    if (mapButton) MapButton(size) { controlsVersion++ }
                     if (fitShown)
                         BarIcon(Icons.Filled.AspectRatio, VideoFitPolicy.label(flags.videoFit), size,
                             onClick = {

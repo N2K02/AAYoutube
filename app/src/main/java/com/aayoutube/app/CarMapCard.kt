@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material3.FilledTonalIconButton
@@ -49,6 +50,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -87,9 +89,7 @@ internal fun CarMapCard(owner: String, modifier: Modifier = Modifier) {
         if (!playsNow) delay(MapCardPolicy.LINGER_MS)
         wanted = playsNow
     }
-    // Closed on the car's screen: until the map is shared again or the car's window is made anew.
-    var closed by remember { mutableStateOf(false) }
-    LaunchedEffect(map.sharing) { if (map.sharing) closed = false }
+    val closed by RunningMap.closed.collectAsState()
     val asks = MapCardPolicy.asks(wanted, map.sharing, closed, RunningMap.supported)
     LaunchedEffect(asks) { if (asks) MapShare.ask(context.applicationContext) }
     val shown = MapCardPolicy.shown(wanted, map.sharing, map.visible, closed)
@@ -128,7 +128,10 @@ internal fun CarMapCard(owner: String, modifier: Modifier = Modifier) {
             modifier = Modifier.offset { IntOffset(left.roundToInt(), top.roundToInt()) }
                 .size(with(density) { width.toDp() }, with(density) { height.toDp() }),
         ) {
-            val shape = RoundedCornerShape(28.dp)
+            // Round and easy to press on every screen, but never more than the card itself has room for.
+            val wide = with(density) { width.toDp() }
+            val shape = RoundedCornerShape(minOf(28.dp, wide * 0.1f))
+            val button = minOf(48.dp, (wide - 32.dp) / 3)
             Surface(
                 shape = shape,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -157,13 +160,13 @@ internal fun CarMapCard(owner: String, modifier: Modifier = Modifier) {
                         Modifier.align(Alignment.TopCenter).padding(8.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        CardButton(Icons.Filled.OpenWith, "Move the map") { touched++; put(MapCardPolicy.nextCorner(place), "moved") }
-                        CardButton(Icons.Filled.AspectRatio, "Change the map's size") { touched++; put(MapCardPolicy.nextSize(place), "resized") }
-                        CardButton(Icons.Filled.Close, "Hide the map") { closed = true; controls = false }
+                        CardButton(button, Icons.Filled.OpenWith, "Move the map") { touched++; put(MapCardPolicy.nextCorner(place), "moved") }
+                        CardButton(button, Icons.Filled.AspectRatio, "Change the map's size") { touched++; put(MapCardPolicy.nextSize(place), "resized") }
+                        CardButton(button, Icons.Filled.Close, "Hide the map") { RunningMap.closed.value = true; controls = false }
                     }
                     Icon(Icons.Filled.OpenInFull, contentDescription = "Drag to resize the map",
                         tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.align(Alignment.BottomEnd).size(48.dp).pointerInput(Unit) {
+                        modifier = Modifier.align(Alignment.BottomEnd).size(button).pointerInput(Unit) {
                             detectDragGestures(onDragEnd = { put(place, "resized") }) { change, drag ->
                                 change.consume()
                                 val (w, h) = MapCardPolicy.card(room.width, room.height, room.aspect, place.size)
@@ -173,11 +176,28 @@ internal fun CarMapCard(owner: String, modifier: Modifier = Modifier) {
                                 val (nw, nh) = MapCardPolicy.card(room.width, room.height, room.aspect, next.size)
                                 place = MapCardPolicy.keepCorner(x, y, room.width - nw, room.height - nh, next)
                             }
-                        }.padding(14.dp).alpha(if (controls) 0.9f else 0f))
+                        }.padding(button * 0.28f).alpha(if (controls) 0.9f else 0f))
                 }
             }
         }
     }
+}
+
+/** In the car's video controls while a map is shared: hides the card and brings it back. */
+@Composable
+internal fun rememberMapButton(): Boolean {
+    val flags by Features.state.collectAsState()
+    val map by RunningMap.state.collectAsState()
+    return flags.mapCard && map.sharing
+}
+
+@Composable
+internal fun MapButton(size: BarSize, onClick: () -> Unit) {
+    val closed by RunningMap.closed.collectAsState()
+    BarIcon(Icons.Filled.Map, if (closed) "Show the map" else "Hide the map", size, onClick = {
+        RunningMap.closed.value = !closed
+        onClick()
+    })
 }
 
 private data class MapCardRoom(val width: Float, val height: Float, val aspect: Float)
@@ -185,9 +205,9 @@ private data class MapCardRoom(val width: Float, val height: Float, val aspect: 
 private fun percent(share: Float) = "${(share * 100).roundToInt()}%"
 
 @Composable
-private fun CardButton(icon: ImageVector, label: String, onClick: () -> Unit) {
-    FilledTonalIconButton(onClick = onClick, modifier = Modifier.size(48.dp)) {
-        Icon(icon, contentDescription = label, modifier = Modifier.size(24.dp))
+private fun CardButton(size: Dp, icon: ImageVector, label: String, onClick: () -> Unit) {
+    FilledTonalIconButton(onClick = onClick, modifier = Modifier.size(size)) {
+        Icon(icon, contentDescription = label, modifier = Modifier.size(size / 2))
     }
 }
 

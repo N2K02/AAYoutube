@@ -31,6 +31,8 @@ internal object RunningMap {
     private val main by lazy { Handler(Looper.getMainLooper()) }
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state
+    /** Hidden on the car's screen, by the card's own button or the one in the video controls. A new yes shows it again. */
+    val closed = MutableStateFlow(false)
     private var app: Context? = null
     private var projection: MediaProjection? = null
     private var display: VirtualDisplay? = null
@@ -66,6 +68,7 @@ internal object RunningMap {
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, main)
         }.onFailure { log("sharing failed: ${it.javaClass.simpleName}") }.getOrNull()
         if (display == null) return stop("no display")
+        closed.value = false
         // Until Android says otherwise: the app that was picked has just come to the front.
         _state.value = State(sharing = true, visible = true, width = width, height = height)
         log("sharing started, screen ${width}x$height, card waits=${surface == null}")
