@@ -15,7 +15,7 @@ from PIL import Image
 import standin
 from emulator import CheckFailed, adb, become_root, install, nodes, ok, screenshot, sdk, shell, texts, wait_for
 from power_check import PACKAGE, playing
-from sound_check import begin, home, key, place, wake
+from sound_check import begin, home, key, place
 
 MAP = "com.example.standinmap"
 FILE = f"/sdcard/Android/data/{PACKAGE}/files/car.png"
@@ -172,7 +172,7 @@ def main(apk, map_apk):
             shell(f"input -d {display} tap {x} {y}")
             time.sleep(1.5)
             shot("buttons")
-            x, y = moved[2] - 8, min(705, moved[1] + 385)  # the lower right corner
+            x, y = moved[2] - 2, moved[1] + 342  # the lower right corner
             shell(f"input -d {display} swipe {x} {y} {x - 40} {y - 90} 600")
             time.sleep(3)
             smaller = box(shot("smaller"))
@@ -198,15 +198,14 @@ def main(apk, map_apk):
     expect(box(shot("again")) is not None, "the same sharing goes on")
 
     print("== the phone locks", flush=True)
-    key("SLEEP")
-    time.sleep(12)
+    shell("locksettings set-pin 1234; svc power stayon false")
+    key("POWER")
+    time.sleep(10)
     print("    " + str(said(r"sharing stopped.*")), flush=True)
+    expect(bool(said(r"sharing stopped: Android")), "Android ended the sharing")
     expect(playing(), "the video plays on")
     locked = box(shot("locked"))
     expect(locked is None, "no card for a locked phone")
-    wake()
-    time.sleep(3)
-
     crash = shell("logcat -d -b crash", check=False)
     expect(PACKAGE not in crash, "no crash")
     print(shell("logcat -d -s AAYouTube-MAP | cut -c1-200", check=False), flush=True)

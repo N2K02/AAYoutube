@@ -39,8 +39,17 @@ class MapCardContractTest {
     @Test fun thePictureStaysInTheCard() {
         for (name in listOf("RunningMap", "MapShare", "CarMapCard")) {
             val code = kotlin(name)
-            for (word in listOf("ImageReader", "MediaRecorder", "MediaCodec", "PixelCopy", "getBitmap", "compress("))
+            for (word in listOf("MediaRecorder", "MediaCodec", "PixelCopy", "getBitmap", "compress("))
                 assertFalse("$name: $word", code.contains(word))
+            // The one place that gets pictures without a card gives them back unread.
+            for (use in Regex("acquire\\w+Image\\(\\)\\S*").findAll(code)) assertEquals("acquireLatestImage()?.close()", use.value)
         }
+    }
+
+    @Test fun aMapThatWasAwayComesBack() {
+        val code = kotlin("RunningMap")
+        // Android only tells whether the shared app is seen while the display has a surface to draw into.
+        assertFalse(code.contains("surface = null }"))
+        assertTrue(code.substringAfter("fun hide(").substringBefore("\n    }\n").contains("draw(idle.surface"))
     }
 }

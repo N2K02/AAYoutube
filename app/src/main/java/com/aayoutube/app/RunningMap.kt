@@ -2,8 +2,10 @@ package com.aayoutube.app
 
 import android.app.KeyguardManager
 import android.content.Context
+import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.os.Build
 import android.os.Handler
@@ -17,8 +19,9 @@ import kotlinx.coroutines.flow.StateFlow
 /**
  * The Google Maps or Waze that already runs on the phone, as Android's own "Share one app" hands it over.
  *
- * Android allows one virtual display for each yes of the user, so it is made once and stays. While no card
- * is on the car's screen it has no surface, and Android then draws nothing for it.
+ * Android allows one virtual display for each yes of the user, so it is made once and stays. While no card is on
+ * the car's screen it draws into [Nowhere]: without any surface Android would no longer say when the map comes
+ * back to the phone's screen, and the card would stay away.
  * Logged without places, routes or street names: they are only in the picture, which goes nowhere else.
  */
 internal object RunningMap {
@@ -37,6 +40,7 @@ internal object RunningMap {
     private var projection: MediaProjection? = null
     private var display: VirtualDisplay? = null
     private var surface: Surface? = null
+    private var nowhere: Nowhere? = null
     private var onEnd: () -> Unit = {}
     private val forget = Runnable { stop("no video in the car for ${MapCardPolicy.KEEP_MS / 60_000} min") }
 
@@ -63,9 +67,10 @@ internal object RunningMap {
         this.onEnd = onEnd
         granted.registerCallback(callback, main)
         val (width, height) = screen(context)
+        val first = surface ?: Nowhere(main).also { nowhere = it }.surface
         display = runCatching {
             granted.createVirtualDisplay("AAYoutube map card", width, height, context.resources.displayMetrics.densityDpi,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, main)
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, first, null, main)
         }.onFailure { log("sharing failed: ${it.javaClass.simpleName}") }.getOrNull()
         if (display == null) return stop("no display")
         closed.value = false
@@ -79,18 +84,25 @@ internal object RunningMap {
     fun show(on: Surface, width: Int, height: Int) {
         main.removeCallbacks(forget)
         surface = on
+        draw(on, width, height)
+        nowhere?.close()
+        nowhere = null
+    }
+
+    private fun draw(on: Surface, width: Int, height: Int) {
         val d = display ?: return
         runCatching {
-            d.resize(width, height, app?.resources?.displayMetrics?.densityDpi ?: 320)
             d.surface = on
-        }.onFailure { log("card surface refused: ${it.javaClass.simpleName}") }
+            d.resize(width, height, app?.resources?.displayMetrics?.densityDpi ?: 320)
+        }.onFailure { log("surface refused: ${it.javaClass.simpleName}") }
     }
 
     fun hide(from: Surface) {
         if (surface !== from) return
         surface = null
-        runCatching { display?.surface = null }
         if (display != null) {
+            val idle = nowhere ?: Nowhere(main).also { nowhere = it }
+            draw(idle.surface, Nowhere.WIDTH, Nowhere.HEIGHT)
             main.removeCallbacks(forget)
             main.postDelayed(forget, MapCardPolicy.KEEP_MS)
         }
@@ -110,8 +122,21 @@ internal object RunningMap {
         runCatching { p.unregisterCallback(callback) }
         runCatching { display?.release() }
         display = null
+        nowhere?.close()
+        nowhere = null
         _state.value = State()
         onEnd().also { onEnd = {} }
+    }
+
+    /** A few pixels that nobody looks at. Each picture is given back unread, so that Android never waits for it. */
+    private class Nowhere(handler: Handler) {
+        private val reader = ImageReader.newInstance(WIDTH, HEIGHT, PixelFormat.RGBA_8888, 2).apply {
+            setOnImageAvailableListener({ runCatching { it.acquireLatestImage()?.close() } }, handler)
+        }
+        val surface: Surface = reader.surface
+        fun close() = reader.close()
+
+        companion object { const val WIDTH = 18; const val HEIGHT = 40 }
     }
 
     /** Android stops the sharing when the phone locks, without saying so. */
