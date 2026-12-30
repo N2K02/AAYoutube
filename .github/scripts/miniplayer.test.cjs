@@ -1172,6 +1172,7 @@ test('saved quality missing on a video: nearest lower tier, preference kept', ()
   p.flush();
   assert.deepEqual(p.qualityCalls.at(-1), ['hd1080', 'hd1080'], 'best available at or below the choice');
   p.player.getAvailableQualityLevels = () => ['medium', 'small'];
+  p.location.search = '?v=anotherOne1'; p.location.href = 'https://m.youtube.com/watch?v=anotherOne1'; // another video
   p.window.__aay.cmd('pause'); // what waits is applied while nobody listens
   p.window.__aay.setBg(true); p.window.__aay.setBg(false); // force re-apply
   assert.deepEqual(p.qualityCalls.at(-1), ['medium', 'medium']);
@@ -4088,4 +4089,27 @@ test('behind another app the page is hidden from the browser only while a copy o
   }
   const none = away({ cover: null }); none.p.advance(30000);
   assert.match(none.p.window.__aay.unseenReady(true), /^a gap would be heard/);
+});
+
+test('one move back to the video asks for one quality, whatever the new stream has to offer', () => {
+  const all = ['hd720', 'large', 'medium', 'small', 'tiny', 'auto'], few = ['medium', 'small', 'tiny', 'auto']; // seen on a phone
+  for (const preferredQuality of ['large', 'hd720', 'auto']) for (const level of [0, 1]) for (const known of [true, false]) for (const back of ['straight', 'to the car\'s screen']) {
+    const { p, cover } = songPage({ cfg: { preferredQuality, metered: true } }), now = likeYouTube(p, 'large');
+    p.window.__aay.perfLevel(level); // 1 is usual while the phone shows its own picture next to the car's
+    let levels = known ? all : few;
+    p.player.getAvailableQualityLevels = () => levels;
+    if (known) p.window.__aay.applyQuality();
+    leave(p); cover.end(); p.flush();
+    assert.equal(now(), 'tiny');
+    levels = few;
+    p.qualityCalls.length = 0;
+    BACK[back](p);
+    levels = all;
+    p.emitWindow('emptied', { target: p.video }); p.emitWindow('loadstart', { target: p.video });
+    p.window.__aay.applyQuality(); p.emitWindow('playing', { target: p.video });
+    cover.end(); p.flush(); pass(p, 10);
+    const reloads = p.qualityCalls.filter(([from]) => from !== 'tiny');
+    assert.equal(reloads.length, 1, `${preferredQuality}, ${level}, ${known}, ${back}: ${JSON.stringify(p.qualityCalls)}`);
+    assert.equal(reloads[0][0], !known ? 'medium' : preferredQuality === 'auto' ? 'large' : preferredQuality);
+  }
 });
