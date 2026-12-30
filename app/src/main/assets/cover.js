@@ -213,7 +213,7 @@
    * element that fell silent plays on unheard for EMPTY_MS before it goes or loads something else. */
   // Nobody hears QUIET. At 0 Chromium takes an element for muted, stops filling its sound and may give Android's away.
   var QUIET = 0.0002;
-  var NEAR_S = 0.012, FADE_MS = 30, RISE_MS = 35, EMPTY_MS = 300, NUDGE_S = 0.4, STEADY_MS = 300, SHOWN_MS = 1200;
+  var NEAR_S = 0.012, FADE_MS = 40, EMPTY_MS = 300, NUDGE_S = 0.4, STEADY_MS = 300, SHOWN_MS = 1200;
   /* Brings an element nobody hears to where the other one is: a jump if it is far, then a little faster or slower.
    * Both clocks are read in the same moment. Answers true once it is there and stays there. */
   var losses = {};      // what a change of speed itself costs an element, learned from the last time
@@ -326,7 +326,8 @@
       guarded(function () { pause.call(was.audio); was.audio.removeAttribute('src'); was.audio.load(); });
       guarded(function () { URL.revokeObjectURL(was.url); });
     };
-    if (was.phase === 'done') setTimeout(end, EMPTY_MS); else end();
+    // It was heard until now: what is left of it in Android's buffer must not come on top of the player.
+    if (was.phase !== 'loading' && !was.audio.paused) { volume.set.call(was.audio, QUIET); setTimeout(end, EMPTY_MS); } else end();
     log(why);
     guarded(function () { was.done(how && was.phase !== 'loading' ? how : was.phase); });
   }
@@ -339,17 +340,16 @@
     c.meeting = null;
   }
 
-  /* A volume that rises is heard later than one that falls: some 60 ms in Chromium on a computer, about nothing on
-   * Android, where 70 ms made the sound twice as loud for a tenth of a second. So the new one rises a little
-   * before the old one falls: for a moment both are heard, at the same place. */
+  /* The two play the same sound, so their volumes add up to the player's own in every step, and both are set in one
+   * go: however late a step comes, the sum is never louder or quieter than the song. */
   function fade(from, to, level, then) {
     var began = performance.now(), mine = c;
     var step = function () {
       if (c !== mine) return;
-      var t = performance.now() - began, down = (t - RISE_MS) / FADE_MS;
-      to(level * Math.max(QUIET, Math.min(1, t / FADE_MS)));
-      from(level * Math.max(QUIET, 1 - Math.max(0, down)));
-      if (down < 1) setTimeout(step, 8); else then();
+      var part = Math.min(1, (performance.now() - began) / FADE_MS);
+      to(level * Math.max(QUIET, part));
+      from(level * Math.max(QUIET, 1 - part));
+      if (part < 1) setTimeout(step, 4); else then();
     };
     step();
   }

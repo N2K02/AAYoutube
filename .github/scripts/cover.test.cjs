@@ -78,6 +78,7 @@ function page(options = {}) {
     async advance(ms, each) {
       for (const end = clock.t + ms; clock.t < end;) {
         clock.t += 5;
+        if (self.stall) { const ms = self.stall(); for (const e of ms ? elements : []) if (!e.paused && e.readyState >= 3) e.currentTime += ms / 1000 * e.rate_; clock.t += ms; }
         for (const e of elements) if (!e.paused && !e.seeking && e.readyState >= 3) {
           // A new speed is heard, and shown by the clock, only once the sound that is on its way out is through.
           (e.rates = e.rates || []).push(e.rate_);
@@ -176,7 +177,7 @@ test('when a cover may start', () => {
 async function change(p, { gone = 900, late = 0, paused = false } = {}) {
   p.feed(MP4, [1, 2, 3]);
   p.video.paused = false; p.video.currentTime = 40;
-  const seen = { least: 1, how: '' };
+  const seen = { least: 1, most: 0, how: '' };
   const loud = () => { const a = p.audio(); return (p.video.paused || p.video.readyState < 3 ? 0 : p.video.volume_) + (a && !a.paused && p.cover.busy ? a.volume_ : 0); };
   const why = p.cover.start(() => p.video, () => {
     const at = p.video.currentTime;
@@ -189,6 +190,7 @@ async function change(p, { gone = 900, late = 0, paused = false } = {}) {
   seen.step = () => {
     if (seen.back && p.clock.t >= seen.back) { seen.back = 0; p.video.currentTime = seen.at; p.video.readyState = 4; }
     seen.least = Math.min(seen.least, loud());
+    seen.most = Math.max(seen.most, loud());
   };
   return seen;
 }
@@ -200,7 +202,8 @@ test('a change of stream is never silent, and the player ends where the sound wa
     const seen = await change(p, { late });
     await p.advance(7000, seen.step);
     assert.equal(seen.how, 'done', p.logs.join('; '));
-    assert.ok(seen.least >= 0.79, `never weaker than before: ${seen.least}`);
+    assert.ok(seen.least >= 0.795, `never weaker than before: ${seen.least}`);
+    assert.ok(seen.most <= 0.805, `never louder than before: ${seen.most}`);
     assert.ok(Math.abs(p.video.currentTime - 47) < 0.03, `${p.video.currentTime} instead of 47`);
     assert.deepEqual([p.video.volume, p.video.playbackRate], [0.8, 1]);
     assert.equal(Object.getOwnPropertyDescriptor(p.video, 'volume'), undefined, 'nothing is left on the player');
@@ -209,13 +212,36 @@ test('a change of stream is never silent, and the player ends where the sound wa
   }
 });
 
+test('a page that is busy during the change-over makes it neither louder nor quieter', async () => {
+  for (const stall of [30, 90]) {
+    const p = page(), seen = await change(p);
+    p.stall = () => p.audio().volume_ > 0.1 && p.audio().volume_ < 0.9 ? stall : 0;
+    await p.advance(7000, seen.step);
+    assert.equal(seen.how, 'done', p.logs.join('; '));
+    assert.ok(seen.least >= 0.995 && seen.most <= 1.005, `${seen.least} to ${seen.most}`);
+  }
+});
+
+test('stop() silences the copy at once, and lets it go only when Android has played what was left', async () => {
+  const p = page(), seen = await change(p, { gone: 3000 });
+  await p.advance(1500, seen.step);
+  const copy = p.audio();
+  assert.ok(copy.volume_ > 0.99);
+  p.cover.stop('next');
+  assert.ok(copy.volume_ > 0 && copy.volume_ < 0.001);
+  await p.advance(200);
+  assert.equal(copy.paused, false);
+  await p.advance(200);
+  assert.equal(copy.paused, true);
+});
+
 test('on a phone, where a new speed is heard only later, the two still meet', async () => {
   for (const delay of [100, 300, 500]) for (const late of [0.12, 0.6]) {
     const p = page({ delay }), seen = await change(p, { late });
     let apart = 0, was = false;
     await p.advance(15000, () => {
       seen.step();
-      const both = !!p.audio() && p.video.volume_ > 0.5 && p.audio().volume_ > 0.5 && p.cover.busy;
+      const both = !!p.audio() && p.video.volume_ > 0.1 && p.audio().volume_ > 0.1 && p.cover.busy;
       if (both) apart = Math.max(apart, Math.abs(p.video.currentTime - p.audio().currentTime));
       was = was || both;
     });
