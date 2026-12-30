@@ -29,7 +29,6 @@ internal object SmartSongPolicy {
     /** Signal weights for the decision engine. */
     private const val W_SCREEN_OFF = 0.6
     private const val W_BACKGROUND = 0.5
-    private const val W_MINI_PLAYER = 0.3
     private const val W_MUSIC_CONTENT = 0.3
     private const val W_THERMAL_ELEVATED = 0.2
 

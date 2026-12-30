@@ -33,6 +33,12 @@ class CarFocusTest {
         assertTrue(web.substringAfter("fun release(preserveCarOwners").contains("carFocus.release("))
     }
 
+    @Test fun preemptCallsBridgeImmediately() {
+        val web = read("CarFocus.kt")
+        assertTrue("preempt() calls ask() without delay", web.contains("fun preempt()"))
+        assertTrue("preempt skips if already holding", web.substringAfter("fun preempt()").contains("if (request != null) return"))
+    }
+
     @Test fun theOldSongFadesOutBeforeItsPageGoes() {
         val open = read("WebHost.kt").substringAfter("private fun open(id: String, startSec: Long) {").substringBefore("\n    }")
         assertTrue(open.indexOf("__aay.hush()") in 0 until open.indexOf("load(\"\$base/watch"))

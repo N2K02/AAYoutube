@@ -2339,7 +2339,7 @@
       'durationchange', 'emptied', 'loadstart'].forEach(function (ev) {
       v.addEventListener(ev, function () {
         if (v !== getVideo()) return; // an old element must not change current playback intent
-        if (ev === 'emptied' || ev === 'loadstart') rememberSourceChange(v, ev);
+        if (ev === 'emptied' || ev === 'loadstart') { rememberSourceChange(v, ev); if (window.__aayCover) window.__aayCover.clearFor(v); }
         if (ev === 'ended') { qualityState.reset = null; endOf(v); bgWatch.wanted = false; }
         if (ev === 'playing' && !BROWSE) autoplaySwitch();
         if (ev === 'play') {
@@ -3534,7 +3534,11 @@
    * video has another length. So the same video plays on with its smallest picture: same sound, same place,
    * same queue and lyrics. Once somebody looks again, the usual picture is back. The app decides when
    * (SmartSongPolicy), and cover.js carries the sound over both changes. If that is not possible, nothing
-   * changes until the next video. */
+   * changes until the next video.
+   *
+   * This is NOT true audio-only: YouTube's DASH API does not expose audio-only streams without Premium.
+   * The smallest video tier ('tiny', 144p) minimises video bandwidth while keeping the same audio track,
+   * playback position, speed, volume, queue and lyrics. One session, one player, no second audible stream. */
   var SONG_LEAST_S = 60, SONG_RETRY_MS = 30000, SONG_RETRY_BACK_MS = 5000, SONG_WAIT_MS = 24000;
   A.songModeActive = startsSmall;
   var song = { since: 0, screenOff: false, stored: startsSmall, key: '', fails: 0, retryAt: 0, retryBackAt: 0, why: '' };
@@ -3585,15 +3589,30 @@
       qualityApply.key = qualityApply.last = song.key = key; // it started like this
       return true;
     }
+    var transitionStart = Date.now();
     var why = cover.start(getVideo, function () { applyPreferredQuality(true); }, function (how) {
+      var transitionMs = Date.now() - transitionStart;
       if (how === 'covering') song.fails++;
       if (how === 'loading') { song.retryAt = Date.now() + SONG_RETRY_MS; song.retryBackAt = Date.now() + SONG_RETRY_BACK_MS; }
       schedReport(0);
+      // Diagnostics: resolution, bitrate, decoded frames, transition duration, fallback reason.
+      // No personal media details (no title, channel or URL).
+      var diag = { from: actual || '?', to: chosen, outcome: how, durationMs: transitionMs, fails: song.fails, floor: songFloor };
+      try {
+        var vNow = getVideo();
+        if (vNow) {
+          var q = typeof vNow.getVideoPlaybackQuality === 'function' ? vNow.getVideoPlaybackQuality() : null;
+          if (q) { diag.decodedFrames = q.totalVideoFrames; diag.droppedFrames = q.droppedVideoFrames; }
+          diag.resolution = vNow.videoWidth + 'x' + vNow.videoHeight;
+        }
+        var cs = cover.stats(vNow);
+        diag.audioKbps = cs.rate; diag.audioHeldBytes = cs.held;
+      } catch (e) {}
+      console.log('[aay] song transition: ' + JSON.stringify(diag));
       if (small && how === 'done') later(function () {
-        var now = cover.soundRate(getVideo());
-        console.log('[aay] smart song mode: ' + (actual || '?') + ' to ' + chosen + ', sound ' + (sound || '?') + ' to ' + (now || '?') + ' kbit/s');
+        var nowRate = cover.soundRate(getVideo());
         // The picture may go, the sound may not: take the next size, which comes with the better sound.
-        if (id !== qualityVideoId() || !poorer(sound, now) || songFloor >= SONG_TIERS.length - 1) return;
+        if (id !== qualityVideoId() || !poorer(sound, nowRate) || songFloor >= SONG_TIERS.length - 1) return;
         songFloor++;
         try { localStorage.setItem('aay-song-tier', String(songFloor)); } catch (e) {}
         song.stored = null;
@@ -3835,7 +3854,15 @@
     var activeVideo = getVideo();
     if (now !== true && heard(activeVideo, qualityId) && !blackInSmallWindow(p)) {
       if ((small || wasSmall) && changeCovered(key, chosen)) return;
-      if (qualityWaits !== key) console.log('[aay] quality ' + chosen + ' waits for a pause or the next video');
+      // When exiting song mode and cover can't bridge the switch, the sound must not be cut.
+      // The YouTube quality storage is updated so the next video starts at the preferred quality.
+      // The current video keeps playing at its quality until it pauses or ends.
+      if (wasSmall && !small) {
+        songStore(); // YouTube storage updated for the next video
+        if (qualityWaits !== key) console.log('[aay] quality ' + chosen + ' waits (cover not ready, next video starts at preferred quality)');
+      } else {
+        if (qualityWaits !== key) console.log('[aay] quality ' + chosen + ' waits for a pause or the next video');
+      }
       qualityWaits = key;
       return;
     }
