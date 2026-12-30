@@ -798,6 +798,42 @@ def ends(label):
     return result
 
 
+def cross(raw):
+    """When does a rise arrive, against the fall that was asked for in the same moment?"""
+    import cmath
+    x = array.array("h", raw[:len(raw) // FRAME * FRAME])[::2]
+    size, lines = round(RATE / 330 * 2), []
+    for hz in (330, 990):
+        turn, at, total, sums = cmath.exp(-2j * math.pi * hz / RATE), 1, 0, [0]
+        for i, value in enumerate(x):
+            total += value * at
+            at *= turn
+            sums.append(total)
+        line = [abs(sums[i + size] - sums[i]) * 2 / size for i in range(0, len(x) - size, 48)]
+        usual = sorted(line)[int(len(line) * 0.8)] or 1
+        lines.append([value / usual for value in line])
+    def crossings(line):
+        found, high = [], line[0] > 0.5
+        for i, value in enumerate(line):
+            if high and value < 0.45 or not high and value > 0.55:
+                high = not high
+                found.append((i, high))
+        return found
+    first, second = map(crossings, lines)
+    last = -1000
+    for i, rises in first:
+        near = [j for j, up in second if up != rises and abs(j - i) < 600]
+        if not near:
+            print(f"  cross at {i} alone")
+            continue
+        j = min(near, key=lambda j: abs(j - i))
+        lag = i - j if rises else j - i
+        a, b = max(0, min(i, j) - 150), max(i, j) + 150
+        both = [p + q for p, q in zip(lines[0][a:b], lines[1][a:b])]
+        print(f"  cross at {i} (+{i - last}): to {'VIDEO' if rises else 'AUDIO'}, the rise came {lag} ms after the fall, together {min(both):.2f} to {max(both):.2f}")
+        last = i
+
+
 def use(label, apk):
     print(f"===== {label}", flush=True)
     install(apk, PACKAGE)
@@ -819,7 +855,8 @@ def use(label, apk):
                     raw = bytes(LISTENER.data[recording.start:])
                 with open(os.path.join(OUT, "cross.raw"), "wb") as f:
                     f.write(raw)
-                print(shell("logcat -d -s AAYouTube-JS | grep cross", check=False))
+                print(shell("logcat -d -s AAYouTube-JS | grep cross | cut -c50-140", check=False))
+                cross(raw)
             continue
         if name in ("ends", "car"):
             result.update((ends if name == "ends" else car)(label))
