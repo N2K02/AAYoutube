@@ -369,6 +369,8 @@ object WebHost {
     }
     val shown: Boolean get() = activityVisible || carShown
     /** The phone shows a preview of the car player (or its retained audio), not the page. */
+    /** The page itself is on the car's screen, or parked for the car's music. */
+    val pageLeftPhone: Boolean get() = webDisplayId.let { it != null && it != android.view.Display.DEFAULT_DISPLAY } || parking.holds(web)
     val phonePreviewOnly: Boolean get() = carShown || carAudioRetained.value
 
     fun init(application: Application) {

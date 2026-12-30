@@ -18,6 +18,7 @@ import time
 import numpy as np
 from scipy import ndimage
 
+import sound_check
 import standin
 from emulator import OUT, CheckFailed, adb, become_root, install, screenshot, sdk, shell
 from power_check import PACKAGE, playing
@@ -225,94 +226,76 @@ def window():
     return None
 
 
-def inside(p):
-    """What the floating window shows: the whole video, its cover (orange), nothing (black) or something else."""
-    r, g, b = (p[..., i].astype(int) for i in range(3))
-    if where(p)[0]:
-        return "video"
-    if ((r > 190) & (abs(g - 128) < 45) & (b < 70)).mean() > 0.85:
-        return "cover"
-    return "black" if ((r < 40) & (g < 40) & (b < 40)).mean() > 0.8 else "other"
-
-
 def with_car(label):
-    """The car takes the page, and the phone's window goes on with a silent copy of its own."""
+    """The car plays: no floating window on the phone, and none of the work for its copy. Without the car it is back."""
     result = {}
-
-    def watch(title, act, seconds, then=None, black_ms=200):
-        """The window's content for as long as it stands where it stands at the end."""
-        shell("logcat -c", check=False)
-        times, frames = film(act, seconds)
-        at = window()
-        if not at:
-            print(f"  {label:8} {title:34} NO WINDOW", flush=True)
-            result[title] = {"window": False}
-            if label == "after":
-                PROBLEMS.append(f"{title}: no floating window")
-            return
-        left, top, right, bottom = at
-        edge = 6  # its round corners, and the film's own blur
-        cuts = [p[top + edge:bottom - edge, left + edge:right - edge] for p in frames]
-        shows = [inside(c) for c in cuts]
-        # It is there once it shows the video or the cover, or stands still in black.
-        first = next((i for i, s in enumerate(shows) if s != "other"), 0)
-        total = {}
-        for i in range(first, len(shows)):
-            end = times[i + 1] if i + 1 < len(shows) else max(times[i], float(seconds) - 1)
-            total[shows[i]] = total.get(shows[i], 0) + round(1000 * (end - times[i]))
-        line = [f"{round(times[i] * 1000)}:{s}" for i, s in enumerate(shows) if i == 0 or shows[i - 1] != s]
-        result[title] = {"window": [2 * n for n in at], "ends": shows[-1], **{k: total.get(k, 0) for k in ("video", "cover", "black", "other")}}
-        print(f"  {label:8} {title:34} {result[title]}\n    " + " ".join(line[:60]), flush=True)
-        change = [0] + [i for i in range(1, len(shows)) if shows[i] != shows[i - 1]]
-        sheet(f"{label}-car-{title}".replace(" ", "-"), [n / 10 for n in range(len(change[:30]))], frames[change[:30]], 0, span=9)
-        print("    " + shell("logcat -d | grep -E 'AAYouTube-(MIRROR|VIEW|CAR|VIDEO|CRASH|PERF-STATE)|chromium.*standin. load' | cut -c20-230 | tail -22", check=False).strip().replace("\n", "\n    "), flush=True)
-        if label != "after":
-            return
-        if total.get("black", 0) > black_ms:
-            PROBLEMS.append(f"{title}: the window was black for {total['black']} ms")
-        if shows[-1] not in ([then] if then else ["video", "cover"]):
-            PROBLEMS.append(f"{title}: it shows {shows[-1]} at the end, not the {then or 'video or its cover'}")
 
     def car(on):
         shell(f"am broadcast -n {PACKAGE}/.CarStandIn --ez on {'true' if on else 'false'}")
 
+    def report(title, wanted, seen):
+        result[title] = seen
+        print(f"  {label:8} {title:34} {seen}", flush=True)
+        print("    " + shell("logcat -d | grep -E 'AAYouTube-(MIRROR|VIEW|CAR|SURFACE|CRASH|FOCUS|PLAYBACK)' | grep -v HISTORY | cut -c7-200 | tail -30", check=False).strip().replace("\n", "\n    "), flush=True)
+        if label == "after" and seen != wanted:
+            PROBLEMS.append(f"{title}: {seen}, not {wanted}")
+
+    def heard():
+        return bool(re.search(r"playing=true buffering=false", (shell("logcat -d -s AAYouTube-PLAY", check=False).splitlines() or [""])[-1])) or \
+            bool(re.search(rf"package={PACKAGE}\b.*?state=PlaybackState \{{state=(?:\w+\()?3", shell("dumpsys media_session"), re.S))
+
     home()
     time.sleep(4)
-    print("in a window:", in_window(), flush=True)
-    watch("the car connects", lambda: car(True), 25, "video")
-    standin.Handler.slow = 1.5
+    report("home without the car", {"window": True}, {"window": bool(window())})
+    shell("logcat -c", check=False)
+    recording = sound_check.Recording()
+    times, frames = film(lambda: car(True), 16)
+    print(f"    silences while the car takes over, [second, ms]: {recording.gaps()}", flush=True)
+    cut = [i for i in range(len(frames)) if i % max(1, len(frames) // 24) == 0][:30]
+    sheet(f"{label}-the-car-connects", [times[i] for i in cut], frames[cut], 0, span=20)
+    report("the car connects", {"window": False, "plays": True}, {"window": bool(window()), "plays": heard()})
     for n in (1, 2, 3):
         back_to_app()
+        time.sleep(5)
+        shell("logcat -c", check=False)
+        home()
         time.sleep(3)
-        watch(f"home with the car {n}", home, 8)  # on this slow line the copy may still load: then its cover is there
-
-    def quickly():
-        for wait in (0.8, 0.8, 3):
-            back_to_app()
-            time.sleep(wait)
-            home()
-            time.sleep(1.5)
-    watch("in and out quickly", quickly, 22, None, 1000)  # the way to the full page crosses the same place
-    at = window()
-    if at:
-        middle = f"{at[0] + at[2]} {at[1] + at[3]}"  # the film has half the screen's pixels
-        watch("bigger window", lambda: shell(f"input tap {middle}; sleep 0.1; input tap {middle}"), 9, "video")
-    watch("the phone is hot", lambda: shell("cmd thermalservice override-status 3"), 14, "cover")
-    back_to_app()
+        shell("logcat -c", check=False)
+        time.sleep(8)
+        copy = shell("logcat -d -s AAYouTube-MIRROR", check=False)
+        report(f"home with the car {n}", {"window": False, "plays": True, "copy at work": False},
+               {"window": bool(window()), "plays": heard(), "copy at work": "AAYouTube-MIRROR" in copy})
+    for wait in (0.8, 0.8, 3):
+        back_to_app()
+        time.sleep(wait)
+        home()
+        time.sleep(1.5)
     time.sleep(3)
-    watch("home while it is hot", home, 7, "cover", 1000)  # Android's own card with the app's icon is nearly black
-    shell("cmd thermalservice override-status 0")
-    # How soon the copy comes back depends on the pictures this slow machine leaves out, so either may be seen.
-    time.sleep(20)
-    watch("cool again", lambda: None, 8)
-    print(shell("logcat -d | grep -E 'AAYouTube-(MIRROR|CRASH)' | tail -30", check=False), flush=True)
-    back_to_app()
-    time.sleep(2)
+    report("in and out quickly", {"window": False, "plays": True}, {"window": bool(window()), "plays": heard()})
+    # The car comes at the very moment in which the window opens, or soon after.
+    for wait in (0, 0.5, 1.5):
+        car(False)
+        time.sleep(3)
+        back_to_app()
+        time.sleep(9)
+        shell("cmd media_session dispatch play")  # a car that is gone may leave a pause
+        time.sleep(3)
+        shell("logcat -c", check=False)
+        home()
+        time.sleep(wait)
+        car(True)
+        time.sleep(14)
+        report(f"the car comes {wait} s after home", {"window": False, "plays": True}, {"window": bool(window()), "plays": heard()})
+        back_to_app()
+    time.sleep(4)
+    shell("logcat -c", check=False)
+    car(False)
+    time.sleep(9)
+    shell("cmd media_session dispatch play")
+    time.sleep(3)
     home()
-    time.sleep(3)
-    watch("the car leaves", lambda: car(False), 25, "video")
-    standin.Handler.slow = 0
-    shell("cmd thermalservice reset", check=False)
+    time.sleep(5)
+    report("home after the car left", {"window": True, "plays": True}, {"window": bool(window()), "plays": heard()})
     return result
 
 
@@ -395,6 +378,8 @@ if __name__ == "__main__":
     standin.SIZE, standin.RATE, standin.FPS, standin.SECONDS = "640x360", "600k", 24, 600
     standin.PICTURE, standin.LOOK = picture(), LOOK
     standin.start()
+    if os.environ.get("ONLY") == "car":
+        sound_check.LISTENER = sound_check.Listener()
     results, failure = {}, None
     for item in sys.argv[1:]:
         name, path = item.split("=", 1)

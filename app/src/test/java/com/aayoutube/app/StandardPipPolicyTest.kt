@@ -9,6 +9,34 @@ class StandardPipPolicyTest {
         assertTrue(StandardPipPolicy.isValidSource(720, 405, 3f))
     }
 
+    /** Dec 30, 2026: the phone's small window beside the car's video was a silent copy that had to load and follow the car. */
+    @Test fun noSmallWindowWhileAndroidAutoPlays() {
+        fun opens(wanted: Boolean = true, tab: Boolean = true, playing: Boolean = true, watch: Boolean = true, phone: Boolean = true, car: Boolean = false) =
+            StandardPipPolicy.opens(wanted, tab, playing, watch, phone, car)
+        assertTrue("as before without a car", opens())
+        assertFalse(opens(car = true))
+        for (no in listOf(opens(wanted = false), opens(tab = false), opens(playing = false), opens(watch = false), opens(phone = false))) assertFalse(no)
+        val activity = java.io.File("src/main/java/com/aayoutube/app/MainActivity.kt").readText()
+        assertTrue("both kinds of the car's playback, video and music", activity.contains("WebHost.isOnWatchPage(), onPhoneScreen(), WebHost.phonePreviewOnly)"))
+        assertTrue("Android 12 and newer", activity.contains("opensSmallWindow() && !isInPictureInPictureMode"))
+        assertTrue("older ones", activity.contains("Build.VERSION.SDK_INT in 26..30 && opensSmallWindow()"))
+    }
+
+    @Test fun anOpenWindowClosesOnceTheCarHasThePage() {
+        val long = 60_000L
+        assertFalse("the player is still in it", StandardPipPolicy.closes(true, carPlays = true, pageInCar = false, openMs = long, waitedMs = 500))
+        assertTrue(StandardPipPolicy.closes(true, true, pageInCar = true, openMs = long, waitedMs = 0))
+        assertTrue("it doesn't stay for good", StandardPipPolicy.closes(true, true, false, long, StandardPipPolicy.CLOSE_LIMIT_MS))
+        assertFalse("the car went again", StandardPipPolicy.closes(true, carPlays = false, pageInCar = true, openMs = long, waitedMs = 0))
+        assertFalse(StandardPipPolicy.closes(false, true, true, long, 0))
+        assertFalse("it is still opening: Android hung", StandardPipPolicy.closes(true, true, true, openMs = 600, waitedMs = 0))
+        val activity = java.io.File("src/main/java/com/aayoutube/app/MainActivity.kt").readText()
+        // The car can take the page while the window opens, and while it is open.
+        assertTrue(activity.substringAfter("override fun onPictureInPictureModeChanged(").substringBefore("return").contains("closeForCar()"))
+        assertTrue(activity.substringAfter("fun carCameOrWent() {").substringBefore("previewPip").contains("closeForCar()"))
+        assertTrue("the app stays open", activity.contains("moveTaskToBack(true)"))
+    }
+
     @Test fun tinyMiniAndAlreadyShrunkenPipRectsAreRejected() {
         assertFalse(StandardPipPolicy.isValidSource(224, 126, 1f))
         assertFalse(StandardPipPolicy.isValidSource(440, 248, 2f))

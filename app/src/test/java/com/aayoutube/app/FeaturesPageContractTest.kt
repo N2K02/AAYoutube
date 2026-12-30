@@ -33,7 +33,7 @@ class FeaturesPageContractTest {
         assertTrue(features.contains("putInt(\"topMenuTimeoutSeconds\""))
         assertTrue(screen.contains("Video controls auto-hide"))
         assertTrue(screen.contains("TopMenuPolicy.options"))
-        assertTrue(screen.contains("LaunchedEffect(snap.playing, flags.autoPip, playerMode, tab, inPip)"))
+        assertTrue(screen.contains("LaunchedEffect(snap.playing, flags.autoPip, playerMode, tab, inPip, projectedToCar, audioRetained)"))
         assertTrue(web.contains("w.settings.textZoom = if (webDisplayId != Display.DEFAULT_DISPLAY) 100 else f.pageZoom"))
         val browse = source("app/src/main/java/com/aayoutube/app/BrowseHost.kt")
         assertTrue(browse.contains("w.settings.textZoom = if (browseDisplayId != android.view.Display.DEFAULT_DISPLAY) 100 else f.pageZoom"))

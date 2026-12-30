@@ -294,7 +294,10 @@ class PlaybackService : MediaBrowserServiceCompat() {
         else if (!snapshot.playing && !recoveringPlayback && !quitRequested && !carAttached) stopSelf()
     }
     private fun stopLater() { handler.postDelayed(idleStop, 900_000L) }
-    private val carMute = CarMute()
+    private val carPrefs by lazy { getSharedPreferences("aay_car", MODE_PRIVATE) }
+    private val carMute by lazy {
+        CarMute(carPrefs.getBoolean("muteSendsPlay", false)) { carPrefs.edit().putBoolean("muteSendsPlay", true).apply() }
+    }
     private fun mutedInCar(): Boolean = carMute.waits(android.os.SystemClock.elapsedRealtime()) && WebHost.inCar()
     /** As AABrowser's ForegroundService: foreground for as long as the car screen exists. */
     private var carAttached = false
@@ -667,7 +670,8 @@ class PlaybackService : MediaBrowserServiceCompat() {
                 }
                 override fun onMediaButtonEvent(mediaButtonEvent: Intent?): Boolean {
                     PlaybackRequests.key(mediaButtonEvent)?.let {
-                        asked(it)
+                        val caller = asked(it)
+                        if (it == "Key play" && caller == PlaybackRequests.ANDROID_AUTO) carMute.playKey()
                         if (it == "Key pause") carMute.key(android.os.SystemClock.elapsedRealtime())
                     }
                     return super.onMediaButtonEvent(mediaButtonEvent)
@@ -689,6 +693,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
                 }
                 override fun onPlay() {
                     asked("Play")
+                    carMute.played()
                     val target = MediaResumeTarget.select(snapshot, Library.last)
                     if (snapshot.id.isBlank() && target != null) {
                         send(Msg.OPEN, Bundle().apply {
