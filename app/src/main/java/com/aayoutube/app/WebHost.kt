@@ -1273,6 +1273,13 @@ object WebHost {
         if (!carShown && !carAudioRetained.value) webVersion.update { it + 1 }
     }
 
+    /** The car's Video icon was pressed: its window opens in a moment, and the better picture can load until then. */
+    fun expectCarVideo() {
+        if (carShown || !carAudioRetained.value || !playbackWanted) return
+        AppLog.add("CAR", "Video called for: the picture is prepared")
+        js("window.__aay&&window.__aay.expectLook&&window.__aay.expectLook()")
+    }
+
     /** The screen is leaving the foreground (or came back): page pauses are ignored until it returns. */
     fun setHold(on: Boolean) {
         noteVisibilityChange()

@@ -432,6 +432,31 @@ def look_at_return():
     time.sleep(8)
 
 
+def look_from_music():
+    """Music mode of Android Auto, as far as an emulator has it: the page is told what the car would tell it, and that
+    the Video icon was pressed. The app's window follows, like the car's, a moment later."""
+    home()
+    time.sleep(8)
+    standin.Handler.orders.append("__aay.audioMode(true, false); __aay.songMode(true)")
+    time.sleep(40)
+
+    def press():
+        standin.Handler.orders.append("__aay.expectLook()")
+        time.sleep(0.6)
+        back_to_app()
+    usual, gone = filmed("Music to Video", press)
+    time.sleep(8)
+    said = re.findall(r"the new picture shows ([0-9.]+) s after", shell("logcat -d -s AAYouTube-JS", check=False))
+    print(f"  the new pictures came after {said} s", flush=True)
+    if not said or float(said[-1]) > LOOK_S:
+        MISSED.append(f"Music to Video: the picture came after {said[-1:] or 'no'} s, not {LOOK_S}")
+    if usual < 40 or gone > 1:
+        MISSED.append(f"Music to Video: the picture is missing for {gone * 100} ms")
+
+
+LOOK_S = 3.5  # from the press to the new stream's picture, on the emulator
+
+
 def look_at_car():
     """The same in the car: Music there closes the app's window, Video opens it again."""
     swiped_away()
@@ -570,7 +595,7 @@ GROUPS = {
     "song": [nothing, song_mode_home, song_mode_return, song_mode_screen_off, return_unlocked, song_mode_quick, song_mode_pause,
              song_mode_screen_off, song_mode_next, return_unlocked],
     "floating": [nothing, floating, floating_screen_off, floating_back],
-    "look": [nothing, song_mode_home, look_at_return, to_the_other_screen, look_at_car],
+    "look": [nothing, song_mode_home, look_at_return, look_from_music, to_the_other_screen, look_at_car],
 }
 # The unseen video is decoded no more by the end of these.
 STOPS = [song_mode_screen_off, screen_off, unseen_screen_off, next_with_screen_off]
@@ -870,7 +895,7 @@ def use(label, apk):
         if name in ("ends", "car"):
             result.update((ends if name == "ends" else car)(label))
             continue
-        begin(autoPip=name in ("floating", "fast"))
+        begin("&orders=1" if name == "look" else "", autoPip=name in ("floating", "fast"))
         for step in steps:
             shell(f"log -t CHECK 'step {step.__name__}'")
             recording = Recording()

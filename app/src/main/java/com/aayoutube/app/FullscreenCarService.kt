@@ -39,8 +39,10 @@ import androidx.lifecycle.LifecycleOwner
 class FullscreenCarService : CarAppService() {
 
     override fun onCreateSession(): Session = object : Session() {
-        override fun onCreateScreen(intent: Intent): Screen =
-            YouTubeSurfaceScreen(carContext)
+        override fun onCreateScreen(intent: Intent): Screen {
+            WebHost.expectCarVideo()
+            return YouTubeSurfaceScreen(carContext)
+        }
     }
 
     override fun createHostValidator(): HostValidator =

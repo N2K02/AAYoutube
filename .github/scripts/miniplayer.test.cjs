@@ -160,7 +160,7 @@ function playerPage(options = {}) {
     window, document, location,
     navigator, localStorage,
     history: { pushState() {}, replaceState() {} },
-    Document: Doc, HTMLMediaElement: Media, MediaSession: class {},
+    Document: Doc, HTMLMediaElement: Media, MediaSession: class {}, Image: options.Image,
     MutationObserver: class {
       constructor() { this.active = false; observers.push(this); }
       observe(target) { this.active = true; this.target = target; }
@@ -4112,4 +4112,57 @@ test('one move back to the video asks for one quality, whatever the new stream h
     assert.equal(reloads.length, 1, `${preferredQuality}, ${level}, ${known}, ${back}: ${JSON.stringify(p.qualityCalls)}`);
     assert.equal(reloads[0][0], !known ? 'medium' : preferredQuality === 'auto' ? 'large' : preferredQuality);
   }
+});
+
+/** Music mode in the car: no window shows the page, the sound goes on. */
+function carMusic(preferredQuality, images) {
+  const cover = fakeCover(), cares = [], starts = [], start = cover.start;
+  cover.standby = (player, wanted) => cares.push(wanted);
+  cover.start = function (...a) { const why = start.apply(this, a); if (!why) starts.push(a[6]); return why; };
+  const { p } = songPage({ cover, cfg: { preferredQuality }, Image: class {
+    set src(url) { images.push(url); this.naturalWidth = /hq720/.test(url) ? 1280 : 480; this.naturalHeight = 720; this.onload(); } } });
+  const now = likeYouTube(p);
+  p.window.innerWidth = 1280; p.window.innerHeight = 613;
+  p.window.__aay.car(true); pass(p, 4);
+  p.window.__aay.audioMode(true, false); p.window.__aay.car(false); p.window.__aay.setBg(true); pass(p, 4);
+  p.window.__aay.songMode(true); cover.end(); p.flush(); pass(p, 20);
+  assert.equal(now(), 'tiny');
+  p.qualityCalls.length = 0; starts.length = 0;
+  return { p, cover, cares, starts, now };
+}
+
+test('music mode in the car: a copy of the sound waits, and the picture is asked for as the Video icon is pressed', () => {
+  for (const preferredQuality of ['auto', 'hd720', 'hd1080']) {
+    const images = [], { p, cover, cares, starts, now } = carMusic(preferredQuality, images);
+    assert.ok(cares.length > 0 && cares.at(-1)(), 'a copy waits');
+    assert.equal(images.length, 1, 'one still picture for one video');
+    p.window.__aay.expectLook();
+    assert.deepEqual(p.qualityCalls, [preferredQuality === 'hd1080' ? ['hd1080', 'hd1080'] : ['hd720', 'hd720']], 'before the window is there');
+    assert.ok(starts[0].image && starts[0].since > 0);
+    assert.equal(cares.at(-1)(), false, 'none is needed any more');
+    p.advance(900);
+    p.window.__aay.audioMode(false, false); p.window.__aay.car(true); p.window.__aay.setBg(false); p.window.__aay.songMode(false);
+    cover.end(); p.flush(); pass(p, 12);
+    assert.equal(starts.length, 1, 'one change');
+    assert.equal(now(), preferredQuality === 'hd1080' ? 'hd1080' : 'hd720');
+  }
+});
+
+test('the car window that was called for never opens: small again', () => {
+  const { p, cover, now } = carMusic('hd720', []);
+  p.window.__aay.expectLook(); cover.end(); p.flush();
+  assert.equal(now(), 'hd720');
+  pass(p, 40); cover.busy && cover.end(); p.flush();
+  assert.equal(now(), 'tiny');
+});
+
+test('a video in the list of its formats counts, however few sizes the player names while it loads', () => {
+  const { p } = songPage({ cfg: { preferredQuality: 'hd720' } });
+  p.player.getAvailableQualityLevels = () => ['medium', 'small', 'tiny'];
+  p.player.getPlayerResponse = () => ({ videoDetails: { videoId: p.player.getVideoData ? p.player.getVideoData().video_id : '86p7SP34qSc' },
+    streamingData: { adaptiveFormats: [{ quality: 'hd1080' }, { quality: 'large' }, { quality: 'tiny' }, { quality: 'tiny', mimeType: 'audio/mp4' }] } });
+  p.qualityCalls.length = 0;
+  p.window.__aay.cmd('pause'); p.window.__aay.setBg(true); p.window.__aay.setBg(false);
+  p.window.__aay.config && p.window.__aay.config({ preferredQuality: 'large' });
+  assert.deepEqual(p.qualityCalls.at(-1), ['large', 'large']);
 });

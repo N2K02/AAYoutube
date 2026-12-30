@@ -76,7 +76,7 @@ function page(options = {}) {
   const document = { documentElement: { classList: { add: x => classes.add(x), remove: x => classes.delete(x) } }, createElement: tag => { if (tag === 'canvas') return canvas(); const e = new Media(tag.toUpperCase()); elements.push(e); e.buffered_ = [[0, options.copied === undefined ? 90 : options.copied]]; return e; } };
   vm.runInNewContext(source, { window, document, location: { hostname: 'm.youtube.com' }, HTMLMediaElement: Media, URL, performance: { now: () => clock.t }, Date: { now: () => clock.t },
     console: { log: x => logs.push(x) }, setTimeout: later, setInterval: (fn, ms) => later(fn, ms, ms), clearInterval: clear, clearTimeout: clear,
-    ArrayBuffer, Uint8Array, WeakMap, Map, Object, Math, String, Error }, { filename: 'cover.js' });
+    ArrayBuffer, Uint8Array, WeakMap, WeakSet, Map, Object, Math, String, Error }, { filename: 'cover.js' });
   const video = new Media('VIDEO');
   Object.assign(video, { videoWidth: 256, videoHeight: 144, offsetLeft: 0, offsetTop: 0, offsetWidth: 400, offsetHeight: 225 });
   box_.children.push(video); video.parentNode = box_; video.nextSibling = null;
@@ -200,10 +200,12 @@ test('when a cover may start', () => {
 });
 
 /** Plays, then changes the stream under cover: the player is away for [gone] ms and comes back [late] seconds behind. */
-async function change(p, { gone = 900, late = 0, paused = false, looks = false, film = null } = {}) {
-  const fed = p.feed(MP4, [1, 2, 3]);
-  if (film) p.film(fed.source, film);
-  p.video.paused = false; p.video.currentTime = 40;
+async function change(p, { gone = 900, late = 0, paused = false, looks = false, film = null, fed = false } = {}) {
+  if (!fed) {
+    const { source } = p.feed(MP4, [1, 2, 3]);
+    if (film) p.film(source, film);
+    p.video.paused = false; p.video.currentTime = 40;
+  }
   const seen = { least: 1, levels: [], how: '' };
   const loud = () => { const a = p.audio(); return (p.video.paused || p.video.readyState < 3 ? 0 : p.video.volume_) + (a && !a.paused && p.cover.busy ? a.volume_ : 0); };
   const why = p.cover.start(() => p.video, () => {
@@ -212,7 +214,7 @@ async function change(p, { gone = 900, late = 0, paused = false, looks = false, 
     p.video.src = p.video.currentSrc = 'blob:new';
     p.emit('loadstart', p.video);
     seen.back = p.clock.t + gone; seen.at = at - late;
-  }, (how, heard) => { seen.how = how; seen.heard = heard; }, p.same, null, 0, looks);
+  }, (how, heard) => { seen.how = how; seen.heard = heard; }, p.same, null, 0, looks && { since: 0, image: looks.image || null });
   assert.equal(why, '');
   seen.step = () => {
     if (seen.back && p.clock.t >= seen.back) { seen.back = 0; p.video.currentTime = seen.at; p.video.readyState = 4; }
@@ -554,4 +556,56 @@ test('a small picture is kept, a large one is not, and all copies stay below the
   assert.ok(kept(60, 10) > 370000);
   assert.ok(kept(60, 200) <= 1e6 && kept(60, 200) > 9e5, String(kept(60, 200)));
   assert.equal(kept(1500, 10), 0);
+});
+
+/** The car's music mode: a small stream plays, and a copy waits next to it. */
+async function waiting(p, ms = 9000) {
+  const fed = p.feed(MP4, [1, 2, 3]);
+  Object.assign(p.video, { currentTime: 30, readyState: 4, paused: false });
+  let wanted = true;
+  p.cover.standby(() => p.video, () => wanted);
+  await p.advance(ms);
+  return { fed, stop: () => { wanted = false; } };
+}
+
+test('in the car a copy waits, lined up and unheard: the change begins within a second', async () => {
+  const p = page();
+  await waiting(p);
+  assert.equal(p.cover.lined, true);
+  assert.equal(p.cover.busy, false);
+  const spare = p.audio();
+  assert.ok(spare.volume_ < 0.001 && !spare.paused && Math.abs(spare.currentTime - p.video.currentTime) < 0.03);
+  assert.equal(p.video.volume_, 1, 'the player is heard');
+  let changed = 0; const from = p.clock.t;
+  assert.equal(p.cover.start(() => p.video, () => { changed = p.clock.t - from; }, () => {}), '');
+  await p.advance(1500);
+  assert.ok(changed > 0 && changed <= 900, `${changed} ms`);
+  assert.equal(p.elements.filter(m => m.tagName === 'AUDIO' && !m.paused).length, 1, 'the same copy is heard, no second one');
+});
+
+test('the copy that waits takes the sound that comes later, and goes when the player pauses, jumps or is seen', async () => {
+  for (const end of ['pause', 'seeking', 'emptied', 'unwanted']) {
+    const p = page(), w = await waiting(p);
+    const spare = p.audio(), copy = p.created.at(-1).buffers[0], before = copy.data.length;
+    w.fed.buffer.appendBuffer(new Uint8Array(joined(MP4.segment(4))));
+    await p.advance(1500);
+    assert.ok(p.audio() === spare && copy.data.length > before, 'more to play');
+    if (end === 'unwanted') { w.stop(); await p.advance(1100); } else p.emit(end, p.video);
+    assert.equal(p.cover.lined, false);
+    assert.equal(spare.paused, true, end);
+  }
+});
+
+test('in the car a sharp picture stands in front from the start, and goes with the first pictures of the new stream', async () => {
+  const p = page();
+  await waiting(p);
+  const image = { tagName: 'IMG', naturalWidth: 480, naturalHeight: 360 };
+  const seen = await change(p, { fed: true, looks: { image }, gone: 700, late: 1 });
+  assert.equal(p.box.children.length, 2, 'at once');
+  assert.deepEqual([p.box.children[1].width, p.box.children[1].height], [480, 270], 'without the bars');
+  let gone = 0, back = 0; const t = p.clock.t;
+  await p.advance(9000, () => { seen.step(); if (!gone && p.box.children.length === 1) gone = p.clock.t - t; if (!back && seen.how) back = p.clock.t - t; });
+  assert.equal(seen.how, 'done', p.logs.join('; '));
+  assert.ok(gone > 0 && gone < back, `the picture ${gone}, the sound ${back}`);
+  evenly(seen);
 });

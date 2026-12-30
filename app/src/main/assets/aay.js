@@ -662,7 +662,15 @@
     if (on === A.songModeActive) return;
     A.songModeActive = on;
     console.log('[aay] smart song mode=' + on);
+    if (!on) lookedAt(false);
     songStore();
+    applyPreferredQuality();
+  };
+  /** From the app: the video was called for on the car's screen, which takes a moment to open. */
+  A.expectLook = function () {
+    if (BROWSE || !pageHidden()) return;
+    song.lookUntil = Date.now() + 5000;
+    lookedAt(true);
     applyPreferredQuality();
   };
   A.transit = function (ms) { transitUntil = Math.max(transitUntil, Date.now() + (ms || 1500)); };
@@ -3655,9 +3663,30 @@
   A.songModeActive = startsSmall;
   var song = { since: 0, screenOff: false, stored: startsSmall, key: '', fails: 0, retryAt: 0, retryBackAt: 0, why: '',
     made: startsSmall ? urlId() : '', // the video that song mode made small, until somebody has seen it in its own quality
-    before: '', lifted: '', wish: '', tries: 0, triedAt: 0 };
+    before: '', lifted: '', wish: '', tries: 0, triedAt: 0, lookUntil: 0, lookedAt: 0, image: null, imageId: '' };
+  /** When the picture was called for, for the log and its limit in the emulator check. */
+  function lookedAt(anew) { if (anew || Date.now() - song.lookedAt > 5000) song.lookedAt = Date.now(); }
+  function notLookedAt() { return pageHidden() && Date.now() >= song.lookUntil; }
+  /* In the car's music mode the picture may be called for at any moment, and should be there at once. So a copy of the
+   * sound already runs next to the player, unheard, and the video's own still picture is loaded: it is shown, sharp,
+   * until the new stream has its first picture. */
+  function readyForLook() {
+    var cover = window.__aayCover, id = qualityVideoId();
+    if (!cover || !cover.standby || !carSound() || !A.songModeActive || !id || !isSmall()) return;
+    cover.standby(getVideo, function () { return carSound() && A.songModeActive && isSmall() && !isAd(); });
+    if (song.imageId === id) return;
+    song.imageId = id;
+    song.image = null;
+    var names = ['hq720', 'hqdefault'];
+    (function load() {
+      var image = new Image(), name = names.shift();
+      image.onload = function () { if (song.imageId !== id) return; if (image.naturalWidth > 120) song.image = image; else if (names.length) load(); };
+      image.onerror = function () { if (song.imageId === id && names.length) load(); };
+      image.src = 'https://i.ytimg.com/vi/' + id + '/' + name + '.jpg';
+    })();
+  }
   function songWanted() {
-    if (!songModeOn() || !A.songModeActive || !pageHidden() || isAd()) return false;
+    if (Date.now() < song.lookUntil || !songModeOn() || !A.songModeActive || !pageHidden() || isAd()) return false;
     var v = getVideo();
     return !(v && v.duration === Infinity); // a live stream
   }
@@ -3667,7 +3696,7 @@
    *  Asked what is on now and not how it came: over the small window, the mini player, the car's screen or straight.
    *  Auto alone brings nothing back: YouTube stays at 144p as long as that is allowed (seen on a phone). */
   function pictureOwed(p, id) {
-    if (!p || !id || pageHidden() || songWanted()) return '';
+    if (!p || !id || notLookedAt() || songWanted()) return '';
     // The smallest was asked for last: that is what comes, whatever is still there.
     var asked = isSmall(), now = asked ? 0 : qualityHeight[qualityNow(p)] || 0, auto = savedQuality() === 'auto', made = song.made === id;
     if (now > SONG_MOST_H) { if (made) song.made = ''; return ''; }
@@ -3687,6 +3716,7 @@
     var hidden = pageHidden();
     if (hidden === !!song.since) return;
     song.since = hidden ? Date.now() : 0;
+    if (!hidden) lookedAt(false);
     if (!hidden && song.stored && !song.made) song.made = qualityVideoId(); // it began small, and was asked nothing yet
     songStore();
     if (!hidden) applyPreferredQuality();
@@ -3763,7 +3793,8 @@
         applyPreferredQuality();
       }, 3000);
       later(function () { applyPreferredQuality(); }, 300); // somebody may have looked meanwhile
-    }, function () { return qualityVideoId() === id && !isAd(); }, null, small ? 0 : SONG_BACK_S, !small);
+    }, function () { return qualityVideoId() === id && !isAd(); }, null, small ? 0 : SONG_BACK_S,
+      small ? null : { since: song.lookedAt, image: (A.isCar || carSound()) && song.imageId === id ? song.image : null });
     if (!why || why !== song.why) console.log('[aay] smart song mode ' + (small ? 'begins' : 'ends') + ': ' + (why || actual + ' to ' + chosen));
     song.why = why;
     return !why;
@@ -3953,11 +3984,19 @@
   /* A video may not offer the saved tier (e.g. 4K saved, video only has 1080p).
    * Use the best tier at or below it, else the lowest above it. The saved
    * preference itself is unchanged, so the next 4K video gets 4K again. */
-  var offers = { id: '', levels: [] }; // while a stream loads YouTube may name fewer
+  // While a stream loads YouTube may name fewer, and in a second one more: that made two changes of one (seen in a car).
+  var offers = { id: '', levels: [] };
+  function inResponse(p, id) {
+    try {
+      var r = p.getPlayerResponse();
+      return r.videoDetails.videoId !== id ? [] : r.streamingData.adaptiveFormats.map(function (f) { return f.quality; });
+    } catch (e) { return []; }
+  }
   function availableQuality(p, want) {
     if (want === 'auto') return want;
     var levels = [], id = qualityVideoId();
     try { if (typeof p.getAvailableQualityLevels === 'function') levels = p.getAvailableQualityLevels() || []; } catch (e) {}
+    if (levels.length && levels.indexOf(want) < 0) levels = levels.concat(inResponse(p, id));
     levels = levels.filter(function (q) { return qualityOrder.indexOf(q) >= 0; });
     if (offers.id !== id) offers = { id: id, levels: [] };
     levels.forEach(function (q) { if (offers.levels.indexOf(q) < 0) offers.levels.push(q); });
@@ -4003,6 +4042,7 @@
     // Preserve the already buffered stream while the renderer is detached. Only a video that was
     // asked nothing yet gets the limit of Auto, as it loads.
     var small = songWanted(), qualityId = qualityVideoId(), owed = pictureOwed(p, qualityId);
+    if (small) readyForLook();
     if (carSound() && !small && !owed && (savedQuality() !== 'auto' || qualityApply.last.indexOf(qualityVideoId() + ':') === 0)) return;
     var chosen = owed || availableQuality(p, desiredQuality());
     // Each video uses its highest available tier at or below the saved
