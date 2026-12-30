@@ -623,3 +623,14 @@ test('the new stream loads where the sound will be, not where the player left of
   assert.equal(seen.how, 'done', p.logs.join('; '));
   assert.match(p.logs.join('; '), /0 jumps/);
 });
+
+test('in the car, if the new stream takes long, the small picture moves on instead of the one that stands still', async () => {
+  const p = page();
+  const { fed } = await waiting(p);
+  p.film(fed.source, 60);
+  const seen = await change(p, { fed: true, looks: { image: { tagName: 'IMG', naturalWidth: 1280, naturalHeight: 720 } }, gone: 9000 });
+  await p.advance(5500, seen.step);
+  assert.equal(p.drawn.filter(d => d[1] === 'copy').length, 0);
+  await p.advance(2500, seen.step);
+  assert.ok(p.drawn.filter(d => d[1] === 'copy').length > 10);
+});

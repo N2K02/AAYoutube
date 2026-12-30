@@ -3760,6 +3760,7 @@
       song.made = id;
       return true;
     }
+    if (!small) lookedAt(false);
     var transitionStart = Date.now();
     var why = cover.start(getVideo, function () { applyPreferredQuality(true); }, function (how, heard) {
       var transitionMs = Date.now() - transitionStart;
