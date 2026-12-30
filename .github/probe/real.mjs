@@ -8,7 +8,7 @@ const g = await (await b.newContext({ ...pixel, locale: 'en-US' })).newPage(), t
 g.on('console', m => /^\[aay\]/.test(m.text()) && console.log(at(), m.text()));
 await g.addInitScript(() => { window.__AAY_CFG = { backgroundPlay: true, blockAds: false, sponsorBlock: false, returnDislike: false, preferredQuality: 'hd720', autoContinue: true };
   window.AAYNative = { state() {}, perf() {}, account() {} };
-  window.workers = 0; const W = window.Worker; if (W) window.Worker = class extends W { constructor(...a) { super(...a); window.workers++; } }; });
+  window.workers = 0; const add = MediaSource.prototype.addSourceBuffer; MediaSource.prototype.addSourceBuffer = function (t) { window.audioType = (window.audioType || '') + '|' + t; return add.apply(this, arguments); }; const W = window.Worker; if (W) window.Worker = class extends W { constructor(...a) { super(...a); window.workers++; } }; });
 await g.addInitScript({ path: 'app/src/main/assets/cover.js' }); await g.addInitScript({ path: 'app/src/main/assets/aay.js' });
 const rec = spawn('parec', ['-d', 'real.monitor', '--format=s16le', '--rate=48000', '--channels=1', '--latency-msec=20']), out = fs.createWriteStream('real.raw'); rec.stdout.pipe(out); const began = Date.now();
 await g.goto('https://m.youtube.com/watch?v=dQw4w9WgXcQ');
@@ -16,7 +16,7 @@ const look = () => g.evaluate(() => { const v = document.querySelector('video'),
   let status = ''; try { const r = p.getPlayerResponse(); status = r.playabilityStatus.status + ' ' + (r.playabilityStatus.reason || ''); } catch (e) { status = String(e.message); }
   let levels = ''; try { levels = p.getAvailableQualityLevels().join(','); } catch (e) {}
   return { status, src: v && v.currentSrc.slice(0, 30), at: v && +v.currentTime.toFixed(2), paused: v && v.paused, ahead: v && v.buffered.length ? +(v.buffered.end(v.buffered.length - 1) - v.currentTime).toFixed(1) : 0, size: v && v.videoWidth + 'x' + v.videoHeight,
-    codecs: s.codecs, volume: s.volume, quality: p && p.getPlaybackQuality && p.getPlaybackQuality(), levels, ad: !!document.querySelector('.ad-showing'), cover: v && window.__aayCover.ready(v), workers: window.workers }; });
+    kbps: v && window.__aayCover.soundRate(v), type: window.audioType, quality: p && p.getPlaybackQuality && p.getPlaybackQuality(), levels, ad: !!document.querySelector('.ad-showing'), cover: v && window.__aayCover.ready(v), workers: window.workers }; });
 await g.waitForTimeout(8000); let s = await look(); console.log(at(), JSON.stringify(s));
 if (s.paused && /^OK/.test(s.status)) { await g.evaluate(() => document.getElementById('movie_player').playVideo && document.getElementById('movie_player').playVideo()); }
 await g.waitForTimeout(12000); s = await look(); console.log(at(), JSON.stringify(s));

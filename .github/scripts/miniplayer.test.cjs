@@ -3553,7 +3553,8 @@ test('after an end the app goes on only when YouTube should have and did not', (
 /* ---------- Song mode ---------- */
 // cover.js for these tests: says whether it can start, and lets the test end the change.
 function fakeCover(why = '') {
-  const cover = { busy: false, why, starts: 0, stops: [], at: null,
+  const cover = { busy: false, why, starts: 0, stops: [], at: null, rate: 129,
+    soundRate() { return this.rate; },
     ready() { return this.busy ? 'busy' : this.why; },
     start(player, change, done, same, wait) {
       if (this.busy || this.why) return this.why || 'busy';
@@ -3731,15 +3732,21 @@ test('song mode: a copy that was not ready is tried again only later', () => {
 
 test('song mode: if the small picture brings a poorer sound, the next size is taken, for good', () => {
   const { p, cover } = songPage();
-  let sound = 'opus (251)';
-  p.player.getStatsForNerds = () => ({ codecs: 'vp09 (247) / ' + sound });
   leave(p, 21000);
   assert.equal(cover.starts, 1);
-  p.player.setCurrentQuality('tiny'); sound = 'opus (250)';
+  p.player.setCurrentQuality('tiny'); cover.rate = 61;
   cover.end(); p.flush();
   assert.equal(cover.starts, 2);
   assert.deepEqual(p.qualityCalls.at(-1), ['small', 'small']);
   assert.equal(p.qualityStorage.get('aay-song-tier'), '1');
+  for (const [before, now] of [[129, 126], [61, 60], [0, 61], [129, 0]]) {
+    const q = songPage();
+    q.cover.rate = before;
+    leave(q.p, 21000);
+    q.p.player.setCurrentQuality('tiny'); q.cover.rate = now;
+    q.cover.end(); q.p.flush();
+    assert.equal(q.cover.starts, 1, `${before} to ${now} is no loss`);
+  }
 });
 
 test('song mode: while the copy is heard, the app is told that it plays and where', () => {

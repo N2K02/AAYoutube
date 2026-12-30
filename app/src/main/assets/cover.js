@@ -105,6 +105,7 @@
   function Tape(type) {
     this.units = [];
     this.bytes = 0;
+    this.fed = 0;      // every byte that came
     this.offset = 0;
     this.retype(type);
   }
@@ -122,6 +123,7 @@
   };
   Tape.prototype.push = function (data, offset) {
     if (offset !== this.offset) this.offset = offset;
+    this.fed += data.length;
     this.splitter.push(data);
   };
   /** The newest pieces that one sound track can play, in the order they came. */
@@ -152,6 +154,7 @@
         if (!/^audio\//i.test(type)) return;
         var tape = new Tape(String(type));
         tape.source = source;
+        tape.buffer = buffer;
         tapes.set(buffer, tape);
         bySrc.set(urls.get(source), tape);
         source.addEventListener('sourceclose', function () { forget(source); });
@@ -268,6 +271,14 @@
   }
   function log(text) { console.log('[aay] sound cover: ' + text); }
   function tapeOf(v) { return v && (bySrc.get(v.currentSrc) || bySrc.get(v.src)); }
+
+  /** The sound's kbit/s as it was loaded: it tells a good sound from a small one. 0: unknown. */
+  function soundRate(v) {
+    var tape = tapeOf(v), seconds = 0;
+    if (!tape || !tape.fed) return 0;
+    try { for (var i = 0; i < tape.buffer.buffered.length; i++) seconds += tape.buffer.buffered.end(i) - tape.buffer.buffered.start(i); } catch (e) { return 0; }
+    return seconds < 5 ? 0 : Math.round(tape.fed * 8 / seconds / 1000);
+  }
 
   function drop(why, how) {
     var was = c;
@@ -429,6 +440,7 @@
     },
     /** Where the sound is that is heard, in seconds, while the player loads; null otherwise. */
     heardAt: function () { return c && c.phase === 'covering' && !c.audio.paused ? c.audio.currentTime : null; },
+    soundRate: soundRate,
     get busy() { return !!c; },
     /** For tests. */
     Splitter: Splitter, Tape: Tape, Meeting: Meeting

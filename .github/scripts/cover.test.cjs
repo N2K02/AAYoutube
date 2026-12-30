@@ -318,3 +318,13 @@ test('an interruption of the same stream is covered for as long as it lasts', as
   assert.ok(least >= 0.99);
   assert.ok(Math.abs(p.video.currentTime - 50.18) < 0.03, String(p.video.currentTime));
 });
+
+test('the rate of the sound comes from what was loaded', () => {
+  const p = page();
+  assert.equal(p.cover.soundRate(p.video), 0);
+  const { source, all } = p.feed(MP4, Array(200).fill(1));
+  source.range = [0, 10];
+  assert.equal(p.cover.soundRate(p.video), Math.round(all.length * 8 / 10 / 1000));
+  source.range = [0, 3];
+  assert.equal(p.cover.soundRate(p.video), 0, 'too little to tell');
+});

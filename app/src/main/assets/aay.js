@@ -3538,12 +3538,8 @@
     if (isLight() || !v || v.paused || v.duration - v.currentTime < LIGHT_LEAST_S || Date.now() < light.retryAt) return false;
     return Date.now() - light.since < LIGHT_SCREEN_OFF_MS + 20000 && /^(|little loaded)$/.test(cover.ready(v));
   }
-  function soundFormat() {
-    var p = ytPlayer();
-    try { return (String(p.getStatsForNerds().codecs || '').split('/')[1] || '').trim(); } catch (e) { return ''; }
-  }
-  // YouTube's small sounds: AAC and Opus below 100 kbit/s.
-  function lowSound(format) { return /\((139|249|250|599|600)\)/.test(format); }
+  // YouTube has the same sound at about 130 and at 48 to 70 kbit/s.
+  function poorer(before, now) { return before > 0 && now > 0 && now < before * 0.75; }
   /** Answers whether the change is made or on its way; false: not now, it waits like every other change. */
   function changeCovered(key, chosen) {
     var cover = window.__aayCover, v = getVideo(), p = ytPlayer(), id = qualityVideoId(), small = lightWanted();
@@ -3551,7 +3547,7 @@
     if (cover.busy) return true;
     if (Date.now() < light.retryAt) return false;
     if (small && !(v.duration - v.currentTime >= LIGHT_LEAST_S)) return false;
-    var actual = '', sound = soundFormat();
+    var actual = '', sound = cover.soundRate(v);
     try { actual = p.getPlaybackQuality(); } catch (e) {}
     if (small && !isLight() && qualityHeight[actual] <= qualityHeight[chosen]) {
       qualityApply.player = p;
@@ -3563,16 +3559,16 @@
       if (how === 'loading') light.retryAt = Date.now() + LIGHT_RETRY_MS;
       schedReport(0);
       if (small && how === 'done') later(function () {
-        var now = soundFormat();
-        console.log('[aay] song mode: ' + (actual || '?') + ' to ' + chosen + ', sound ' + (sound || '?') + ' to ' + (now || '?'));
+        var now = cover.soundRate(getVideo());
+        console.log('[aay] song mode: ' + (actual || '?') + ' to ' + chosen + ', sound ' + (sound || '?') + ' to ' + (now || '?') + ' kbit/s');
         // The picture may go, the sound may not: take the next size, which comes with the better sound.
-        if (id !== qualityVideoId() || !lowSound(now) || lowSound(sound) || !sound || lightFloor >= LIGHT_TIERS.length - 1) return;
+        if (id !== qualityVideoId() || !poorer(sound, now) || lightFloor >= LIGHT_TIERS.length - 1) return;
         lightFloor++;
         try { localStorage.setItem('aay-song-tier', String(lightFloor)); } catch (e) {}
         light.stored = null;
         lightStore();
         applyPreferredQuality();
-      }, 1500);
+      }, 3000);
       later(applyPreferredQuality, 300); // somebody may have looked meanwhile
     }, function () { return qualityVideoId() === id && !isAd(); });
     if (why !== light.why) console.log('[aay] song mode ' + (small ? 'begins' : 'ends') + ': ' + (why || actual + ' to ' + chosen));
