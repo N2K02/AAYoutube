@@ -100,6 +100,7 @@ class UnseenVideoPolicyTest {
 
     @Test fun aNewStreamHasTimeToLoadAndTheDecoderTimeToStop() {
         assertTrue(UnseenVideoPolicy.RELOAD_POLL_MS * UnseenVideoPolicy.RELOAD_POLLS >= 15_000L)
+        assertTrue("the copy of the sound has nine seconds to be ready", UnseenVideoPolicy.COVER_POLL_MS * UnseenVideoPolicy.COVER_POLLS > 9_000L)
         assertTrue(UnseenVideoPolicy.PROOF_MS + UnseenVideoPolicy.DECODER_STOP_MS > 10_000L)
     }
 }

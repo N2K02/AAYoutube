@@ -1,23 +1,25 @@
 package com.aayoutube.app
 
-import android.os.Handler
-import android.os.SystemClock
-
 /**
  * Stateful controller that uses [SmartSongPolicy] to decide when to enter/exit
- * "song mode" (audio-only with minimal video bandwidth).
+ * "song mode" (the same video and sound, with minimal video bandwidth).
  *
  * Lives in the web process alongside [WebHost]. Receives signal changes and
- * schedules delayed transitions via a [Handler].
+ * schedules delayed transitions.
  *
  * Song mode is layered on top of the existing audioMode system:
- * - It tells JS to set quality to 'tiny' (144p) so video bandwidth drops to near zero
+ * - It tells JS to set quality to 'tiny' (144p) so video bandwidth drops to near zero. The page carries
+ *   the sound over the new stream (cover.js), or waits for the next video if it can't
  * - It cooperates with [UnseenVideo] and bgSaver, not replacing them
  *
  * Thread safety: all public methods must be called on the main thread.
  */
 internal class SmartSongController(
-    private val handler: Handler,
+    private val later: (Runnable, Long) -> Unit,
+    private val cancel: (Runnable) -> Unit,
+    private val now: () -> Long,
+    private val features: () -> FeatureFlags,
+    private val hot: () -> Boolean,
     private val onSongMode: (Boolean) -> Unit,
 ) {
     /** Whether song mode is currently active. */
@@ -30,6 +32,9 @@ internal class SmartSongController(
     /** When the user last left (screen off or backgrounded), for return-time learning. */
     private var leftAt: Long = 0L
 
+    /** When a scheduled entry is due; 0 without one. */
+    private var dueAt: Long = 0L
+
     /** Current playback metadata for content detection. */
     private var currentTitle: String? = null
     private var currentChannel: String? = null
@@ -39,56 +44,44 @@ internal class SmartSongController(
 
     /**
      * Called whenever a signal that the policy cares about changes:
-     * screen on/off, app visibility, PiP, car mode.
+     * screen on/off, app visibility, PiP, car mode, and often without any change.
      */
     fun onSignalsChanged(
         screenOn: Boolean,
         appVisible: Boolean,
         inPip: Boolean,
         inCar: Boolean,
+        carMusic: Boolean,
     ) {
-        val f = Features.current
-        val isMusicContent = SmartSongPolicy.isMusicContent(currentTitle, currentChannel, currentDurationMs)
-
-        val signals = SmartSongPolicy.Signals(
+        val f = features()
+        val decision = SmartSongPolicy.evaluate(SmartSongPolicy.Signals(
             screenOn = screenOn,
             appVisible = appVisible,
             inPip = inPip,
             inCar = inCar,
             backgroundPlayEnabled = f.backgroundPlay,
             smartSongModeEnabled = f.smartSongMode,
-            isMusicContent = isMusicContent,
-            thermalElevated = PerformanceMonitor.level.value.ordinal >= 1,
+            isMusicContent = SmartSongPolicy.isMusicContent(currentTitle, currentChannel, currentDurationMs),
+            thermalElevated = hot(),
             averageReturnMs = returnAvgMs,
-        )
-
-        val decision = SmartSongPolicy.evaluate(signals)
-
+            carMusic = carMusic,
+        ))
         if (!decision.shouldEnterSongMode) {
-            // Cancel any pending entry
-            handler.removeCallbacks(enterRunnable)
-            if (active) {
-                exitSongMode()
-                // Learn return time
-                if (leftAt > 0) {
-                    val elapsed = SystemClock.elapsedRealtime() - leftAt
-                    returnAvgMs = SmartSongPolicy.updateReturnAverage(returnAvgMs, elapsed)
-                    leftAt = 0
-                }
-            }
+            cancelEntry()
+            // Also a return before song mode began: those are the quick ones.
+            if (leftAt > 0L) returnAvgMs = SmartSongPolicy.updateReturnAverage(returnAvgMs, now() - leftAt)
+            leftAt = 0L
+            exitSongMode()
             return
         }
-
-        // Should enter: schedule if not already active
-        if (!active) {
-            handler.removeCallbacks(enterRunnable)
-            if (leftAt == 0L) leftAt = SystemClock.elapsedRealtime()
-            if (decision.delayMs <= 0) {
-                enterSongMode()
-            } else {
-                handler.postDelayed(enterRunnable, decision.delayMs)
-            }
-        }
+        if (leftAt == 0L) leftAt = now()
+        if (active) return
+        // The wait goes on from when it began. It only gets shorter, for example when the screen goes off too.
+        val due = now() + decision.delayMs
+        if (dueAt in 1L..due) return
+        cancelEntry()
+        dueAt = due
+        later(enterRunnable, decision.delayMs)
     }
 
     /** Update content metadata (from playback state). */
@@ -98,16 +91,16 @@ internal class SmartSongController(
         currentDurationMs = durationMs
     }
 
-    /** Cancel everything — called when WebHost is cleaning up. */
-    fun destroy() {
-        handler.removeCallbacks(enterRunnable)
-        active = false
+    private fun cancelEntry() {
+        if (dueAt > 0L) cancel(enterRunnable)
+        dueAt = 0L
     }
 
     private fun enterSongMode() {
+        dueAt = 0L
         if (active) return
         active = true
-        AppLog.add("SONG", "Smart Song Mode: entering (title=$currentTitle)")
+        AppLog.add("SONG", "Smart Song Mode: entering")
         onSongMode(true)
     }
 

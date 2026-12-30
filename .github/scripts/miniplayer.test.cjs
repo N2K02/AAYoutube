@@ -122,6 +122,8 @@ function playerPage(options = {}) {
     __AAY_BROWSE: !!options.browse,
     __AAY_CAR: !!options.car,
     __AAY_AUDIO_ONLY: !!options.carSound,
+    __AAY_SONG_MODE: !!options.songMode,
+    __aayCover: options.cover || undefined,
     ytcfg: options.signedIn === undefined ? null : {
       get(name) { return name === 'LOGGED_IN' ? options.signedIn : undefined; },
     },
@@ -739,8 +741,8 @@ function hideForSaver(p, ms = 61000, screenOff = false) {
 }
 const SAVED = ['medium', 'medium'], FULL = ['hd720', 'hd720'];
 
-test('mobile data: a video that starts unseen comes smaller, and keeps its stream on return', () => {
-  const p = playerPage({ quality: true });
+test('without Smart Song Mode, mobile data: a video that starts unseen comes smaller, and keeps its stream on return', () => {
+  const p = playerPage({ quality: true, cfg: { smartSongMode: false } });
   p.flush();
   hideForSaver(p, 5000);
   nextVideo(p);
@@ -758,9 +760,9 @@ test('mobile data: a video that starts unseen comes smaller, and keeps its strea
   assert.deepEqual(p.qualityCalls.at(-1), FULL);
 });
 
-test('mobile data: after 20 s with the screen off or a hot phone, never on Wi-Fi, live, in a small window or the car', () => {
+test('without Smart Song Mode, mobile data: after 20 s with the screen off or a hot phone, never on Wi-Fi, live, in a small window or the car', () => {
   const after = (set, ms, screenOff) => {
-    const p = playerPage({ quality: true });
+    const p = playerPage({ quality: true, cfg: { smartSongMode: false } });
     p.flush();
     hideForSaver(p, ms, screenOff);
     set(p);
@@ -1745,8 +1747,8 @@ test('Auto ends in the car at what its screen can show, and nowhere else', () =>
   assert.deepEqual(phone.qualityCalls.at(-1), ['tiny', 'highres']);
 });
 
-test('each song in the car\'s music mode is limited once as it loads, and never loaded again for it', () => {
-  const p = playerPage({ quality: true, carSound: true, cfg: { preferredQuality: 'auto' } });
+test('without Smart Song Mode, each song in the car\'s music mode is limited once as it loads, and never loaded again for it', () => {
+  const p = playerPage({ quality: true, carSound: true, cfg: { preferredQuality: 'auto', smartSongMode: false } });
   p.window.innerWidth = 1280; p.window.innerHeight = 613;
   p.video.trigger('loadedmetadata');
   p.flush();
@@ -3568,4 +3570,233 @@ test('Next fades the old song out before it goes, and the next one is as loud as
   p.window.__aay.cmd('pause');
   p.window.__aay.hush();
   assert.equal(p.video.volume, 0.8, 'nothing to fade in a paused video');
+});
+
+/* ---------- Smart Song Mode ---------- */
+// cover.js for these tests: says whether it can start, and lets the test end the change.
+function fakeCover(why = '') {
+  const cover = { busy: false, why, starts: 0, stops: [], at: null, rate: 129,
+    soundRate() { return this.rate; },
+    ready() { return this.busy ? 'busy' : this.why; },
+    start(player, change, done, same, wait) {
+      if (this.busy || this.why) return this.why || 'busy';
+      this.busy = true; this.starts++; this.done = done; this.same = same; this.wait = wait;
+      if (this.slow) this.go = change; else change();
+      return '';
+    },
+    end(how = 'done') { this.busy = false; this.at = null; this.done(how); },
+    stop(reason, stay) { this.stops.push([reason, !!stay]); this.end('stopped'); },
+    heardAt() { return this.at; } };
+  return cover;
+}
+const TINY = ['tiny', 'tiny'];
+// The app says when: a few seconds after the page is unseen, and at once when it is seen again.
+function leave(p, screenOff = false, ms = 4000) {
+  p.window.__aay.setBg(true, screenOff);
+  p.window.__aay.audioMode(false, true);
+  p.advance(ms);
+  p.window.__aay.songMode(true);
+}
+function comeBack(p) {
+  p.window.__aay.setBg(false);
+  p.window.__aay.audioMode(false, false);
+  p.window.__aay.songMode(false);
+}
+function songPage(options = {}) {
+  const cover = options.cover === undefined ? fakeCover() : options.cover;
+  const p = playerPage({ quality: true, currentQuality: 'hd720', ...options, cover });
+  p.flush();
+  p.emitWindow('loadstart', { target: p.video });
+  p.emitWindow('playing', { target: p.video });
+  p.advance(5000);
+  return { p, cover };
+}
+
+test('Smart Song Mode: the playing video gets the smallest picture under cover, and its own when somebody looks', () => {
+  const { p, cover } = songPage();
+  leave(p);
+  assert.equal(cover.starts, 1);
+  assert.deepEqual(p.qualityCalls.at(-1), TINY);
+  p.window.__aay.applyQuality();
+  assert.equal(cover.starts, 1, 'once');
+  p.player.setCurrentQuality('tiny'); cover.end(); p.flush();
+  comeBack(p);
+  assert.equal(cover.starts, 2);
+  assert.deepEqual(p.qualityCalls.at(-1), FULL);
+  p.player.setCurrentQuality('hd720'); cover.end(); p.flush();
+  p.window.__aay.applyQuality();
+  assert.equal(p.qualityCalls.length, 3);
+});
+
+test('Smart Song Mode: with the screen off it begins before the page is hidden from the browser', () => {
+  const { p, cover } = songPage();
+  p.setRealHidden(false);
+  p.window.__aay.setBg(true, true); p.window.__aay.audioMode(false, true); p.advance(2000);
+  assert.equal(p.window.__aay.unseenReady(), 'song mode comes first');
+  p.window.__aay.songMode(true);
+  assert.equal(cover.starts, 1);
+  assert.equal(p.window.__aay.unseenReady(), 'song mode comes first', 'nor in the middle of it');
+  p.player.setCurrentQuality('tiny'); cover.end(); p.flush();
+  p.advance(9000);
+  assert.equal(p.window.__aay.unseenReady(), 'covering', 'the sound is carried over that too');
+  assert.equal(cover.starts, 2);
+  assert.equal(p.window.__aay.unseenReady(), 'covering');
+  cover.at = 30;
+  assert.equal(p.window.__aay.unseenReady(), 'ok');
+  p.navigator.userActivation = { isActive: true };
+  assert.equal(p.window.__aay.unseenGo(), 'ok');
+  p.advance(500);
+  assert.equal(cover.wait(), true);
+  p.advance(200);
+  assert.equal(cover.wait(), false, 'the browser is done with its pause');
+  cover.end(); p.flush();
+  assert.equal(p.window.__aay.unseenReady(), 'ok', 'one try for each stream');
+  assert.equal(cover.starts, 2);
+});
+
+test('Smart Song Mode: a page that cannot do it is hidden as before', () => {
+  for (const cover of [null, fakeCover('no copy')]) {
+    const { p } = songPage({ cover });
+    leave(p, true);
+    p.advance(9000);
+    assert.equal(p.window.__aay.unseenReady(), 'ok');
+  }
+});
+
+test('Smart Song Mode: without a copy of the sound the playing video keeps its picture, and the next one starts small', () => {
+  const { p } = songPage({ cover: fakeCover('no copy') });
+  leave(p);
+  assert.equal(p.qualityCalls.length, 1);
+  assert.equal(JSON.parse(p.qualityStorage.get('yt-player-quality')).data, 'tiny');
+  nextVideo(p);
+  assert.deepEqual(p.qualityCalls.at(-1), TINY);
+  comeBack(p);
+  assert.equal(JSON.parse(p.qualityStorage.get('yt-player-quality')).data, 'hd720');
+  assert.deepEqual(p.qualityCalls.at(-1), TINY, 'and no cut on the way back');
+});
+
+test('Smart Song Mode: off, in a small window, on the car screen, live, during an ad or near the end nothing changes', () => {
+  const calls = (options, set = () => {}) => {
+    const { p, cover } = songPage(options);
+    set(p);
+    leave(p);
+    return cover.starts;
+  };
+  assert.equal(calls({}), 1);
+  assert.equal(calls({ cfg: { smartSongMode: false } }), 0);
+  assert.equal(calls({ cfg: { backgroundPlay: false } }), 0);
+  assert.equal(calls({}, p => p.window.__aay.pip(true)), 0);
+  assert.equal(calls({}, p => p.window.__aay.car(true)), 0);
+  assert.equal(calls({}, p => { p.video.duration = Infinity; }), 0);
+  assert.equal(calls({}, p => { p.video.currentTime = 250; }), 0, 'less than a minute left');
+});
+
+test('Smart Song Mode: the car\'s music mode has it too, and the way to the picture is covered', () => {
+  const { p, cover } = songPage({ cfg: { preferredQuality: 'auto' } });
+  p.window.innerWidth = 1280; p.window.innerHeight = 613;
+  p.window.__aay.car(true);
+  p.window.__aay.audioMode(true, false); p.window.__aay.car(false);
+  p.window.__aay.songMode(true);
+  assert.equal(cover.starts, 1);
+  assert.deepEqual(p.qualityCalls.at(-1), TINY);
+  p.player.setCurrentQuality('tiny'); cover.end(); p.flush();
+  cover.slow = true; // the copy needs a second, and the car's screen is there by then
+  p.window.__aay.audioMode(false, false); p.window.__aay.songMode(false); p.window.__aay.car(true); cover.go(); p.flush();
+  assert.equal(cover.starts, 2);
+  assert.deepEqual(p.qualityCalls.at(-1), ['tiny', 'hd720'], 'Auto up to what the car\'s screen shows');
+});
+
+test('Smart Song Mode: a page that starts unseen starts small', () => {
+  for (const options of [{}, { carSound: true }]) {
+    const p = playerPage({ quality: true, currentQuality: 'tiny', cover: fakeCover(), songMode: true, ...options });
+    assert.equal(JSON.parse(p.qualityStorage.get('yt-player-quality')).data, 'tiny');
+    assert.equal(p.window.__aay.songModeActive, true);
+  }
+  const seen = playerPage({ quality: true, songMode: true, car: true });
+  assert.equal(JSON.parse(seen.qualityStorage.get('yt-player-quality')).data, 'hd720');
+  const off = playerPage({ quality: true, songMode: true, cfg: { smartSongMode: false } });
+  assert.equal(JSON.parse(off.qualityStorage.get('yt-player-quality')).data, 'hd720');
+});
+
+test('Smart Song Mode: a video that YouTube started small already is left alone', () => {
+  const { p, cover } = songPage({ currentQuality: 'tiny' });
+  leave(p);
+  assert.equal(cover.starts, 0);
+  assert.equal(p.qualityCalls.length, 1);
+  comeBack(p);
+  assert.equal(cover.starts, 1);
+});
+
+test('Smart Song Mode: after two changes that could not be hidden the sound is not risked again', () => {
+  const { p, cover } = songPage();
+  leave(p);
+  cover.end('covering'); p.flush();
+  comeBack(p);
+  assert.equal(cover.starts, 2);
+  cover.end('covering'); p.flush();
+  leave(p);
+  assert.equal(cover.starts, 2);
+});
+
+test('Smart Song Mode: a copy that was not ready is tried again only later', () => {
+  const { p, cover } = songPage();
+  cover.start = function (player, change, done) { this.busy = true; this.starts++; this.done = done; return ''; };
+  leave(p);
+  cover.end('loading'); p.flush();
+  p.window.__aay.applyQuality();
+  assert.equal(cover.starts, 1);
+  p.advance(31000);
+  p.window.__aay.applyQuality();
+  assert.equal(cover.starts, 2);
+});
+
+test('Smart Song Mode: if the small picture brings a poorer sound, the next size is taken, for good', () => {
+  const { p, cover } = songPage();
+  leave(p);
+  assert.equal(cover.starts, 1);
+  p.player.setCurrentQuality('tiny'); cover.rate = 61;
+  cover.end(); p.flush();
+  assert.equal(cover.starts, 2);
+  assert.deepEqual(p.qualityCalls.at(-1), ['small', 'small']);
+  assert.equal(p.qualityStorage.get('aay-song-tier'), '1');
+  for (const [before, now] of [[129, 126], [61, 60], [0, 61], [129, 0]]) {
+    const q = songPage();
+    q.cover.rate = before;
+    leave(q.p);
+    q.p.player.setCurrentQuality('tiny'); q.cover.rate = now;
+    q.cover.end(); q.p.flush();
+    assert.equal(q.cover.starts, 1, `${before} to ${now} is no loss`);
+  }
+});
+
+test('Smart Song Mode: while the copy is heard, the app is told that it plays and where', () => {
+  const { p, cover } = songPage();
+  leave(p);
+  cover.at = 77.5;
+  p.video.paused = true; p.video.readyState = 1;
+  p.window.__aay.cmd('play'); p.flush();
+  const s = p.stateReports.at(-1);
+  assert.deepEqual([s.playing, s.buffering, s.userPaused, s.pos], [true, false, false, 77.5]);
+});
+
+test('Smart Song Mode: a pause, a jump, another video or another app\'s sound ends the cover at once', () => {
+  for (const [act, reason, stay] of [
+    [p => p.window.__aay.cmd('pause'), 'pause', false],
+    [p => p.window.__aay.cmd('seek', 5), 'seek', false],
+    [p => p.window.__aay.cmd('next'), 'next', false],
+    [p => p.window.__aay.mediaHold(true), 'another app has the sound', false],
+    [p => { p.emitWindow('pointerup', { isTrusted: true }); p.emitWindow('seeking', { target: p.video }); }, 'the user jumps', true],
+  ]) {
+    const { p, cover } = songPage();
+    leave(p);
+    act(p);
+    assert.deepEqual(cover.stops[0], [reason, stay]);
+    assert.equal(cover.busy, false, reason);
+  }
+  const { p, cover } = songPage();
+  leave(p);
+  p.emitWindow('seeking', { target: p.video });
+  assert.equal(cover.stops.length, 0, 'the player\'s own jump to its old place');
+  p.location.search = '?v=anotherOne1'; p.location.href = 'https://m.youtube.com/watch?v=anotherOne1';
+  assert.equal(cover.same(), false);
 });

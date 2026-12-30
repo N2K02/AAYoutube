@@ -111,6 +111,21 @@ class SmartSongPolicyTest {
         assertTrue(extreme.delayMs <= SmartSongPolicy.BACKGROUND_DELAY_MS * 2)
     }
 
+    @Test fun longAbsencesDoNotStretchTheDelay() {
+        val never = SmartSongPolicy.evaluate(signals(screenOn = false))
+        val long = SmartSongPolicy.evaluate(signals(screenOn = false, averageReturnMs = 60_000))
+        assertEquals(never.delayMs, long.delayMs)
+        assertEquals(SmartSongPolicy.LONGEST_RETURN_MS, SmartSongPolicy.updateReturnAverage(0, 8 * 3_600_000L))
+    }
+
+    @Test fun carMusicModeEntersAlsoWhileThePhoneIsUsed() {
+        val d = SmartSongPolicy.evaluate(signals(screenOn = true, appVisible = true).copy(carMusic = true))
+        assertTrue(d.shouldEnterSongMode)
+        assertEquals("music mode in the car", d.reason)
+        assertFalse("not while the car's screen shows the video",
+            SmartSongPolicy.evaluate(signals(inCar = true).copy(carMusic = true)).shouldEnterSongMode)
+    }
+
     // ---------------------------------------------------------------- signal weight
 
     @Test fun screenOffWeighsMore() {

@@ -75,7 +75,7 @@ object WebHost {
     internal val rendererGeneration: Int get() = webGeneration
     private var scriptHandler: ScriptHandler? = null
     /** What the installed script tells the next page: in the car, and music mode there. */
-    private var scriptPlace = false to false
+    private var scriptPlace = Triple(false, false, false)
     private var link: Messenger? = null
     private var linkEpoch = -1
     private var frozen = false
@@ -566,7 +566,7 @@ object WebHost {
         val source = jsSource ?: run {
             fun asset(name: String) = app.assets.open(name).bufferedReader().use { it.readText() }
             // Experimental builds also log what YouTube's page does while nobody sees it.
-            (if (BuildConfig.DEBUG) asset("page-meter.js") else "") + asset("aay.js")
+            asset("cover.js") + (if (BuildConfig.DEBUG) asset("page-meter.js") else "") + asset("aay.js")
         }.also { jsSource = it }
         registerThermalWatch()
         val cfg = Features.current.toJson().put("decodeCaps", DecoderCapabilities.json())
@@ -582,7 +582,7 @@ object WebHost {
             ";window.__AAY_SONG_MODE=" + smartSong.active + ";\n" + source
     }
 
-    private fun scriptPlace() = (carDisplay || carShown) to carAudioRetained.value
+    private fun scriptPlace() = Triple(carDisplay || carShown, carAudioRetained.value, smartSong.active)
 
     private fun installScript(w: WebView) {
         runCatching { scriptHandler?.remove() }
@@ -1311,18 +1311,19 @@ object WebHost {
         // The next page has to know from its start whether it is in the car, and whether anybody sees it.
         web?.takeIf { scriptPlace != scriptPlace() }?.let(::installScript)
         js("window.__aay&&window.__aay.audioMode&&window.__aay.audioMode(${carAudioRetained.value},${!pipEntering && backgroundWebAudio()})")
+        smartSong.onSignalsChanged(
+            screenOn = PerformanceMonitor.screenOn(),
+            appVisible = shown,
+            inPip = pipEntering || inPip.value,
+            inCar = carDisplay || carShown,
+            carMusic = carAudioRetained.value,
+        )
     }
 
     fun refreshBackgroundQuality() {
         js("window.__aay&&window.__aay.setBg(${!shown && !inPip.value},${!PerformanceMonitor.screenOn()})")
         syncWebAudioMode()
         unseenVideo.refresh()
-        smartSong.onSignalsChanged(
-            screenOn = PerformanceMonitor.screenOn(),
-            appVisible = shown,
-            inPip = inPip.value,
-            inCar = carDisplay || carProjectionActive(),
-        )
     }
 
     private fun unexpectedlySilent(): Boolean = snapshot.value.let {
@@ -1338,8 +1339,14 @@ object WebHost {
         UnseenVideoPolicy.mayHide(shown, inPip.value, carDisplay || carProjectionActive(), Features.current.backgroundPlay)
     }
 
-    /** Smart Song Mode: drops video to 144p when the user isn't watching. */
-    internal val smartSong = SmartSongController(main) { entering ->
+    /** Smart Song Mode: the smallest picture while nobody looks. The page changes it without a gap (cover.js). */
+    internal val smartSong: SmartSongController = SmartSongController(
+        later = { run, ms -> main.postDelayed(run, ms) }, cancel = { main.removeCallbacks(it) },
+        now = SystemClock::elapsedRealtime, features = { Features.current },
+        hot = { PerformanceMonitor.level.value.ordinal >= 1 },
+    ) { entering ->
+        // The next page has to start like this one goes on.
+        web?.takeIf { scriptPlace != scriptPlace() }?.let(::installScript)
         js("window.__aay&&window.__aay.songMode&&window.__aay.songMode($entering)")
     }
 

@@ -104,6 +104,7 @@ class Recording:
 
 
 PROBLEMS = []
+MISSED = []  # only the new build has to do it
 LOOKED = []
 
 
@@ -144,7 +145,7 @@ def nothing():
 
 def screen_off():
     key("SLEEP")
-    time.sleep(32)
+    time.sleep(60)  # song mode comes first, then the page is hidden, and the decoder stops a while after that
 
 
 def screen_on_locked():
@@ -165,6 +166,64 @@ def go_home():
 def return_from_home():
     back_to_app()
     time.sleep(8)
+
+
+def song_mode_home():
+    """Song mode: the smallest picture a few seconds after the app is left. The stream is loaded again for it, unheard."""
+    home()
+    time.sleep(45)
+    changed("hd720", "tiny")
+
+
+def song_mode_return():
+    back_to_app()
+    time.sleep(22)
+    changed("tiny", "hd720")
+
+
+def song_mode_screen_off():
+    """Only a few seconds after the screen went off, before the page is hidden from the browser."""
+    key("SLEEP")
+    time.sleep(65)
+    changed("hd720", "tiny")
+
+
+def song_mode_next():
+    """The next video starts small by itself."""
+    key("MEDIA_NEXT")
+    time.sleep(35)
+
+
+def song_mode_quick():
+    """Back and away again in the middle of a change."""
+    for wait in (9.5, 0.8, 11.0, 1.6):
+        home()
+        time.sleep(wait)
+        back_to_app()
+        time.sleep(wait if wait < 5 else 2.0)
+    time.sleep(8)
+
+
+def song_mode_pause():
+    """Pause in the middle of the change: silent at once, and it goes on from there."""
+    home()
+    time.sleep(10.5)
+    shell("cmd media_session dispatch pause")
+    time.sleep(6)
+    if shown() != 2:
+        PROBLEMS.append(f"Pause during song mode's change is lost: {shown()}")
+    shell("cmd media_session dispatch play")
+    time.sleep(6)
+    back_to_app()
+    time.sleep(8)
+
+
+def changed(before, after):
+    """The page said that the quality changed under cover."""
+    said = shell("logcat -d -s AAYouTube-JS | grep -E 'smart song mode|sound cover' | tail -8", check=False)
+    print("\n".join("    " + line[line.find("[aay]"):][:170] for line in said.splitlines()))
+    if f"{before} to {after}" not in said or "the player is heard again" not in said.splitlines()[-1] and "smart song mode:" not in said.splitlines()[-1]:
+        MISSED.append(f"song mode: no change under cover from {before} to {after}")
 
 
 def other_app():
@@ -351,7 +410,7 @@ def use_other_apps():
 def unseen_screen_off():
     """Now nobody sees or touches anything: here the decoding ends."""
     key("SLEEP")
-    time.sleep(50)
+    time.sleep(65)
 
 
 def next_with_screen_off():
@@ -442,12 +501,14 @@ GROUPS = {
     "icon": [],
     "car": [],
     "ends": [],
+    "song": [nothing, song_mode_home, song_mode_return, song_mode_screen_off, return_unlocked, song_mode_quick, song_mode_pause,
+             song_mode_screen_off, song_mode_next, return_unlocked],
     "floating": [nothing, floating, floating_screen_off, floating_back],
 }
 # The unseen video is decoded no more by the end of these.
-STOPS = [screen_off, unseen_screen_off, next_with_screen_off]
+STOPS = [song_mode_screen_off, screen_off, unseen_screen_off, next_with_screen_off]
 # Somebody looks at the phone or uses it: no gap at all, but for what the test machine itself adds.
-SMOOTH = [fast_windows, long_small, fast_floating, use_other_apps, go_home, return_from_home, return_unlocked, quick_switches, other_app]
+SMOOTH = [song_mode_home, song_mode_return, song_mode_quick, fast_windows, long_small, fast_floating, use_other_apps, go_home, return_from_home, return_unlocked, quick_switches, other_app]
 SMOOTH_MS = 120
 
 
@@ -743,6 +804,9 @@ def use(label, apk):
             recording = Recording()
             at = place()
             step()
+            if label == "after":
+                PROBLEMS.extend(MISSED)
+            MISSED.clear()
             then = place()
             gaps = recording.gaps()
             title = ("floating: " if name == "floating" else "") + step.__name__.replace("_", " ")

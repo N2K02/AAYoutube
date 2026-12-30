@@ -73,7 +73,7 @@ data class FeatureFlags(
     val seekSeconds: Int = PlayerPrefsPolicy.YOUTUBE_SEEK_SECONDS,
     val hideComments: Boolean = false,
     val hideEndCards: Boolean = false,
-    /** Automatically switch to audio-only when not watching to save bandwidth. */
+    /** The smallest picture while nobody looks: in the background, with the screen off, in the car's music mode. */
     val smartSongMode: Boolean = true,
 ) {
     fun toJson(): JSONObject = JSONObject()

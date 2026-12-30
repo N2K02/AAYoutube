@@ -1,7 +1,7 @@
 package com.aayoutube.app
 
 /**
- * Decides when to drop video quality to minimum (144p) and enter audio-only mode
+ * Decides when to drop video quality to minimum (144p), with the same sound,
  * to save bandwidth, and when to restore full video when the user returns.
  *
  * The policy uses a weighted signal approach: each signal (screen off, app backgrounded,
@@ -17,6 +17,11 @@ internal object SmartSongPolicy {
     const val SCREEN_OFF_DELAY_MS = 3_000L
     const val BACKGROUND_DELAY_MS = 8_000L
     const val MUSIC_CONTENT_ACCELERATION = 0.5  // multiply delay by this for music content
+
+    /** Back within this time on average: a quick returner. */
+    const val QUICK_RETURN_MS = 15_000L
+    /** One long absence, like a night, must not outweigh all the short ones. */
+    const val LONGEST_RETURN_MS = 60_000L
 
     /** Minimum delay regardless of signals. */
     const val MIN_DELAY_MS = 1_500L
@@ -56,6 +61,8 @@ internal object SmartSongPolicy {
         val isMusicContent: Boolean = false,
         val thermalElevated: Boolean = false,
         val averageReturnMs: Long = 0L,
+        /** Music mode on Android Auto: the sound goes on in the car, and no screen shows the video. */
+        val carMusic: Boolean = false,
     )
 
     /**
@@ -71,9 +78,13 @@ internal object SmartSongPolicy {
         if (!signals.backgroundPlayEnabled) {
             return Decision(false, 0, "background play disabled")
         }
-        // Never in car mode (car needs video) or PiP (user is watching)
+        // Never while the car's screen shows the video or in PiP (user is watching)
         if (signals.inCar) {
             return Decision(false, 0, "car mode active")
+        }
+        // The phone shows a preview of its own meanwhile, whatever its screen does.
+        if (signals.carMusic) {
+            return Decision(true, calculateDelay(signals.copy(screenOn = true, appVisible = false)), "music mode in the car")
         }
         if (signals.inPip) {
             return Decision(false, 0, "picture-in-picture active")
@@ -135,8 +146,8 @@ internal object SmartSongPolicy {
         }
 
         // Adaptive: if user typically returns quickly, wait a bit longer
-        if (signals.averageReturnMs > 0) {
-            // If average return is shorter than our delay, stretch to cover most returns
+        if (signals.averageReturnMs in 1..QUICK_RETURN_MS) {
+            // Somebody who is back that soon is spared the change; for longer absences waiting saves nothing
             val adaptiveDelay = signals.averageReturnMs * 1.5
             if (adaptiveDelay > delay) {
                 delay = adaptiveDelay.coerceAtMost(BACKGROUND_DELAY_MS * 2.0)
@@ -215,7 +226,8 @@ internal object SmartSongPolicy {
      */
     fun updateReturnAverage(currentAvg: Long, newReturnMs: Long, alpha: Double = 0.3): Long {
         if (newReturnMs <= 0) return currentAvg
-        if (currentAvg <= 0) return newReturnMs
-        return (alpha * newReturnMs + (1 - alpha) * currentAvg).toLong().coerceAtLeast(0)
+        val away = newReturnMs.coerceAtMost(LONGEST_RETURN_MS)
+        if (currentAvg <= 0) return away
+        return (alpha * away + (1 - alpha) * currentAvg).toLong().coerceAtLeast(0)
     }
 }

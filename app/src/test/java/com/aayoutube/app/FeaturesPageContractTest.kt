@@ -20,6 +20,7 @@ class FeaturesPageContractTest {
             "hideShorts" to "hideShorts",
             "hidePromos" to "hidePromos",
             "backgroundPlay" to "backgroundPlay",
+            "smartSongMode" to "smartSongMode",
             "autoContinue" to "autoContinue",
             "sponsorBlock" to "sponsorBlock",
             "sponsorExtra" to "sbExtra",
@@ -69,6 +70,6 @@ class FeaturesPageContractTest {
         assertTrue(script.contains("var BG_SAVER_DELAY = 60000, BG_SAVER_SCREEN_OFF_DELAY = 20000, BG_SAVER_QUALITY = 'medium';"))
         assertTrue(script.contains("A.setBg = function (on, screenOff)"))
         assertTrue(script.contains("applyPreferredQuality();"))
-        assertTrue(script.contains("writeYouTubeQuality(CFG.preferredQuality || 'hd720')"))
+        assertTrue(script.contains("CFG.preferredQuality || 'hd720')"))
     }
 }
