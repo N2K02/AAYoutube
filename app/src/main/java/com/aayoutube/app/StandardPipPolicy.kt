@@ -15,10 +15,13 @@ internal object StandardPipPolicy {
         wanted && watchTab && playing && watchPage && onPhone && !carPlays
 
     /** An open window goes once the car has the page: before that, Chromium would take the player for hidden. */
-    fun closes(floating: Boolean, carPlays: Boolean, pageInCar: Boolean, waitedMs: Long): Boolean =
-        floating && carPlays && (pageInCar || waitedMs >= CLOSE_LIMIT_MS)
+    fun closes(floating: Boolean, carPlays: Boolean, pageInCar: Boolean, openMs: Long, waitedMs: Long): Boolean =
+        floating && carPlays && openMs >= SETTLED_MS && (pageInCar || waitedMs >= CLOSE_LIMIT_MS)
 
+    /** Sent away while it is still opening, the window hung on an Android 16 emulator, and the app could not be opened. */
+    const val SETTLED_MS = 3_000L
     const val CLOSE_LOOK_MS = 250L
+    const val CLOSE_AGAIN_MS = 3_000L
     const val CLOSE_LIMIT_MS = 6_000L
 
     fun isValidSource(widthPx: Int, heightPx: Int, density: Float): Boolean {

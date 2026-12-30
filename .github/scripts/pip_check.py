@@ -18,6 +18,7 @@ import time
 import numpy as np
 from scipy import ndimage
 
+import sound_check
 import standin
 from emulator import OUT, CheckFailed, adb, become_root, install, screenshot, sdk, shell
 from power_check import PACKAGE, playing
@@ -247,7 +248,9 @@ def with_car(label):
     time.sleep(4)
     report("home without the car", {"window": True}, {"window": bool(window())})
     shell("logcat -c", check=False)
+    recording = sound_check.Recording()
     times, frames = film(lambda: car(True), 16)
+    print(f"    silences while the car takes over, [second, ms]: {recording.gaps()}", flush=True)
     cut = [i for i in range(len(frames)) if i % max(1, len(frames) // 24) == 0][:30]
     sheet(f"{label}-the-car-connects", [times[i] for i in cut], frames[cut], 0, span=20)
     report("the car connects", {"window": False, "plays": True}, {"window": bool(window()), "plays": heard()})
@@ -269,21 +272,27 @@ def with_car(label):
         time.sleep(1.5)
     time.sleep(3)
     report("in and out quickly", {"window": False, "plays": True}, {"window": bool(window()), "plays": heard()})
-    # The car comes at the very moment in which the window opens.
-    car(False)
-    time.sleep(3)
-    back_to_app()
-    time.sleep(12)
-    shell("logcat -c", check=False)
-    home()
-    car(True)
-    time.sleep(14)
-    report("the car comes as the window opens", {"window": False, "plays": True}, {"window": bool(window()), "plays": heard()})
-    back_to_app()
+    # The car comes at the very moment in which the window opens, or soon after.
+    for wait in (0, 0.5, 1.5):
+        car(False)
+        time.sleep(3)
+        back_to_app()
+        time.sleep(9)
+        shell("cmd media_session dispatch play")  # a car that is gone may leave a pause
+        time.sleep(3)
+        shell("logcat -c", check=False)
+        home()
+        time.sleep(wait)
+        car(True)
+        time.sleep(14)
+        report(f"the car comes {wait} s after home", {"window": False, "plays": True}, {"window": bool(window()), "plays": heard()})
+        back_to_app()
     time.sleep(4)
     shell("logcat -c", check=False)
     car(False)
-    time.sleep(12)
+    time.sleep(9)
+    shell("cmd media_session dispatch play")
+    time.sleep(3)
     home()
     time.sleep(5)
     report("home after the car left", {"window": True, "plays": True}, {"window": bool(window()), "plays": heard()})
@@ -369,6 +378,8 @@ if __name__ == "__main__":
     standin.SIZE, standin.RATE, standin.FPS, standin.SECONDS = "640x360", "600k", 24, 600
     standin.PICTURE, standin.LOOK = picture(), LOOK
     standin.start()
+    if os.environ.get("ONLY") == "car":
+        sound_check.LISTENER = sound_check.Listener()
     results, failure = {}, None
     for item in sys.argv[1:]:
         name, path = item.split("=", 1)

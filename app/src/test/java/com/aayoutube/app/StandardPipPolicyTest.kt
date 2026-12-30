@@ -23,11 +23,13 @@ class StandardPipPolicyTest {
     }
 
     @Test fun anOpenWindowClosesOnceTheCarHasThePage() {
-        assertFalse("the player is still in it", StandardPipPolicy.closes(true, carPlays = true, pageInCar = false, waitedMs = 500))
-        assertTrue(StandardPipPolicy.closes(true, true, pageInCar = true, waitedMs = 0))
-        assertTrue("it doesn't stay for good", StandardPipPolicy.closes(true, true, false, StandardPipPolicy.CLOSE_LIMIT_MS))
-        assertFalse("the car went again", StandardPipPolicy.closes(true, carPlays = false, pageInCar = true, waitedMs = 0))
-        assertFalse(StandardPipPolicy.closes(false, true, true, 0))
+        val long = 60_000L
+        assertFalse("the player is still in it", StandardPipPolicy.closes(true, carPlays = true, pageInCar = false, openMs = long, waitedMs = 500))
+        assertTrue(StandardPipPolicy.closes(true, true, pageInCar = true, openMs = long, waitedMs = 0))
+        assertTrue("it doesn't stay for good", StandardPipPolicy.closes(true, true, false, long, StandardPipPolicy.CLOSE_LIMIT_MS))
+        assertFalse("the car went again", StandardPipPolicy.closes(true, carPlays = false, pageInCar = true, openMs = long, waitedMs = 0))
+        assertFalse(StandardPipPolicy.closes(false, true, true, long, 0))
+        assertFalse("it is still opening: Android hung", StandardPipPolicy.closes(true, true, true, openMs = 600, waitedMs = 0))
         val activity = java.io.File("src/main/java/com/aayoutube/app/MainActivity.kt").readText()
         // The car can take the page while the window opens, and while it is open.
         assertTrue(activity.substringAfter("override fun onPictureInPictureModeChanged(").substringBefore("return").contains("closeForCar()"))
