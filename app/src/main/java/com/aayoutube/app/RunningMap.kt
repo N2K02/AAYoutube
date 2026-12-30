@@ -48,7 +48,8 @@ internal object RunningMap {
         override fun onStop() = ended("Android")
 
         override fun onCapturedContentResize(width: Int, height: Int) {
-            log("shared window ${width}x$height")
+            // Android says so again whenever the card's own size changes.
+            if (width != _state.value.width || height != _state.value.height) log("shared window ${width}x$height")
             _state.value = _state.value.copy(width = width, height = height)
         }
 
