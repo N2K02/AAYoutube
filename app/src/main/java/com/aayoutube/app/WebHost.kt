@@ -704,8 +704,11 @@ object WebHost {
             webDisplayId, targetDisplay, carWindowId, targetWindow, detachedReuse, forced, trial)
         val reused = reason == null && detachedReuse && (trial || (carWindowId != null && carWindowId != targetWindow))
         retainedRendererDetached = false
+        val covers = CarStartPolicy.covers(reason != null, isOnWatchPage(), snapshot.value.id,
+            playbackWanted && !snapshot.value.userPaused && !snapshot.value.ended)
         if (reason != null) recreateRenderer(context, targetDisplay ?: -1, reason)
         val w = ensureWeb(context)
+        if (covers) carStart.show(frame, snapshot.value.id)
         val sameBinding = w.parent === frame && carWindowId == targetWindow && reason == null
         if (w.parent !== frame) (w.parent as? ViewGroup)?.removeView(w)
         carWindowId = targetWindow
@@ -902,6 +905,8 @@ object WebHost {
     private fun keepCarSound() {
         if (CarFocusPolicy.bridges(inCar(), snapshot.value.userPaused, otherMediaHeldSince != 0L)) carFocus.bridge()
     }
+    /** The still picture over the car's screen while its new page loads. */
+    private val carStart = CarStart(main, { handover.active }, { snapshot.value.userPaused }) { web }
     private val parking = ParkingWindow { app }
     private val handover = RendererHandover(main, parking) {
         web?.let(::installScript)
@@ -1243,7 +1248,7 @@ object WebHost {
             web?.takeIf { !parking.holds(it) }?.let(parking::take)
         }
         // retainedRendererDetached survives until the next car bind consumes it.
-        if (carShown) carAudioRetained.value = false
+        if (carShown) carAudioRetained.value = false else carStart.remove()
         if (!carShown) setCarPage(false)
         // The disconnect arrived before this teardown: finish it now.
         if (alreadyProjected && !carShown && carDisconnected) main.post { onCarDisconnected() }
@@ -1287,6 +1292,7 @@ object WebHost {
 
     /** The car's Video icon was pressed: its window opens in a moment, and the better picture can load until then. */
     fun expectCarVideo() {
+        carStart.prepare(snapshot.value.id)
         if (carShown || !carAudioRetained.value || !playbackWanted) return
         AppLog.add("CAR", "Video called for: the picture is prepared")
         js("window.__aay&&window.__aay.expectLook&&window.__aay.expectLook()")
@@ -2633,6 +2639,7 @@ object WebHost {
         reportModeHandoff(incoming)
         val previous = snapshot.value
         if (incoming.id != previous.id) resetResumeBudget()
+        if (incoming.id != previous.id && inCar() && !carShown) carStart.prepare(incoming.id)
         if (incoming.userPaused && !incoming.playing) {
             playbackWanted = false
             userPausedAt = SystemClock.elapsedRealtime()

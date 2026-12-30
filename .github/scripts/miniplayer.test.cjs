@@ -3523,11 +3523,13 @@ test('the new player changes over where the old one is, whether it came early or
       get currentTime() { return this.at + (now - this.since) / 1000 * (now < this.busy || this.paused ? 0 : this.speed); }
       set currentTime(t) { this.jumps++; this.at = t; this.since = now; this.busy = now + seekMs; timers.push([now + seekMs, () => { this.since = now; }]); }
       get seeking() { return now < this.busy; }
+      get duration() { return 300; }
+      get buffered() { const end = this.at + 40, short = this.short; return { length: 1, start: () => 0, end: () => short ? this.currentTime + short() : end }; }
       get playbackRate() { return this.speed; }
       set playbackRate(r) { this.at = this.currentTime; this.since = now; this.speed = r; }
     }
     const page = (v) => {
-      const box = { A: {}, loudNow: null, PAUSED: false, bgWatch: { explicitPause: false }, console: { log() {} }, Date: { now: () => now }, getVideo: () => v,
+      const box = { A: {}, loudNow: null, PAUSED: false, bgWatch: { explicitPause: false }, console: { log() {} }, Date: { now: () => now }, getVideo: () => v, ytPlayer: () => ({}), qualityVideoId: () => 'v', pictureOwed: () => v.owed || '',
         window: { addEventListener: (type, f) => { listener = f; } }, clearTimeout: (t) => { timers = timers.filter((x) => x !== t); },
         setTimeout: (f, ms) => { const t = [now + ms, f]; timers.push(t); return t; } };
       vm.runInNewContext(source.slice(start, end), box);
@@ -3546,6 +3548,22 @@ test('the new player changes over where the old one is, whether it came early or
     assert.equal(r.fresh.playbackRate, 1, 'it moves again');
     assert.ok(r.fresh.jumps <= (ahead < -0.2 ? 2 : 0), 'only one that is late jumps');
   }
+  // Seen on a drive: the new one had just loaded 720p and stood still again right before the old one was let go.
+  const thin = run(0);
+  thin.fresh.short = () => 0.5;
+  assert.ok(thin.meet(thin.a.where()) > 0, 'half a second of the video is not enough to go on alone');
+  thin.fresh.short = null;
+  thin.fresh.readyState = 1;
+  assert.ok(thin.meet(thin.a.where()) > 0);
+  thin.fresh.readyState = 4;
+  assert.ok(thin.meet(thin.a.where()) > 0, 'it has just stood still');
+  thin.pass(500);
+  assert.equal(thin.meet(thin.a.where()), 0);
+  const small = run(0);
+  small.fresh.owed = 'hd720';
+  assert.ok(small.meet(small.a.where()) > 0, 'its better picture is still to come, and stops it once more');
+  let waited = 0;
+  for (let wait; (wait = small.meet(small.a.where())) > 0; waited += wait) { assert.ok(waited < 9000, 'not without end'); small.pass(wait); }
   const undone = run(4, { undo: true });
   assert.ok(undone.apart < 0.3, 'also when somebody sets the speed meanwhile: ' + undone.apart);
   const fast = run(4, { rate: 2 });
@@ -4308,4 +4326,15 @@ test('Play from the car reaches the video when YouTube\'s own handler does nothi
     p.advance(3000); p.flush();
     assert.equal(plays, pause ? 0 : 1);
   }
+});
+
+test('the page says whether its video is to be seen, for the still picture in the car', () => {
+  const p = playerPage({ paused: false });
+  p.flush();
+  const seen = p.window.__aay.shows();
+  assert.equal(seen.length, 7);
+  assert.ok(seen.every(n => typeof n === 'number' && Number.isFinite(n)), JSON.stringify(seen));
+  assert.equal(seen[1], 0);
+  p.video.paused = true;
+  assert.equal(p.window.__aay.shows()[1], 1);
 });

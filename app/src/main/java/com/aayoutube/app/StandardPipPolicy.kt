@@ -19,9 +19,9 @@ internal object StandardPipPolicy {
         floating && carPlays && openMs >= SETTLED_MS && (pageInCar || waitedMs >= CLOSE_LIMIT_MS)
 
     /** Sent away while it is still opening, the window hung on an Android 16 emulator, and the app could not be opened. */
-    const val SETTLED_MS = 3_000L
+    const val SETTLED_MS = 6_000L
     const val CLOSE_LOOK_MS = 250L
-    const val CLOSE_AGAIN_MS = 3_000L
+    const val CLOSE_AGAIN_MS = 10_000L
     const val CLOSE_LIMIT_MS = 6_000L
 
     fun isValidSource(widthPx: Int, heightPx: Int, density: Float): Boolean {
