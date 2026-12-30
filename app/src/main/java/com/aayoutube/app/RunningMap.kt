@@ -1,0 +1,131 @@
+package com.aayoutube.app
+
+import android.app.KeyguardManager
+import android.content.Context
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.projection.MediaProjection
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.view.Surface
+import android.view.WindowManager
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+
+/**
+ * The Google Maps or Waze that already runs on the phone, as Android's own "Share one app" hands it over.
+ *
+ * Android allows one virtual display for each yes of the user, so it is made once and stays. While no card
+ * is on the car's screen it has no surface, and Android then draws nothing for it.
+ * Logged without places, routes or street names: they are only in the picture, which goes nowhere else.
+ */
+internal object RunningMap {
+    /** [width] and [height] are the shared window's own. */
+    data class State(val sharing: Boolean = false, val visible: Boolean = false, val width: Int = 0, val height: Int = 0)
+
+    /** Sharing one app instead of the whole screen came with Android 14. */
+    val supported: Boolean get() = Build.VERSION.SDK_INT >= 34
+
+    private val main by lazy { Handler(Looper.getMainLooper()) }
+    private val _state = MutableStateFlow(State())
+    val state: StateFlow<State> = _state
+    private var app: Context? = null
+    private var projection: MediaProjection? = null
+    private var display: VirtualDisplay? = null
+    private var surface: Surface? = null
+    private var onEnd: () -> Unit = {}
+    private val forget = Runnable { stop("no video in the car for ${MapCardPolicy.KEEP_MS / 60_000} min") }
+
+    private val callback = object : MediaProjection.Callback() {
+        override fun onStop() = ended("Android")
+
+        override fun onCapturedContentResize(width: Int, height: Int) {
+            log("shared window ${width}x$height")
+            _state.value = _state.value.copy(width = width, height = height)
+        }
+
+        override fun onCapturedContentVisibilityChanged(isVisible: Boolean) {
+            log("shared app " + if (isVisible) "is seen on the phone" else "is not seen on the phone (${phone()})")
+            _state.value = _state.value.copy(visible = isVisible)
+        }
+    }
+
+    /** From the foreground service only: Android refuses it otherwise. */
+    fun start(context: Context, granted: MediaProjection, onEnd: () -> Unit) {
+        this.onEnd = {} // the service goes on with the new yes
+        stop("shared again")
+        app = context.applicationContext
+        projection = granted
+        this.onEnd = onEnd
+        granted.registerCallback(callback, main)
+        val (width, height) = screen(context)
+        display = runCatching {
+            granted.createVirtualDisplay("AAYoutube map card", width, height, context.resources.displayMetrics.densityDpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, main)
+        }.onFailure { log("sharing failed: ${it.javaClass.simpleName}") }.getOrNull()
+        if (display == null) return stop("no display")
+        // Until Android says otherwise: the app that was picked has just come to the front.
+        _state.value = State(sharing = true, visible = true, width = width, height = height)
+        log("sharing started, screen ${width}x$height, card waits=${surface == null}")
+        if (surface == null) main.postDelayed(forget, MapCardPolicy.KEEP_MS)
+    }
+
+    /** The card's surface, in the size that it is drawn. A second card (Android Auto replaces its window) takes over. */
+    fun show(on: Surface, width: Int, height: Int) {
+        main.removeCallbacks(forget)
+        surface = on
+        val d = display ?: return
+        runCatching {
+            d.resize(width, height, app?.resources?.displayMetrics?.densityDpi ?: 320)
+            d.surface = on
+        }.onFailure { log("card surface refused: ${it.javaClass.simpleName}") }
+    }
+
+    fun hide(from: Surface) {
+        if (surface !== from) return
+        surface = null
+        runCatching { display?.surface = null }
+        if (display != null) {
+            main.removeCallbacks(forget)
+            main.postDelayed(forget, MapCardPolicy.KEEP_MS)
+        }
+    }
+
+    fun stop(why: String) {
+        val p = projection ?: return
+        ended(why)
+        runCatching { p.stop() }
+    }
+
+    private fun ended(why: String) {
+        val p = projection ?: return
+        projection = null
+        log("sharing stopped: $why (${phone()})")
+        main.removeCallbacks(forget)
+        runCatching { p.unregisterCallback(callback) }
+        runCatching { display?.release() }
+        display = null
+        _state.value = State()
+        onEnd().also { onEnd = {} }
+    }
+
+    /** Android stops the sharing when the phone locks, without saying so. */
+    private fun phone(): String {
+        val c = app ?: return "phone unknown"
+        val locked = c.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
+        val on = c.getSystemService(PowerManager::class.java)?.isInteractive == true
+        return "phone locked=$locked screen on=$on"
+    }
+
+    private fun screen(context: Context): Pair<Int, Int> {
+        val metrics = context.resources.displayMetrics
+        return runCatching {
+            if (Build.VERSION.SDK_INT < 30) return@runCatching metrics.widthPixels to metrics.heightPixels
+            context.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds.let { it.width() to it.height() }
+        }.getOrDefault(metrics.widthPixels to metrics.heightPixels)
+    }
+
+    fun log(message: String) = AppLog.add("MAP", message)
+}

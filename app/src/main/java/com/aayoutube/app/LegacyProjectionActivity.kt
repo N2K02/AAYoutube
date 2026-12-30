@@ -674,6 +674,7 @@ class LegacyProjectionActivity : CarActivity(), LifecycleOwner, ViewModelStoreOw
                     )
                 }
             }
+            CarMapCard(carToken, Modifier.zIndex(15f))
             if (carSettings.open) CarSettingsPanel(carSettings, Modifier.zIndex(30f))
             AnimatedVisibility(
                 visible = controlsVisible && !carSettings.open,

@@ -308,6 +308,8 @@ internal class FullscreenCarPresentation(
                 )
             }
 
+            CarMapCard(carToken, Modifier.zIndex(15f))
+
             // Test-pattern probe overlay
             if (carTestPattern.visible && carTestPattern.owner == carToken &&
                 activeHost == carToken && experimentalVideoEnabled) {
