@@ -29,8 +29,8 @@ class HandoverPolicyTest {
 
     @Test fun theOldPlayerGoesOnForASecondNewPageButNotForEver() {
         assertEquals(HandoverPolicy.MAX_MS, HandoverPolicy.leftMs(2_000))
-        assertEquals(5_000, HandoverPolicy.leftMs(15_000))
-        assertEquals(0, HandoverPolicy.leftMs(20_000))
+        assertEquals(5_000, HandoverPolicy.leftMs(25_000))
+        assertEquals(0, HandoverPolicy.leftMs(30_000))
         assertEquals(0, HandoverPolicy.leftMs(60_000))
     }
 
@@ -47,6 +47,7 @@ class HandoverPolicyTest {
         assertFalse(HandoverPolicy.arrived(heard.copy(buffering = true)))
         assertFalse("an ad is not the video", HandoverPolicy.arrived(heard.copy(ad = true)))
         assertTrue(HandoverPolicy.arrived(heard))
-        assertTrue("two players never sound together for long", HandoverPolicy.MAX_MS <= 10_000)
+        assertTrue("the car's network needed more than 10 s", HandoverPolicy.MAX_MS >= 15_000)
+        assertTrue("the new page stays silent for as long, see quietMs in aay.js", HandoverPolicy.MAX_MS + 1_000 <= 20_000)
     }
 }

@@ -230,7 +230,7 @@
    * page at a time, so this one starts silent: a video that never had sound does not ask for it. YouTube
    * reads and writes what it wants meanwhile, and gets that with loud(). */
   var loudNow = null;
-  var quietMs = Math.min(10000, (Number(window.__AAY_QUIET_UNTIL) || 0) - Date.now());
+  var quietMs = Math.min(20000, (Number(window.__AAY_QUIET_UNTIL) || 0) - Date.now());
   if (!BROWSE && quietMs > 0) try {
     var mutedProp = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'muted');
     var quietPlay = HTMLMediaElement.prototype.play, wished = new WeakMap(), quieted = new Set();
