@@ -13,3 +13,4 @@ for (const [low, high] of [['tiny', 'tiny'], ['tiny', 'hd1080'], ['large', 'hd10
   for (let i = 0; i < 5; i++) { await g.waitForTimeout(i ? 4000 : 500); console.log('RANGE', at(), '  ', await look()); }
 }
 await b.close();
+// 1798616906
