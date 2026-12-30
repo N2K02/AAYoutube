@@ -439,7 +439,7 @@ def look_from_music():
     home()
     time.sleep(8)
     standin.Handler.orders.append("__aay.audioMode(true, false); __aay.songMode(true)")
-    time.sleep(40)
+    time.sleep(55)  # decoding stops after about 40, and the copy that waits is lined up once more then
 
     def press():
         standin.Handler.orders.append("__aay.expectLook()")
