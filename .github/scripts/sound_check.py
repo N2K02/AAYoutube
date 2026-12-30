@@ -522,8 +522,8 @@ def second_display():
     return max(ids)
 
 
-def show_on(display):
-    shell(f"am start -W --display {display} -f 0x10008000 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n {PACKAGE}/.MainActivity")
+def show_on(display, by="-a android.intent.action.MAIN -c android.intent.category.LAUNCHER"):
+    shell(f"am start -W --display {display} -f 0x10008000 {by} -n {PACKAGE}/.MainActivity")
 
 
 def to_the_other_screen():
@@ -558,12 +558,13 @@ def pause_after_move():
 
 def tap_after_pause():
     """Paused in the car, then another window opens the video: it stays paused. The first tap on it plays, and so does the car."""
+    not_from_its_icon = "-a android.intent.action.VIEW"  # its icon opens YouTube's home page
     show_on(SCREEN[0])
     time.sleep(15)
     shell("cmd media_session dispatch pause")
     time.sleep(3)
     for title, ask in (("a tap", "input tap 540 450"), ("Play", "cmd media_session dispatch play")):
-        show_on(0)
+        show_on(0, not_from_its_icon)
         time.sleep(12)
         if shown() != 2:
             PROBLEMS.append(f"The pause is lost in another window: {shown()}")
@@ -573,7 +574,7 @@ def tap_after_pause():
             PROBLEMS.append(f"{title} on the paused video does nothing: {shown()}")
         shell("cmd media_session dispatch pause")
         time.sleep(2)
-        show_on(SCREEN[0])
+        show_on(SCREEN[0], not_from_its_icon)
         time.sleep(12)
     shell("cmd media_session dispatch play")
     time.sleep(5)

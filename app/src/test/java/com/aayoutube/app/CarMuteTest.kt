@@ -40,6 +40,20 @@ class CarMuteTest {
         assertEquals(Press.PAUSE, mute.pressed(true, true, 70_000))
     }
 
+    @Test fun pauseOnTheCarsScreenIsNotTheMuteButton() {
+        val mute = CarMute()
+        mute.pressed(paused = false, free = true, now = 10_000) // a command, from Android Auto's Pause
+        mute.key(20_000)
+        assertEquals("sound off while it is paused", Press.PAUSE, mute.pressed(true, true, 20_003))
+        mute.key(30_000)
+        assertEquals("and on", Press.PAUSE, mute.pressed(true, true, 30_003))
+        // The button twice, as a key.
+        mute.key(40_000)
+        assertEquals(Press.PAUSE, mute.pressed(false, true, 40_003))
+        mute.key(50_000)
+        assertEquals(Press.PLAY, mute.pressed(true, true, 50_003))
+    }
+
     @Test fun aStateFromBeforeThePauseDoesNotEndIt() {
         val mute = CarMute()
         mute.pressed(false, true, 10_000)
@@ -59,6 +73,7 @@ class CarMuteTest {
         assertFalse(CarMute.fromCar(false, "Android Auto"))
         for (own in listOf("the app", "the notification", "Bluetooth", "unknown")) assertFalse(own, CarMute.fromCar(true, own))
         val pause = read("PlaybackService.kt").substringAfter("override fun onPause() {").substringBefore("send(Msg.PAUSE)")
+        assertTrue(read("PlaybackService.kt").contains("if (it == \"Key pause\") carMute.key("))
         assertTrue(pause.contains("if (soundOnAgain(asked(\"Pause\"))) return"))
     }
 
