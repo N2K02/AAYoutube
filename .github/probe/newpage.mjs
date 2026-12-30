@@ -17,7 +17,7 @@ async function open(car, url, quiet) {
       if (k === 'yt-player-quality' && /"data":"hd720"/.test(v)) { const o = JSON.parse(v); o.data = JSON.stringify({ quality: 720, previousQuality: 240 }); v = JSON.stringify(o); } return set.call(this, k, v); }; }
   }, [car, quiet, kind]);
   await g.addInitScript({ path: dir + 'cover.js' }); await g.addInitScript({ path: dir + 'aay.js' });
-  await g.goto(url); return g;
+  await g.goto(url, { waitUntil: 'commit' }); return g;
 }
 const old = await open(false, 'https://m.youtube.com/watch?v=dQw4w9WgXcQ&aay=1', false); await old.waitForTimeout(25000);
 const place = await old.evaluate(() => document.querySelector('video').currentTime);
