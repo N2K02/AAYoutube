@@ -185,6 +185,7 @@
   /* While the copy is heard the player's volume is 0, and its speed may differ for a moment to meet the copy.
    * YouTube and aay.js read what they set themselves, and get that afterwards. The player is not muted: Android's
    * sound belongs to the page as long as one of the two has it, so it is never given away and asked for again. */
+  var calm = null; // giving back what was there is no news for YouTube either
   function Shield(v, level) {
     var s = this;
     this.v = v;
@@ -198,6 +199,7 @@
   Shield.prototype.speed = function (x) { this.moving = true; rate.set.call(this.v, x); };
   Shield.prototype.steady = function () { this.moving = false; if (rate.get.call(this.v) !== this.rate) rate.set.call(this.v, this.rate); };
   Shield.prototype.end = function () {
+    calm = { v: this.v, until: performance.now() + 150 };
     delete this.v.volume;
     delete this.v.playbackRate;
     volume.set.call(this.v, this.volume);
@@ -267,7 +269,7 @@
   function log(text) { console.log('[aay] sound cover: ' + text); }
   function tapeOf(v) { return v && (bySrc.get(v.currentSrc) || bySrc.get(v.src)); }
 
-  function drop(why) {
+  function drop(why, how) {
     var was = c;
     if (!was) return;
     c = null;
@@ -276,7 +278,7 @@
     guarded(function () { pause.call(was.audio); was.audio.removeAttribute('src'); was.audio.load(); });
     guarded(function () { URL.revokeObjectURL(was.url); });
     log(why);
-    guarded(function () { was.done(was.phase); });
+    guarded(function () { was.done(how && was.phase !== 'loading' ? how : was.phase); });
   }
 
   /** The player's element can be replaced by a new one meanwhile, which must not be heard either. */
@@ -354,7 +356,7 @@
   // These come before every listener of aay.js and YouTube.
   ['volumechange', 'ratechange'].forEach(function (type) {
     window.addEventListener(type, function (e) {
-      if (c && c.shield && c.shield.v === e.target) e.stopImmediatePropagation();
+      if (c && c.shield && c.shield.v === e.target || calm && calm.v === e.target && performance.now() < calm.until) e.stopImmediatePropagation();
     }, true);
   });
   window.addEventListener('loadstart', function (e) {
@@ -375,7 +377,7 @@
       return '';
     },
     /** Plays the copy, then calls [change], which makes the player load another stream. [done] hears how it ended:
-     *  'done', 'covering' if the change was made but not hidden to its end, or 'loading' if nothing changed.
+     *  'done', 'stopped' by stop(), 'covering' if the change was made but not hidden to its end, or 'loading' if nothing changed.
      *  [same] says whether it is still the same video. */
     start: function (player, change, done, same) {
       var v = player(), why = this.ready(v);
@@ -421,7 +423,7 @@
       if (!c) return;
       var v = c.player(), at = c.audio.currentTime;
       if (!stay && c.phase === 'covering' && v && c.same() && !v.seeking && Math.abs(v.currentTime - at) > 0.5) v.currentTime = at;
-      drop(why);
+      drop(why, 'stopped');
     },
     /** Where the sound is that is heard, in seconds, while the player loads; null otherwise. */
     heardAt: function () { return c && c.phase === 'covering' && !c.audio.paused ? c.audio.currentTime : null; },

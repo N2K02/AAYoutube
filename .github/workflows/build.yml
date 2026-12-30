@@ -123,7 +123,8 @@ jobs:
       - name: Verify injected JavaScript and mini-player behavior
         run: |
           node --check app/src/main/assets/aay.js
-          node --test .github/scripts/miniplayer.test.cjs
+          node --check app/src/main/assets/cover.js
+          node --test .github/scripts/miniplayer.test.cjs .github/scripts/cover.test.cjs
 
       - name: Build APK
         env:

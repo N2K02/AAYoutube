@@ -1,0 +1,303 @@
+'use strict';
+// cover.js: the copy of the sound, and how the player and the copy change over.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+
+const source = fs.readFileSync('app/src/main/assets/cover.js', 'utf8');
+const bytes = (...parts) => Uint8Array.from(parts.flatMap(p => typeof p === 'string' ? [...Buffer.from(p, 'latin1')] : p));
+const box = (type, size) => bytes([0, 0, size >> 8, size & 255], type, Array(size - 8).fill(type.charCodeAt(0)));
+const MP4 = { type: 'audio/mp4; codecs="mp4a.40.2"', header: [box('ftyp', 24), box('free', 12), box('moov', 200)],
+  segment: n => [box('styp', 16), box('sidx', 40), box('moof', 90 + n), box('mdat', 700 + n)] };
+const ebml = (id, size, fill = 7) => bytes(id, [0x40 | size >> 8, size & 255], Array(size).fill(fill));
+const WEBM = { type: 'audio/webm; codecs="opus"',
+  header: [ebml([0x1A, 0x45, 0xDF, 0xA3], 30), bytes([0x18, 0x53, 0x80, 0x67, 1, 255, 255, 255, 255, 255, 255, 255]), ebml([0x15, 0x49, 0xA9, 0x66], 40), ebml([0x16, 0x54, 0xAE, 0x6B], 90)],
+  segment: n => [ebml([0x1F, 0x43, 0xB6, 0x75], 600 + n)] };
+const joined = list => Buffer.concat(list.map(x => Buffer.from(x)));
+
+/** A page with media elements on one clock; [advance] moves it, runs the timers and plays what plays. */
+function page(options = {}) {
+  const clock = { t: 1000 }, timers = [], windowListeners = new Map(), logs = [], created = [];
+  let serial = 0;
+  class Media {
+    constructor(tag) {
+      Object.assign(this, { tagName: tag, paused: true, ended: false, seeking: false, readyState: 4, duration: 300, currentTime: 0, currentSrc: '', src: '',
+        volume_: 1, rate_: 1, buffered_: [] });
+      this.buffered = { get length() { return self.buffered_.length; }, start: i => self.buffered_[i][0], end: i => self.buffered_[i][1] };
+      const self = this;
+    }
+    get volume() { return this.volume_; } set volume(x) { this.volume_ = x; emit('volumechange', this); }
+    get playbackRate() { return this.rate_; } set playbackRate(x) { this.rate_ = x; emit('ratechange', this); }
+    play() { this.paused = false; if (options.refuse && this.tagName === 'AUDIO') { this.paused = true; return Promise.reject(Object.assign(new Error('no'), { name: 'NotAllowedError' })); } return Promise.resolve(); }
+    pause() { this.paused = true; }
+    load() {}
+    removeAttribute() {}
+  }
+  const heard = [];
+  function emit(type, target) {
+    let stopped = false;
+    for (const fn of windowListeners.get(type) || []) { fn({ type, target, stopImmediatePropagation() { stopped = true; } }); if (stopped) return; }
+    heard.push([type, target.tagName]);
+  }
+  class Emitter { constructor() { this.on = {}; } addEventListener(t, fn) { (this.on[t] = this.on[t] || []).push(fn); } fire(t) { for (const fn of this.on[t] || []) fn({}); } }
+  class SourceBuffer extends Emitter {
+    constructor(source) { super(); this.source = source; this.data = []; this.timestampOffset = 0; }
+    get buffered() { const b = this.source.range; return { length: b ? 1 : 0, start: () => b[0], end: () => b[1] }; }
+    appendBuffer(d) { if (options.full) throw Object.assign(new Error('full'), { name: 'QuotaExceededError' }); this.data.push(Buffer.from(d.buffer ? d : new Uint8Array(d))); later(() => this.fire('updateend'), 1); }
+    abort() {} changeType() {}
+  }
+  class MediaSource extends Emitter {
+    constructor() { super(); this.readyState = 'open'; this.buffers = []; this.range = [0, options.copied === undefined ? 90 : options.copied]; created.push(this); }
+    addSourceBuffer() { const b = new SourceBuffer(this); this.buffers.push(b); return b; }
+  }
+  const later = (fn, ms, every) => { timers.push({ id: ++serial, at: clock.t + ms, fn, every }); return serial; };
+  const clear = id => { const i = timers.findIndex(t => t.id === id); if (i >= 0) timers.splice(i, 1); };
+  const elements = [];
+  const URL = { n: 0, createObjectURL(s) { s.url = 'blob:' + ++URL.n; later(() => { if (elements.some(e => e.src === s.url)) s.fire('sourceopen'); }, 1); return s.url; }, revokeObjectURL() {} };
+  const window = { MediaSource, SourceBuffer, __AAY_BROWSE: !!options.browse,
+    addEventListener(t, fn) { windowListeners.set(t, [...windowListeners.get(t) || [], fn]); } };
+  window.top = window.self = window;
+  const document = { createElement: tag => { const e = new Media(tag.toUpperCase()); elements.push(e); e.buffered_ = [[0, options.copied === undefined ? 90 : options.copied]]; return e; } };
+  vm.runInNewContext(source, { window, document, location: { hostname: 'm.youtube.com' }, HTMLMediaElement: Media, URL, performance: { now: () => clock.t },
+    console: { log: x => logs.push(x) }, setTimeout: later, setInterval: (fn, ms) => later(fn, ms, ms), clearInterval: clear, clearTimeout: clear,
+    ArrayBuffer, Uint8Array, WeakMap, Map, Object, Math, String, Error }, { filename: 'cover.js' });
+  const video = new Media('VIDEO');
+  elements.push(video);
+  const self = {
+    window, logs, elements, created, heard, emit, clock, cover: window.__aayCover, video,
+    audio: () => elements.filter(e => e.tagName === 'AUDIO').at(-1),
+    /** The player feeds its video element like YouTube: in pieces of [size] bytes. */
+    feed(kind, segments, size = 333, v = video) {
+      const s = new window.MediaSource(), url = URL.createObjectURL(s), b = s.addSourceBuffer(kind.type);
+      v.src = v.currentSrc = url; v.buffered_ = [[0, 90]];
+      const all = joined([...kind.header, ...segments.flatMap(kind.segment)]);
+      for (let i = 0; i < all.length; i += size) b.appendBuffer(Uint8Array.from(all.subarray(i, i + size)));
+      return { source: s, buffer: b, all };
+    },
+    async advance(ms, each) {
+      for (const end = clock.t + ms; clock.t < end;) {
+        clock.t += 5;
+        for (const e of elements) if (!e.paused && !e.seeking && e.readyState >= 3) e.currentTime += 0.005 * e.rate_;
+        for (const t of timers.filter(t => t.at <= clock.t)) { if (!timers.includes(t)) continue; if (t.every) t.at = clock.t + t.every; else clear(t.id); t.fn(); }
+        if (each) each();
+        await null;
+      }
+    },
+  };
+  return self;
+}
+
+for (const [name, kind] of [['MP4', MP4], ['WebM', WEBM]]) {
+  test(`the copy holds whole ${name} pieces, however the player was fed`, () => {
+    const { Tape } = page().cover;
+    for (const size of [1, 7, 64, 5000]) {
+      const tape = new Tape(kind.type), all = joined([...kind.header, ...[1, 2, 3].flatMap(kind.segment)]);
+      for (let i = 0; i < all.length; i += size) tape.push(Uint8Array.from(all.subarray(i, i + size)), 0);
+      const units = tape.playable();
+      assert.equal(units.length, 3, `${size} bytes at a time`);
+      assert.deepEqual(Buffer.from(units[0].init.data), joined(kind.header));
+      [1, 2, 3].forEach((n, i) => assert.deepEqual(Buffer.from(units[i].data), joined(kind.segment(n))));
+    }
+  });
+
+  test(`${name}: an unfinished piece is left out, and an abort starts a new one`, () => {
+    const { Tape } = page().cover, tape = new Tape(kind.type), piece = joined(kind.segment(1));
+    tape.push(Uint8Array.from(joined([...kind.header, ...kind.segment(5)])), 0);
+    tape.push(Uint8Array.from(piece.subarray(0, 100)), 0);
+    assert.equal(tape.playable().length, 1);
+    tape.splitter.reset();
+    tape.push(Uint8Array.from(piece), 0);
+    assert.equal(tape.playable().length, 2);
+  });
+}
+
+test('a WebM cluster of unknown size ends where the next one starts', () => {
+  const { Tape } = page().cover, tape = new Tape(WEBM.type);
+  const open = bytes([0x1F, 0x43, 0xB6, 0x75, 1, 255, 255, 255, 255, 255, 255, 255]), block = ebml([0xA3], 50);
+  tape.push(Uint8Array.from(joined([...WEBM.header, open, block, block, open, block, open])), 0);
+  assert.deepEqual(Array.from(tape.playable(), u => u.data.length), [open.length + 2 * block.length, open.length + block.length]);
+});
+
+test('something unknown is not guessed at: there is no copy then', () => {
+  const { Tape } = page().cover;
+  for (const kind of [MP4, WEBM]) {
+    const tape = new Tape(kind.type);
+    tape.push(Uint8Array.from(joined([...kind.header, ...kind.segment(1)])), 0);
+    tape.push(bytes([0, 0, 0, 2, 1, 2, 3, 4, 5, 6, 7, 8]), 0);
+    assert.equal(tape.playable().length, 0);
+  }
+});
+
+test('the copy never grows past its limit and keeps the newest, with their own header and place', () => {
+  const { Tape } = page().cover, tape = new Tape(MP4.type), big = Array.from({ length: 12 }, () => bytes([0, 9, 0, 0], 'mdat', Array(9 * 65536 - 8).fill(1)));
+  tape.push(Uint8Array.from(joined(MP4.header)), 0);
+  big.forEach((b, i) => { tape.push(box('moof', 80), i); tape.push(b, i); });
+  assert.ok(tape.bytes <= 5e6 && tape.units.length === 8, `${tape.bytes} bytes in ${tape.units.length}`);
+  assert.equal(tape.playable().at(-1).offset, 11);
+  tape.retype(WEBM.type);
+  tape.push(Uint8Array.from(joined([...WEBM.header, ...WEBM.segment(1)])), 0);
+  assert.equal(tape.playable().length, 1, 'one track can play only one type');
+});
+
+test('the player gets its data and errors as always, and only sound is copied', () => {
+  const p = page(), { buffer, all } = p.feed(MP4, [1, 2]);
+  assert.deepEqual(Buffer.concat(buffer.data), all);
+  p.video.paused = false; p.video.currentTime = 10;
+  assert.equal(p.cover.ready(p.video), '');
+  const other = page();
+  other.feed({ ...MP4, type: 'video/mp4; codecs="avc1.42c01f"' }, [1, 2]);
+  other.video.paused = false;
+  assert.equal(other.cover.ready(other.video), 'no copy');
+  assert.throws(() => page({ full: true }).feed(MP4, [1]), { name: 'QuotaExceededError' });
+});
+
+test('when a cover may start', () => {
+  const p = page();
+  assert.equal(p.cover.ready(p.video), 'not playing');
+  p.video.paused = false;
+  assert.equal(p.cover.ready(p.video), 'no copy');
+  const { source } = p.feed(MP4, [1, 2]);
+  assert.equal(p.cover.ready(p.video), '');
+  p.video.buffered_ = [[0, 12]];
+  assert.equal(p.cover.ready(p.video), 'little loaded');
+  p.video.buffered_ = [[0, 90]];
+  source.fire('sourceclose');
+  assert.equal(p.cover.ready(p.video), 'no copy', 'a stream that is gone is forgotten');
+  assert.equal(page({ browse: true }).cover, undefined);
+});
+
+/** Plays, then changes the stream under cover: the player is away for [gone] ms and comes back [late] seconds behind. */
+async function change(p, { gone = 900, late = 0, paused = false } = {}) {
+  p.feed(MP4, [1, 2, 3]);
+  p.video.paused = false; p.video.currentTime = 40;
+  const seen = { least: 1, how: '' };
+  const loud = () => { const a = p.audio(); return (p.video.paused || p.video.readyState < 3 ? 0 : p.video.volume_) + (a && !a.paused && p.cover.busy ? a.volume_ : 0); };
+  const why = p.cover.start(() => p.video, () => {
+    const at = p.video.currentTime;
+    p.video.readyState = 1; p.video.paused = paused;
+    p.video.src = p.video.currentSrc = 'blob:new';
+    p.emit('loadstart', p.video);
+    seen.back = p.clock.t + gone; seen.at = at - late;
+  }, how => { seen.how = how; }, p.same);
+  assert.equal(why, '');
+  seen.step = () => {
+    if (seen.back && p.clock.t >= seen.back) { seen.back = 0; p.video.currentTime = seen.at; p.video.readyState = 4; }
+    seen.least = Math.min(seen.least, loud());
+  };
+  return seen;
+}
+
+test('a change of stream is never silent, and the player ends where the sound was, as it was', async () => {
+  for (const late of [0, 0.4, 3]) {
+    const p = page();
+    p.video.volume_ = 0.8;
+    const seen = await change(p, { late });
+    await p.advance(7000, seen.step);
+    assert.equal(seen.how, 'done', p.logs.join('; '));
+    assert.ok(seen.least >= 0.79, `never weaker than before: ${seen.least}`);
+    assert.ok(Math.abs(p.video.currentTime - 47) < 0.03, `${p.video.currentTime} instead of 47`);
+    assert.deepEqual([p.video.volume, p.video.playbackRate], [0.8, 1]);
+    assert.equal(Object.getOwnPropertyDescriptor(p.video, 'volume'), undefined, 'nothing is left on the player');
+    assert.equal(p.audio().paused, true);
+    assert.equal(p.heard.filter(([type, tag]) => tag === 'VIDEO' && /change/.test(type)).length, 0, 'YouTube notices no volume or speed');
+  }
+});
+
+test('the copy holds the same sound: the last header and every whole piece', async () => {
+  const p = page(), seen = await change(p);
+  await p.advance(300, seen.step);
+  assert.deepEqual(Buffer.concat(p.created.at(-1).buffers[0].data), joined([...MP4.header, ...[1, 2, 3].flatMap(MP4.segment)]));
+});
+
+test('at another speed both keep it, and a speed set meanwhile counts for both', async () => {
+  const p = page();
+  p.video.rate_ = 1.5;
+  const seen = await change(p, { gone: 2500 });
+  await p.advance(2000, seen.step);
+  assert.equal(p.audio().rate_, 1.5);
+  p.video.playbackRate = 2;
+  assert.equal(p.video.playbackRate, 2);
+  await p.advance(100, seen.step);
+  assert.equal(p.audio().rate_, 2);
+  await p.advance(6000, seen.step);
+  assert.equal(seen.how, 'done');
+  assert.equal(p.video.rate_, 2);
+});
+
+test('the player says where the sound is while it loads', async () => {
+  const p = page(), seen = await change(p, { gone: 3000 });
+  assert.equal(p.cover.heardAt(), null);
+  await p.advance(2500, seen.step);
+  assert.ok(Math.abs(p.cover.heardAt() - 42.5) < 0.05, String(p.cover.heardAt()));
+});
+
+test('nothing changes when the copy cannot play or is too short', async () => {
+  for (const options of [{ refuse: true }, { copied: 45 }]) {
+    const p = page(options), seen = await change(p);
+    let changed = false;
+    await p.advance(5000, () => { changed = changed || p.video.currentSrc === 'blob:new'; });
+    assert.equal(seen.how, 'loading', p.logs.join('; '));
+    assert.equal(changed, false);
+    assert.equal(p.video.volume_, 1);
+  }
+});
+
+test('stop(): the player alone is heard at once, from where the sound was', async () => {
+  const p = page(), seen = await change(p, { gone: 1500, late: 2 });
+  await p.advance(2300, seen.step);
+  p.cover.stop('pause');
+  assert.equal(seen.how, 'stopped');
+  assert.equal(p.cover.busy, false);
+  assert.equal(p.video.volume_, 1);
+  assert.ok(Math.abs(p.video.currentTime - 42.3) < 0.5, String(p.video.currentTime));
+  const q = page(), other = await change(q, { gone: 1500, late: 2 });
+  await q.advance(2300, other.step);
+  q.video.currentTime = 200;
+  q.cover.stop('the user jumps', true);
+  assert.equal(q.video.currentTime, 200, 'the user\'s own place counts');
+});
+
+test('another app takes the sound from both: the cover ends and leaves the player its volume', async () => {
+  const p = page(), seen = await change(p, { gone: 3000 });
+  await p.advance(1500, seen.step);
+  p.audio().paused = true; p.video.paused = true;
+  await p.advance(100);
+  assert.equal(seen.how, 'covering');
+  assert.equal(p.video.volume_, 1);
+});
+
+test('another video ends the cover without moving it', async () => {
+  const p = page();
+  let same = true;
+  p.same = () => same;
+  const seen = await change(p, { gone: 3000 });
+  await p.advance(1500, seen.step);
+  same = false; p.video.currentTime = 0;
+  await p.advance(100);
+  assert.equal(p.cover.busy, false);
+  assert.ok(p.video.currentTime < 1);
+});
+
+test('when the player does not come back, the copy plays to its end and the player gets its place', async () => {
+  const p = page({ copied: 60 }), seen = await change(p, { gone: 60000 });
+  await p.advance(21000, seen.step);
+  assert.equal(seen.how, 'covering');
+  assert.ok(Math.abs(p.video.currentTime - 59.7) < 0.3, String(p.video.currentTime));
+  assert.equal(p.video.volume_, 1);
+});
+
+test('a new element of the player is as silent as the old one, from its first moment', async () => {
+  const p = page(), seen = await change(p, { gone: 3000 });
+  await p.advance(1500, seen.step);
+  const next = Object.assign(p.audio().constructor ? new (p.video.constructor)('VIDEO') : {}, { currentTime: 38, paused: false, readyState: 4, src: 'blob:x', currentSrc: 'blob:x' });
+  const old = p.video;
+  p.elements.push(next); p.video = next;
+  p.emit('loadstart', next);
+  assert.equal(next.volume_, 0);
+  assert.equal(next.volume, 1);
+  assert.equal(old.volume_, 1, 'the old one gets its own back');
+  await p.advance(4000);
+  assert.equal(seen.how, 'done', p.logs.join('; '));
+  assert.equal(next.volume_, 1);
+});

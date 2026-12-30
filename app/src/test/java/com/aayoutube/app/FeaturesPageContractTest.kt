@@ -20,6 +20,7 @@ class FeaturesPageContractTest {
             "hideShorts" to "hideShorts",
             "hidePromos" to "hidePromos",
             "backgroundPlay" to "backgroundPlay",
+            "songMode" to "songMode",
             "autoContinue" to "autoContinue",
             "sponsorBlock" to "sponsorBlock",
             "sponsorExtra" to "sbExtra",

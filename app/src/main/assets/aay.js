@@ -3536,7 +3536,7 @@
     if (small && !(v.duration - v.currentTime >= LIGHT_LEAST_S)) return false;
     var actual = '', sound = soundFormat();
     try { actual = p.getPlaybackQuality(); } catch (e) {}
-    if (small && qualityHeight[actual] <= qualityHeight[chosen]) {
+    if (small && !isLight() && qualityHeight[actual] <= qualityHeight[chosen]) {
       qualityApply.player = p;
       qualityApply.key = qualityApply.last = light.key = key; // it started like this
       return true;
