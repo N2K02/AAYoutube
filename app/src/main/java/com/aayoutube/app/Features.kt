@@ -73,6 +73,8 @@ data class FeatureFlags(
     val seekSeconds: Int = PlayerPrefsPolicy.YOUTUBE_SEEK_SECONDS,
     val hideComments: Boolean = false,
     val hideEndCards: Boolean = false,
+    /** Automatically switch to audio-only when not watching to save bandwidth. */
+    val smartSongMode: Boolean = true,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("blockAds", blockAds)
@@ -92,6 +94,7 @@ data class FeatureFlags(
         .put("seekSeconds", seekSeconds)
         .put("hideComments", hideComments)
         .put("hideEndCards", hideEndCards)
+        .put("smartSongMode", smartSongMode)
 }
 
 /**
@@ -156,6 +159,7 @@ object Features {
             seekSeconds = PlayerPrefsPolicy.normalizeSeek(prefs.getInt("seekSeconds", d.seekSeconds)),
             hideComments = prefs.getBoolean("hideComments", d.hideComments),
             hideEndCards = prefs.getBoolean("hideEndCards", d.hideEndCards),
+            smartSongMode = prefs.getBoolean("smartSongMode", d.smartSongMode),
         )
     }
 
@@ -198,6 +202,7 @@ object Features {
             .putInt("seekSeconds", n.seekSeconds)
             .putBoolean("hideComments", n.hideComments)
             .putBoolean("hideEndCards", n.hideEndCards)
+            .putBoolean("smartSongMode", n.smartSongMode)
             .apply()
     }
 }

@@ -627,6 +627,20 @@
     if (tickTimer) { clearTimeout(tickTimer); tickTimer = 0; }
     schedTick();
   };
+
+  /* Smart Song Mode: drop video bandwidth to minimum (144p) when native tells us
+   * the user isn't watching. This supplements audioMode by telling the quality
+   * system to pick the tiniest video tier, so almost no video bytes are downloaded.
+   * Unlike audioOnly, the video element stays attached — only its quality goes to
+   * the floor. When the user returns, quality is restored immediately. */
+  A.songModeActive = !!window.__AAY_SONG_MODE;
+  A.songMode = function (entering) {
+    var on = !!entering;
+    if (on === A.songModeActive) return;
+    A.songModeActive = on;
+    console.log('[aay] smart song mode=' + on);
+    applyPreferredQuality();
+  };
   A.transit = function (ms) { transitUntil = Math.max(transitUntil, Date.now() + (ms || 1500)); };
   function inTransit() { return Date.now() < transitUntil; }
   function holding() { return !bgWatch.held && (inTransit() || phoneReturnActive() || A.audioOnly || (CFG.backgroundPlay !== false && (A.hold || A.isBg || A.inPip || A.isMini))); }
@@ -3594,6 +3608,8 @@
   }
   A.logPlayingFormat = logPlayingFormat;
   function desiredQuality() {
+    // Smart Song Mode: minimum video quality to save bandwidth while audio plays.
+    if (A.songModeActive) return 'tiny';
     if (bgSaverActive()) return BG_SAVER_QUALITY;
     var q = capForDevice(savedQuality());
     if ((A.inPip || A.isMini) && (q === 'auto' || qualityOrder.indexOf(q) > qualityOrder.indexOf(PIP_MAX_QUALITY)))

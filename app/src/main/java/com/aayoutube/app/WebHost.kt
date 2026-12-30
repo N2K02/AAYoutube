@@ -576,7 +576,8 @@ object WebHost {
             JSONObject.quote(bridgeToken) + ";window.__AAY_CFG=" + cfg +
             ";window.__AAY_CAR=" + (carDisplay || carShown) +
             ";window.__AAY_AUDIO_ONLY=" + carAudioRetained.value +
-            ";window.__AAY_QUIET_UNTIL=" + handover.until + ";\n" + source
+            ";window.__AAY_QUIET_UNTIL=" + handover.until +
+            ";window.__AAY_SONG_MODE=" + smartSong.active + ";\n" + source
     }
 
     private fun installScript(w: WebView) {
@@ -1302,6 +1303,12 @@ object WebHost {
         js("window.__aay&&window.__aay.setBg(${!shown && !inPip.value},${!PerformanceMonitor.screenOn()})")
         syncWebAudioMode()
         unseenVideo.refresh()
+        smartSong.onSignalsChanged(
+            screenOn = PerformanceMonitor.screenOn(),
+            appVisible = shown,
+            inPip = inPip.value,
+            inCar = carDisplay || carProjectionActive(),
+        )
     }
 
     private fun unexpectedlySilent(): Boolean = snapshot.value.let {
@@ -1315,6 +1322,11 @@ object WebHost {
 
     private val unseenVideo = UnseenVideo(main, { web as? BackgroundWebView }, { PerformanceMonitor.screenOn() }) {
         UnseenVideoPolicy.mayHide(shown, inPip.value, carDisplay || carProjectionActive(), Features.current.backgroundPlay)
+    }
+
+    /** Smart Song Mode: drops video to 144p when the user isn't watching. */
+    internal val smartSong = SmartSongController(main) { entering ->
+        js("window.__aay&&window.__aay.songMode&&window.__aay.songMode($entering)")
     }
 
     fun openUrl(url: String) {
@@ -2574,6 +2586,9 @@ object WebHost {
             AppLog.add("PLAY", "id=${s.id} \"${s.title}\" playing=${s.playing} buffering=${s.buffering} ad=${s.ad} ended=${s.ended} live=${s.live} pos=${s.posMs / 1000}s/${s.durMs / 1000}s rate=${s.rate} next=${s.canNext} prev=${s.canPrev}")
         }
         if (s.id.isNotBlank() && s.posMs > 0L && !s.ad) { lastGoodId = s.id; lastGoodPosMs = s.posMs }
+        if (s.id != previous.id || s.title != previous.title) {
+            smartSong.onContentChanged(s.title, s.artist, s.durMs)
+        }
         snapshot.value = s
         updateBackgroundPlaybackProbe()
         // The video may have been paused or loading when it could have been hidden: try again as it plays.
