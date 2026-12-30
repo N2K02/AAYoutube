@@ -1254,6 +1254,11 @@ fun FeaturesPage() {
                 }
             }
         }
+        Text("Android Auto", style = MaterialTheme.typography.titleMedium)
+        Card() {
+            Toggle("Map over the car's video", "Shows the Google Maps or Waze that is already running on this phone, in a card on the car's screen while a video plays. You can move it, resize it and close it there.", f.mapCard) { s, v -> s.copy(mapCard = v) }
+            if (f.mapCard) MapCardSetup()
+        }
         // Account action is shown only after YouTube's own configuration confirms login.
         // Wrap the controls on narrow screens rather than clipping a third button.
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1270,6 +1275,31 @@ fun FeaturesPage() {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
+}
+
+/** Android asks every time, on the phone, which app may be shared: there is nothing to set once and for all. */
+@Composable
+private fun MapCardSetup() {
+    val context = LocalContext.current
+    val map by RunningMap.state.collectAsState()
+    val onPhone = DisplayCompat.displayId(context) == android.view.Display.DEFAULT_DISPLAY
+    ListItem(
+        headlineContent = { Text(if (map.sharing) "Your map is shared" else "Share your map") },
+        supportingContent = {
+            Text(when {
+                !RunningMap.supported -> "This needs Android 14 or newer."
+                !onPhone -> "Do this on the phone."
+                map.sharing -> "Keep it open on the phone, with the screen on. Locking the phone ends it."
+                else -> "Pick Google Maps or Waze when Android asks. It asks once for every drive, and the picture only goes to the car's screen."
+            })
+        },
+        trailingContent = {
+            if (RunningMap.supported && onPhone) Button(onClick = {
+                if (map.sharing) RunningMap.stop("Settings") else context.startActivity(MapShare.askIntent(context))
+            }) { Text(if (map.sharing) "Stop" else "Share") }
+        },
+        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+    )
 }
 
 // ---------------------------------------------------------------------------- update
