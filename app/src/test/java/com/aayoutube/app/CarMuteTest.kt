@@ -85,6 +85,6 @@ class CarMuteTest {
         assertFalse("not for ever", mute.waits(10_000 + CarMute.WAIT_MS))
         val service = read("PlaybackService.kt")
         assertTrue(service.contains("if (mutedInCar()) return@Runnable again(60_000L)"))
-        assertTrue(service.contains("if (mutedInCar()) stopLater() else stopSelf()"))
+        assertTrue(service.contains("if (mutedInCar()) stopLater()\n"))
     }
 }

@@ -290,9 +290,8 @@ class PlaybackService : MediaBrowserServiceCompat() {
     private val retry = Runnable { if (!shuttingDown && !quitRequested && !bound) ensureWeb() }
     private val freeze = Runnable { if (!snapshot.playing && !recoveringPlayback && !quitRequested && outgoing != null) send(Msg.FREEZE) }
     private val idleStop: Runnable = Runnable {
-        if (!snapshot.playing && !recoveringPlayback && !quitRequested && !carAttached) {
-            if (mutedInCar()) stopLater() else stopSelf()
-        }
+        if (mutedInCar()) stopLater()
+        else if (!snapshot.playing && !recoveringPlayback && !quitRequested && !carAttached) stopSelf()
     }
     private fun stopLater() { handler.postDelayed(idleStop, 900_000L) }
     private val carMute = CarMute()
