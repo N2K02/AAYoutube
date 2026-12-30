@@ -9,12 +9,13 @@ internal object PlaybackRequests {
     // Not all are public in the SDK, but Android has sent them to every app for years.
     private const val VOLUME = "android.media.VOLUME_CHANGED_ACTION"
     private const val MUTE = "android.media.STREAM_MUTE_CHANGED_ACTION"
+    const val ANDROID_AUTO = "Android Auto"
     val VOLUME_ACTIONS = listOf(VOLUME, MUTE)
 
     fun caller(packageName: String?, own: String): String = when (packageName) {
         null, "" -> "unknown"
         own -> "the app"
-        "com.google.android.projection.gearhead" -> "Android Auto"
+        "com.google.android.projection.gearhead" -> ANDROID_AUTO
         "com.android.systemui" -> "the notification"
         "com.android.bluetooth", "com.google.android.bluetooth" -> "Bluetooth"
         else -> packageName.takeLast(40)

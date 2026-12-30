@@ -6,8 +6,10 @@ package com.aayoutube.app
  *
  * Only a pause that came the same way is taken back. A person's own pause stays: the phone's and the notification's, and
  * also the Pause on Android Auto's screen, which is a command and not a key, when the button's is a key.
+ *
+ * Other cars send Play at sound on (seen on a drive, Dec 30, 2026). There a second Pause is a Pause: [sendsPlay].
  */
-internal class CarMute {
+internal class CarMute(private var sendsPlay: Boolean = false, private val learned: () -> Unit = {}) {
     enum class Press { PAUSE, PLAY, SAME }
 
     private var byCar = false
@@ -27,11 +29,22 @@ internal class CarMute {
         if (!paused) {
             byCar = true
             byKey = key
-        } else if (byCar && byKey == key && free) {
+        } else if (byCar && byKey == key && free && !sendsPlay) {
             byCar = false
             return Press.PLAY
         }
         return Press.PAUSE
+    }
+
+    /** Play was asked for. The pause is over at once, not only when it is heard: a quick third press is a Pause again. */
+    fun played() { byCar = false }
+
+    /** Android Auto passed a Play key on: this car has a signal of its own for "sound on". */
+    fun playKey() {
+        byCar = false
+        if (sendsPlay) return
+        sendsPlay = true
+        learned()
     }
 
     /** It plays again, or somebody else decided. A state from just before the pause doesn't count. */

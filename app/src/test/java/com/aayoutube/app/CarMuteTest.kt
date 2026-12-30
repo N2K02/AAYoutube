@@ -54,6 +54,33 @@ class CarMuteTest {
         assertEquals(Press.PLAY, mute.pressed(true, true, 50_003))
     }
 
+    /** The log of a real car, times in ms: Pause at sound off, Play at sound on, also half a second later. */
+    @Test fun aCarThatSendsPlayNeedsNoSecondPause() {
+        var kept = 0
+        val mute = CarMute(learned = { kept++ })
+        fun pause(paused: Boolean, now: Long): Press { mute.key(now); return mute.pressed(paused, true, now + 1) }
+        assertEquals(Press.PAUSE, pause(paused = false, now = 96_772))
+        mute.playKey(); mute.played()
+        assertEquals("off again before the player has reported that it plays", Press.PAUSE, pause(paused = true, now = 97_600))
+        assertEquals("sound off twice, as when the car goes", Press.PAUSE, pause(paused = true, now = 105_000))
+        mute.playKey()
+        assertEquals("learned once", 1, kept)
+        val next = CarMute(sendsPlay = true)
+        next.key(10_000)
+        next.pressed(false, true, 10_001)
+        next.key(20_000)
+        assertEquals("also after a restart", Press.PAUSE, next.pressed(true, true, 20_001))
+        assertTrue("the app stays reachable for the Play", next.waits(30_000))
+        assertTrue(read("PlaybackService.kt").contains("if (it == \"Key play\" && caller == PlaybackRequests.ANDROID_AUTO) carMute.playKey()"))
+    }
+
+    @Test fun aQuickThirdPressIsAPauseInEveryCar() {
+        val mute = CarMute()
+        mute.pressed(false, true, 10_000)
+        assertEquals(Press.PLAY, mute.pressed(true, true, 10_500))
+        assertEquals("the player has not reported yet", Press.PAUSE, mute.pressed(true, true, 11_000))
+    }
+
     @Test fun aStateFromBeforeThePauseDoesNotEndIt() {
         val mute = CarMute()
         mute.pressed(false, true, 10_000)
