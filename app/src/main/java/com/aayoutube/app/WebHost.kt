@@ -2640,7 +2640,7 @@ object WebHost {
             keepCarSound()
         }
         if (incoming.userPaused && !incoming.playing) {
-            if (CarFocusPolicy.waits(inCar(), previous, otherMediaHeldSince != 0L)) carFocus.wait()
+            if (CarFocusPolicy.waits(inCar(), previous, otherMediaHeldSince != 0L)) carFocus.keep()
             else carFocus.release("paused by the user", unlessWaiting = true)
         }
         if (nextVideo.active) playbackWanted = true

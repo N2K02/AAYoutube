@@ -42,7 +42,7 @@ internal class CarFocus(
     private val limit = Runnable { release("no next video") }
 
     /** Until it plays again, another app wants the sound, or the car goes away. */
-    fun wait() {
+    fun keep() {
         waiting = true
         main.removeCallbacks(limit)
         if (request != null) return
