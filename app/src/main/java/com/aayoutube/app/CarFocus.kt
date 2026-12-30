@@ -18,7 +18,8 @@ internal object CarFocusPolicy {
      * Paused in the car: like every music app, this one keeps the sound until another app wants it. Android Auto closes
      * the car's channel a few seconds after nobody has it, and the car's buttons (sound on again) reach no app any more.
      */
-    fun waits(inCar: Boolean, before: Snap, held: Boolean): Boolean = inCar && before.playing && !before.userPaused && !held
+    fun waits(inCar: Boolean, before: Snap, held: Boolean): Boolean = 
+        inCar && (before.playing || before.betweenVideos) && !before.userPaused && !held
 
     /** Lowered for a moment, as for a direction, is not taken. */
     fun taken(change: Int): Boolean = change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
@@ -38,6 +39,7 @@ internal class CarFocus(
     private val main: Handler,
     private val audio: () -> AudioManager?,
     private val heard: () -> Boolean,
+    private val paused: () -> Boolean,
 ) {
     private var request: AudioFocusRequest? = null
     private var waiting = false
@@ -72,7 +74,7 @@ internal class CarFocus(
             .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
             .setOnAudioFocusChangeListener({ change ->
-                taken = CarFocusPolicy.taken(change)
+                taken = paused() && CarFocusPolicy.taken(change) // Not when our own video plays on.
                 // For good: the next video has it, or another app.
                 if (change == AudioManager.AUDIOFOCUS_LOSS) release("handed over")
             }, main)

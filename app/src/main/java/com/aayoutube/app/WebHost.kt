@@ -892,7 +892,7 @@ object WebHost {
         { js("window.__aay&&window.__aay.goOn&&window.__aay.goOn()") },
         { stopKeepingCarSound(); publish(snapshot.value.copy(advancing = false)) })
     private val carFocus = CarFocus(main, { app.getSystemService(android.media.AudioManager::class.java) },
-        { snapshot.value.let { CarFocusPolicy.heard(it.playing, it.buffering) } })
+        { snapshot.value.let { CarFocusPolicy.heard(it.playing, it.buffering) } }, { snapshot.value.userPaused })
     private fun stopKeepingCarSound() = carFocus.release("none came")
     internal fun inCar(): Boolean = carDisplay || carProjectionActive() || carConnectionType > CarConnectionPolicy.NOT_CONNECTED
     internal val carSoundTaken: Boolean get() = carFocus.taken
