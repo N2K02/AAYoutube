@@ -59,6 +59,8 @@ jobs:
           ./gradlew --no-daemon testDebugUnitTest -PuseN2K02Libraries=true
   film:
     needs: apk
+    env:
+      ONLY: swipes
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
@@ -103,7 +105,7 @@ jobs:
         run: |
           { sudo apt-get update -q; sudo apt-get install -yq ffmpeg python3-numpy python3-scipy; } >/dev/null
           FILMS=("after=$PWD/apk/app.apk")
-          if git log -1 --format=%B | grep -q compare; then
+          if git log -1 --format=%B | grep -q .; then
             gh release download experimental-pr-72-run-1195 --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --output "$RUNNER_TEMP/before.apk"
             FILMS=("before=$RUNNER_TEMP/before.apk" "${FILMS[@]}")
           fi
