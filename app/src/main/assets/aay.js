@@ -3536,9 +3536,9 @@
    * (SmartSongPolicy), and cover.js carries the sound over both changes. If that is not possible, nothing
    * changes until the next video.
    *
-   * This is NOT true audio-only: YouTube's DASH API does not expose audio-only streams without Premium.
-   * The smallest video tier ('tiny', 144p) minimises video bandwidth while keeping the same audio track,
-   * playback position, speed, volume, queue and lyrics. One session, one player, no second audible stream. */
+   * 144p is as small as it gets. YouTube's web player offers nothing below it and always loads a picture; a page
+   * that says it is hidden is stopped, not played as sound alone (read on m.youtube.com, Dec 30, 2026). At 144p the
+   * picture was about 57 kbit/s and the sound 127: some 25 of 82 MB an hour. */
   var SONG_LEAST_S = 60, SONG_RETRY_MS = 30000, SONG_RETRY_BACK_MS = 5000, SONG_WAIT_MS = 24000;
   A.songModeActive = startsSmall;
   var song = { since: 0, screenOff: false, stored: startsSmall, key: '', fails: 0, retryAt: 0, retryBackAt: 0, why: '' };
