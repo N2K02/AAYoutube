@@ -26,6 +26,8 @@ SECONDS = 1500
 SOUND = "sine=frequency=330"
 NOISE = "anoisesrc=color=pink:seed=1:amplitude=0.3,highpass=f=80"
 SIZE, FPS, RATE = "1280x720", 30, "1500k"
+PICTURE = "testsrc2=size={size}:rate={rate}"
+LOOK = ""  # what a check adds to the end of the page
 
 
 def run(*args):
@@ -78,7 +80,7 @@ class Handler(BaseHTTPRequestHandler):
             if "list=PLsongs" in self.path:
                 time.sleep(0.4)  # as long as YouTube takes at best
             with open(os.path.join(HERE, "standin_page.html"), encoding="utf-8") as f:
-                page = f.read().replace("DURATION", str(SECONDS)).replace("CODEC", "avc1.42c01f")
+                page = f.read().replace("DURATION", str(SECONDS)).replace("CODEC", "avc1.42c01f").replace("</body>", LOOK + "</body>")
             self.answer(page.encode(), "text/html; charset=utf-8")
         else:
             self.answer(b"", "text/plain", 404)
@@ -96,8 +98,8 @@ def start():
     at = lambda name: os.path.join(work, name)
     make = []
     for name, source, codec in (
-            ("hd720", f"testsrc2=size={SIZE}:rate={FPS}", ["-b:v", RATE]),
-            ("tiny", f"testsrc2=size=256x144:rate={FPS}", ["-b:v", "90k"]),
+            ("hd720", PICTURE.format(size=SIZE, rate=FPS), ["-b:v", RATE]),
+            ("tiny", PICTURE.format(size="256x144", rate=FPS), ["-b:v", "90k"]),
             ("audio", SOUND, ["-c:a", "aac", "-b:a", "96k"]),
             ("other", "sine=frequency=990", ["-c:a", "aac", "-b:a", "64k"])):  # every second song of the list PLsongs
         os.mkdir(at(name))
