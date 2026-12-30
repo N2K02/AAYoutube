@@ -36,6 +36,8 @@ class MainActivity : ComponentActivity() {
 
     private var compatConnection: CompatMediaConnection? = null
     private var watchTabVisible = true
+    /** Where the video is, as Android was last told. */
+    private var lastHint: Rect? = null
     /** On the way into the floating window: the app's own buttons are not part of the picture. */
     internal val shrinking = mutableStateOf(false)
     internal val previewPip = mutableStateOf(false)
@@ -241,7 +243,7 @@ class MainActivity : ComponentActivity() {
         // floating window size. Never feed it a rect measured *inside* PiP:
         // that can keep shrinking the hint across state updates.
         if (!WebHost.phonePreviewOnly && !isInPictureInPictureMode && WebHost.pipSourceRect(bounds))
-            builder.setSourceRectHint(bounds)
+            builder.setSourceRectHint(bounds).also { lastHint = Rect(bounds) }
         if (Build.VERSION.SDK_INT >= 31) {
             builder.setAutoEnterEnabled(
                 Features.current.autoPip && watchTabVisible && WebHost.snapshot.value.playing &&
@@ -268,11 +270,10 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT in 26..30 && Features.current.autoPip &&
             watchTabVisible && WebHost.snapshot.value.playing &&
             WebHost.isOnWatchPage() && onPhoneScreen()) {
-            // Capture full-player bounds BEFORE PiP CSS mutates the page.
-            val params = pipParams()
-            if (!WebHost.phonePreviewOnly) WebHost.pip(true)
-            val entered = runCatching { enterPictureInPictureMode(params) }.getOrDefault(false)
-            if (!entered && !WebHost.phonePreviewOnly) WebHost.pip(false)
+            // The page keeps its layout: Android cuts the video out of it, from the place it is told here.
+            // The small window's own layout comes with its size (SMALL_VIEW in aay.js).
+            if (!WebHost.phonePreviewOnly) WebHost.leavingToPip()
+            runCatching { enterPictureInPictureMode(pipParams()) }
         }
     }
 
@@ -312,7 +313,7 @@ class MainActivity : ComponentActivity() {
             WebHost.setHold(false)
         }
         WebHost.pip(isInPictureInPictureMode)
-        WebHost.waitForFirstPicture(window.decorView)
+        WebHost.waitForFirstPicture(window, isInPictureInPictureMode, lastHint)
         WebHost.refreshBackgroundQuality()
     }
 }

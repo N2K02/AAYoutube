@@ -38,7 +38,7 @@ class ProjectedPhoneNavigationTest {
         val callback = activity.substringAfter("override fun onPictureInPictureModeChanged(")
         assertTrue(callback.contains("if (WebHost.phonePreviewOnly || previewPip.value)"))
         assertTrue(callback.indexOf("return") < callback.indexOf("WebHost.pip(isInPictureInPictureMode)"))
-        assertTrue(activity.contains("if (!WebHost.phonePreviewOnly) WebHost.pip(true)"))
+        assertTrue(activity.contains("if (!WebHost.phonePreviewOnly) WebHost.leavingToPip()"))
         val web = read("WebHost.kt")
         assertTrue(web.contains("val phonePreviewOnly: Boolean get() = carShown || carAudioRetained.value"))
     }

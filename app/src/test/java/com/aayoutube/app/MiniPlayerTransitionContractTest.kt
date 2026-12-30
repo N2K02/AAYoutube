@@ -44,11 +44,12 @@ class MiniPlayerTransitionContractTest {
         assertTrue(activity.contains("builder.setSourceRectHint(bounds)"))
         assertTrue(activity.contains("setAspectRatio(Rational(16, 9))"))
         assertTrue(activity.contains("watchTabVisible"))
-        assertTrue(activity.contains("if (!entered && !WebHost.phonePreviewOnly) WebHost.pip(false)"))
+        // The page must not change before Android has cut the video out of it.
+        assertFalse(activity.contains("WebHost.pip(true)"))
         assertTrue(activity.contains("WebHost.pip(false) // Clear an interrupted PiP entry"))
         val web = read("app/src/main/java/com/aayoutube/app/WebHost.kt")
         assertTrue(web.contains("out.set(hint.left, hint.top, hint.left + hint.width, hint.top + hint.height)"))
-        assertTrue(activity.contains("WebHost.waitForFirstPicture(window.decorView)"))
+        assertTrue(activity.contains("WebHost.waitForFirstPicture(window, isInPictureInPictureMode, lastHint)"))
         assertTrue(web.contains("!shown && !inPip.value"))
     }
 
