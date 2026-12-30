@@ -80,7 +80,7 @@ function change(q) {
 function next() {
   id = 'standin' + String(++number).padStart(4, '0');
   asks = 0;
-  history.pushState({}, '', '/watch?v=' + id);
+  history.pushState({}, '', '/watch?v=' + id + (SONGS ? '&list=PLsongs' : ''));
   asked = 'load';
   load(quality, SONGS ? DURATION - 12 : 0, true);
 }
