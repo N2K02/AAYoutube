@@ -539,6 +539,16 @@ test('the user stops everything meanwhile: the last picture goes as soon as the 
   assert.deepEqual([p.box.children.length, p.classes.size], [1, 0]);
 });
 
+test('another video meanwhile: it is not covered by the picture of the last one', async () => {
+  const p = page(); let same = true; p.same = () => same;
+  const seen = await change(p, { looks: true, film: 60, gone: 6000 });
+  await p.advance(2500, seen.step);
+  assert.equal(p.box.children.length, 2);
+  same = false;
+  await p.advance(250, seen.step);
+  assert.deepEqual([p.box.children.length, p.classes.size], [1, 0]);
+});
+
 test('a small picture is kept, a large one is not, and all copies stay below the one limit', () => {
   const kept = (kbps, pieces) => { const p = page(); const { source } = p.feed(MP4, [1, 2]); const before = p.cover.stats(p.video).all; p.film(source, kbps, pieces); return p.cover.stats(p.video).all - before; };
   assert.ok(kept(60, 10) > 370000);

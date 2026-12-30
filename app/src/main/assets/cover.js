@@ -408,10 +408,11 @@
    * player is where the sound is, this one fades away. Drawn on a canvas: another video in the page would be taken for
    * the player's by YouTube and by aay.js. */
   var SOFT_MS = 400, STILL_MS = 10000, LATE_S = 0.35;
-  function Picture(player, film, clock) {
+  function Picture(player, film, clock, same) {
     var p = this, units = film ? film.playable() : [];
     this.player = player;
     this.clock = clock;
+    this.same = same;
     this.canvas = document.createElement('canvas');
     if (!units.length) return;
     var source = new MS(), copy = document.createElement('video');
@@ -484,6 +485,7 @@
     this.moves = 0;
     frame();
     this.timer = setInterval(function () {
+      if (!p.same()) return p.end(); // another video: not under this one's picture
       guarded(function () { p.place(); if (!p.leaving) p.follow(); });
       if (p.leaving && !p.fades) p.fade();
     }, 200);
@@ -492,7 +494,7 @@
   Picture.prototype.leave = function () {
     if (this.leaving) return;
     this.leaving = Date.now();
-    if (!this.shown) return this.end();
+    if (!this.shown || !this.same()) return this.end();
     this.fade();
   };
   Picture.prototype.fade = function () {
@@ -680,7 +682,7 @@
       c = { player: player, first: v, change: change, done: done || function () {}, same: same || function () { return true; }, wait: wait, audio: audio, phase: 'loading',
         began: performance.now(), since: performance.now(), speed: rate.get.call(v), url: createUrl.call(URL, source) };
       var mine = c;
-      if (seen) guarded(function () { mine.picture = new Picture(player, films.get(v.currentSrc), function () { return audio.currentTime; }); });
+      if (seen) guarded(function () { mine.picture = new Picture(player, films.get(v.currentSrc), function () { return audio.currentTime; }, mine.same); });
       audio.preservesPitch = true;
       volume.set.call(audio, QUIET);
       source.addEventListener('sourceopen', function () {
