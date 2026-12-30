@@ -22,9 +22,9 @@ jobs:
             ffmpeg -y -loglevel error -f lavfi -i "$3" -t 100 "${@:4}" -f dash -dash_segment_type $t -seg_duration 5 -init_seg_name init.$e -media_seg_name '$Number$'.$e media/$1/$2/x.mpd & }
           X264="-c:v libx264 -preset ultrafast -profile:v baseline -pix_fmt yuv420p -g 125 -sc_threshold 0"
           wait
-          cp .github/probe/film.mjs film.mjs
+          cp .github/probe/film.mjs .github/probe/newpage.mjs .
           (sudo apt-get install -yq ffmpeg) >/dev/null 2>&1
-          (timeout 260 xvfb-run -a node film.mjs new & timeout 260 xvfb-run -a node film.mjs old & wait)
+          timeout 150 xvfb-run -a node newpage.mjs plain; timeout 150 xvfb-run -a node newpage.mjs json; true
   unit:
     runs-on: ubuntu-latest
     timeout-minutes: 20
