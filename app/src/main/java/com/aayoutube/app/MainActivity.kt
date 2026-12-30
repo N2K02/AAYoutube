@@ -248,8 +248,9 @@ class MainActivity : ComponentActivity() {
         if (!isInPictureInPictureMode) {
             val known = if (WebHost.phonePreviewOnly) PhoneMirror.pipSourceRect(bounds) else WebHost.pipSourceRect(bounds)
             lastHint = if (known) Rect(bounds) else null
-            // Android keeps an old place until it gets another. The copy's page is not where the player's was.
-            if (!known && WebHost.phonePreviewOnly) window.decorView.getLocalVisibleRect(bounds)
+            // Android keeps the last place until it gets another, and on the way back to the full page that is the
+            // right one. Without a copy on the screen (it is paused, or closed) there is no video to cut out.
+            if (!known && WebHost.phonePreviewOnly && !PhoneMirror.onScreen) window.decorView.getLocalVisibleRect(bounds)
             if (!bounds.isEmpty) builder.setSourceRectHint(bounds)
         }
         if (Build.VERSION.SDK_INT >= 31) {

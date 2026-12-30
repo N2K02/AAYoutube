@@ -107,9 +107,11 @@ internal object PhoneMirror {
     val hasPicture = MutableStateFlow(false)
     private var videoPlace: StandardPipPolicy.VideoPlace? = null
 
+    val onScreen: Boolean get() = web?.isAttachedToWindow == true && visible
+
     /** The video's place in the window, for the move into the small one. */
     fun pipSourceRect(out: android.graphics.Rect): Boolean {
-        val w = web?.takeIf { it.isAttachedToWindow && visible } ?: return false
+        val w = web?.takeIf { onScreen } ?: return false
         val density = w.resources.displayMetrics.density
         val at = IntArray(2).also(w::getLocationInWindow)
         val hint = (if (videoOnly) StandardPipPolicy.miniHint(at[0], at[1], w.width, w.height, w.rootView.width, w.rootView.height, density)
@@ -119,7 +121,7 @@ internal object PhoneMirror {
     }
 
     fun waitForFirstPicture(window: android.view.Window, floating: Boolean, video: android.graphics.Rect?) {
-        web?.takeIf { it.isAttachedToWindow && visible && hasPicture.value }?.let { FirstPicture.waitFor(window, it, floating, video) }
+        web?.takeIf { onScreen && hasPicture.value }?.let { FirstPicture.waitFor(window, it, floating, video) }
     }
 
     fun init(application: Application) { app = application }

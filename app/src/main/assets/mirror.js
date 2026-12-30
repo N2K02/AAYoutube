@@ -392,7 +392,7 @@
     try { v.currentTime = sec; } catch (e) { M.seek.done = true; M.seek.landedMs = -1; }
   }
   // A new video or stream starts without a picture. From its first one on there is always one, also while it seeks.
-  document.addEventListener('loadstart', function (e) { if (e.target === vid()) M.painted = false; }, true);
+  document.addEventListener('loadstart', function (e) { if (e.target === vid()) { M.painted = false; cover(true); } }, true);
   function seen(v) {
     if (v.readyState >= 2) M.painted = true;
     try {
@@ -669,6 +669,8 @@
       if (M.quality === want && Date.now() - M.qualityAt < 15000) return; // no churn
       // Recovering sync: only ever lower quality; raising it would rebuffer and undo the alignment.
       if (M.quality && M.phase !== 'stable' && TIERS.indexOf(want) > TIERS.indexOf(M.quality)) return;
+      // Each change loads the video anew. In the small window a sharper one is worth that once in a while only.
+      if (M.videoOnly && M.quality && TIERS.indexOf(want) > TIERS.indexOf(M.quality) && Date.now() - M.qualityAt < 60000) return;
       p.setPlaybackQualityRange(want, want);
       M.quality = want;
       storeQuality(limit);

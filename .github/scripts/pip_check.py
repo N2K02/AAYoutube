@@ -265,7 +265,7 @@ def with_car(label):
         print(f"  {label:8} {title:34} {result[title]}\n    " + " ".join(line[:60]), flush=True)
         change = [0] + [i for i in range(1, len(shows)) if shows[i] != shows[i - 1]]
         sheet(f"{label}-car-{title}".replace(" ", "-"), [n / 10 for n in range(len(change[:30]))], frames[change[:30]], 0, span=9)
-        print("    " + shell("logcat -d | grep -E 'AAYouTube-(MIRROR|VIEW|CAR|VIDEO|CRASH)' | cut -c20-230 | tail -22", check=False).strip().replace("\n", "\n    "), flush=True)
+        print("    " + shell("logcat -d | grep -E 'AAYouTube-(MIRROR|VIEW|CAR|VIDEO|CRASH|PERF-STATE)|chromium.*standin. load' | cut -c20-230 | tail -22", check=False).strip().replace("\n", "\n    "), flush=True)
         if label != "after":
             return
         if total.get("black", 0) > 200:
@@ -302,7 +302,8 @@ def with_car(label):
     time.sleep(3)
     watch("home while it is hot", home, 7, "cover")
     shell("cmd thermalservice override-status 0")
-    time.sleep(70)  # the app trusts it after a while only
+    time.sleep(95)  # the app trusts it after a minute only, step by step
+    print(shell("logcat -d | grep -E 'AAYouTube-(MIRROR|PERF-STATE)' | tail -12", check=False), flush=True)
     watch("cool again", lambda: None, 8, "video")
     print(shell("logcat -d | grep -E 'AAYouTube-(MIRROR|CRASH)' | tail -30", check=False), flush=True)
     back_to_app()

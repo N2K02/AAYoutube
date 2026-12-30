@@ -36,6 +36,7 @@ let jumped = () => true;
 async function load(q, at, play) {
   const mine = ++loads, source = new MediaSource();
   starts = play;
+  console.log('[standin] load ' + q + ' at ' + Math.round(at) + (innerHeight < 300 ? ' small' : ''));
   quality = q;
   v.src = URL.createObjectURL(source);
   await new Promise(r => source.addEventListener('sourceopen', r, { once: true }));

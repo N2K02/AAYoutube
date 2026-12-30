@@ -883,7 +883,7 @@ fun WebPane(modifier: Modifier = Modifier, bottomInset: androidx.compose.ui.unit
                 Box(Modifier.fillMaxSize().background(Color.Black))
             }
             // The car gave the page back to the floating window: its new page takes a moment to load.
-            if (inPip) {
+            if (inPip || (context.findActivity() as? MainActivity)?.floating?.value == true) {
                 val handingOver by WebHost.handingOver.collectAsState()
                 VideoCover(cover, snap.title, shown = handingOver, Modifier.fillMaxSize())
             }

@@ -1054,3 +1054,14 @@ test('the video is not loaded again because its window became small', () => {
   p.M.setCap('small'); // the phone is warm: the limit does count
   assert.equal(p.qualityCalls.at(-1)[0], 'small');
 });
+
+test('in the small window a sharper picture is loaded once a minute at most', () => {
+  const p = page();
+  aligned(p, 0);
+  p.M.layout(true);
+  p.M.setCap('small');
+  const n = p.qualityCalls.length;
+  p.advance(20_000);
+  p.M.sync(20_000, true, 1, 'AAAAAAAAAAA', false, 'medium');
+  assert.equal(p.qualityCalls.length, n);
+});
