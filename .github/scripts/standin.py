@@ -42,6 +42,8 @@ class Handler(BaseHTTPRequestHandler):
     files = {}
     seen = {}
     refused = []
+    orders = []  # script for a page opened with &orders=1, which asks for it several times a second
+    still = b""
 
     def log_message(self, *args):
         pass
@@ -70,6 +72,10 @@ class Handler(BaseHTTPRequestHandler):
         Handler.seen[host + path] = Handler.seen.get(host + path, 0) + 1
         if path in self.files:
             self.answer(self.files[path], "video/mp4")
+        elif path == "/do":
+            self.answer(Handler.orders.pop(0).encode() if Handler.orders else b"", "text/plain")
+        elif host.startswith("i.ytimg.com") and path.endswith("/hq720.jpg"):
+            self.answer(Handler.still, "image/jpeg")
         elif host.startswith("lrclib.net"):
             hit = {"id": 1, "trackName": "Stand-in song", "artistName": "Test artist", "albumName": "Test",
                    "duration": SECONDS, "instrumental": False, "plainLyrics": "Line 1", "syncedLyrics": lyrics()}
@@ -95,6 +101,9 @@ def start():
     work = tempfile.mkdtemp()
     at = lambda name: os.path.join(work, name)
     make = []
+    # The video's own still picture: one colour, not to be mistaken for the video.
+    Handler.still = subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "color=magenta:size=1280x720", "-frames:v", "1", "-f", "mjpeg", "-"],
+                                   capture_output=True, check=True).stdout
     for name, source, codec in (
             ("hd720", f"testsrc2=size={SIZE}:rate={FPS}", ["-b:v", RATE]),
             ("tiny", f"testsrc2=size=256x144:rate={FPS}", ["-b:v", "90k"]),
