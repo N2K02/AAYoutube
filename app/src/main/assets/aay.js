@@ -1662,6 +1662,7 @@
       ended: !!v.ended,
       follow: endOf(v),
       buffering: !v.paused && !v.ended && v.readyState < 3,
+      stuck: false,
       live: d === Infinity,
       ad: isAd(),
       pos: v.currentTime || 0,
@@ -1671,11 +1672,13 @@
       prev: !!H.previoustrack,
       qualityReloadMs: qualityReloadRemaining(v)
     };
+    if (state.buffering && dryState() === 1) state.stuck = true;
+    if (state.buffering && dryState() === 2) state.playing = state.buffering = false;
     // The player loads another quality, but its sound goes on from the copy: nothing has stopped.
     var heardAt = window.__aayCover ? window.__aayCover.heardAt() : null;
     if (heardAt !== null) {
       state.playing = true;
-      state.userPaused = state.ended = state.buffering = false;
+      state.userPaused = state.ended = state.buffering = state.stuck = false;
       state.pos = heardAt;
     }
     var json = JSON.stringify(state), sentAt = Date.now();
@@ -2314,6 +2317,89 @@
   });
   setInterval(backgroundWatchdog, 5000);
 
+  /* ---------- A stream that ran dry ----------
+   * A video can "play" and only wait: nothing is loaded any more, and YouTube's player does not ask again. On a phone
+   * a song stood still like that for four and a half minutes (Dec 30, 2026). Nothing is heard, so there is nothing to
+   * protect: in song mode the smallest picture is asked for at once, and if no sound comes, the video is loaded again
+   * at the same place, a few times, each time later. What still arrives gets its time. The app shows that it loads,
+   * and after the last try that it stands still. Play, a connection that returns and the next video begin anew. */
+  var DRY_SMALL_MS = 1500, DRY_SAY_MS = 3000, DRY_ALIVE_MS = 5000, DRY_MOST_MS = 30000,
+    DRY_WAITS = [8000, 15000, 30000, 60000, 120000, 120000, 120000, 120000], DRY_START_MS = 12000;
+  var dry = { id: '', pos: 0, since: 0, last: 0, playedAt: 0, tries: 0, small: false, loaded: 0, aliveAt: 0, timer: 0, said: 0 };
+  function dryReset(tries) { dry.since = 0; dry.small = false; if (tries) dry.tries = 0; }
+  function loadedTo(v) {
+    try { return v.buffered && v.buffered.length ? v.buffered.end(v.buffered.length - 1) : 0; } catch (e) { return 0; }
+  }
+  /** 0: it plays or is not meant to, 1: it is loading again, 2: the last try has failed. */
+  function dryState() {
+    if (!dry.since || Date.now() - dry.since < DRY_SAY_MS) return 0;
+    return dry.tries >= DRY_WAITS.length && Date.now() - dry.last >= DRY_WAITS[DRY_WAITS.length - 1] ? 2 : 1;
+  }
+  function dryCheck() {
+    var v = getVideo(), id = qualityVideoId(), now = Date.now();
+    if (BROWSE || !v || !id || v.ended || isAd() || PAUSED || bgWatch.explicitPause) dryReset(true);
+    else if (dry.id && dry.id !== id) dryReset(true);
+    else if (!net.online || navigator.onLine === false) dryReset(true); // the connection's return begins anew
+    else if (!v.paused && v.readyState >= 3 && !v.seeking) {
+      // One moment of sound is not enough to forget the tries: a stream may run dry again and again.
+      if (dry.since) {
+        dry.playedAt = now;
+        if (now - dry.since > DRY_SAY_MS) console.log('[aay] the stream is back after ' + Math.round((now - dry.since) / 1000) + 's, loads=' + dry.tries);
+      }
+      dryReset(dry.tries && !dry.since && now - dry.playedAt > 60000);
+    } else if (window.__aayCover && window.__aayCover.busy) dryReset(); // the copy is heard
+    else if (!v.paused && !bgWatch.held) dryWaits(v, id, now);
+    else dry.last = Math.max(dry.last, now - DRY_WAITS[0] / 2); // a play after a pause may be all it needs
+    dry.id = id;
+    var on = !!dry.since;
+    if (on && !dry.timer) dry.timer = setInterval(dryCheck, 1000);
+    if (!on && dry.timer) { clearInterval(dry.timer); dry.timer = 0; }
+    if (dry.said !== dryState()) { dry.said = dryState(); schedReport(0); }
+  }
+  function dryWaits(v, id, now) {
+    var to = loadedTo(v);
+    if (!dry.since || !dry.tries && Math.abs(v.currentTime - dry.pos) > 0.5) {
+      dry.since = dry.last = dry.aliveAt = now; dry.pos = v.currentTime; dry.loaded = to; dry.small = false;
+      return;
+    }
+    if (Math.abs(to - dry.loaded) > 0.2) { dry.loaded = to; dry.aliveAt = now; }
+    if (!dry.small && songWanted() && !isSmall() && now - dry.since >= DRY_SMALL_MS) {
+      dry.small = true; dry.last = now;
+      console.log('[aay] nothing is heard: the small picture comes now');
+      applyPreferredQuality(true);
+      return;
+    }
+    if (dry.tries >= DRY_WAITS.length) return;
+    var wait = Math.max(DRY_WAITS[dry.tries], v.readyState && pageHidden() ? 0 : DRY_START_MS), waited = now - dry.last;
+    if (waited < wait || now - dry.aliveAt < DRY_ALIVE_MS && waited < Math.max(wait, DRY_MOST_MS)) return;
+    dryLoad(v, id, now);
+  }
+  function dryLoad(v, id, now) {
+    var p = ytPlayer();
+    if (!p || typeof p.loadVideoById !== 'function') return;
+    // YouTube's player may have gone back to the start.
+    var pos = dry.pos > 1 && v.currentTime < 1 ? dry.pos : v.currentTime;
+    dry.tries++; dry.last = dry.aliveAt = now;
+    console.log('[aay] the stream ran dry ' + Math.round((now - dry.since) / 1000) + 's ago: loading it again, try ' + dry.tries +
+      ' at ' + Math.round(pos) + 's ready=' + v.readyState + ' net=' + v.networkState);
+    // The short pause is ours, no other app's.
+    qualityReload = { id: id, until: now + 12000, observed: false };
+    try { p.loadVideoById(v.duration === Infinity ? { videoId: id } : { videoId: id, startSeconds: Math.max(0, pos) }); }
+    catch (e) { console.log('[aay] loading again failed: ' + (e && e.name)); }
+    schedReport(0);
+  }
+  /** The user presses Play while nothing loads: now, not at the next try. */
+  function dryPlay(v) {
+    if (!dry.since || v.readyState >= 3 || isAd()) return false;
+    dry.tries = 0;
+    dryLoad(v, qualityVideoId(), Date.now());
+    return true;
+  }
+  ['waiting', 'stalled', 'playing', 'loadstart'].forEach(function (type) {
+    window.addEventListener(type, function (e) { if (e.target === getVideo()) dryCheck(); }, true);
+  });
+  setInterval(dryCheck, 5000);
+
   // Capturing media events arrive for a newly-created <video> even if the
   // background DOM scan is throttled. Bind once, before its own event handler
   // needs to report play/pause/ended. Only actual VIDEO targets are considered.
@@ -2886,7 +2972,7 @@
     var v = getVideo();
     try {
       switch (c) {
-        case 'play': ++skipSerial; PAUSED = false; bgWatch.explicitPause = false; bgWatch.wanted = true; bgWatch.attempts = 0; bgWatch.lastAttemptAt = 0; if (bgWatch.held && arg !== 'user') { console.log('[aay] Play deferred while other media holds focus'); break; } if (bgWatch.held) { bgWatch.held = false; userResumeEligibleUntil = Date.now() + 1500; console.log('[aay] user Play ends media hold'); } if (!v) AUTO = true; else requestPlayerPlay(v); stateFixAt = 0; scheduleStateRepair(800); break;
+        case 'play': ++skipSerial; PAUSED = false; bgWatch.explicitPause = false; bgWatch.wanted = true; bgWatch.attempts = 0; bgWatch.lastAttemptAt = 0; if (bgWatch.held && arg !== 'user') { console.log('[aay] Play deferred while other media holds focus'); break; } if (bgWatch.held) { bgWatch.held = false; userResumeEligibleUntil = Date.now() + 1500; console.log('[aay] user Play ends media hold'); } if (!v) AUTO = true; else if (arg !== 'user' || !dryPlay(v)) requestPlayerPlay(v); stateFixAt = 0; scheduleStateRepair(800); break;
         case 'pause': AUTO = false; selectedWatch.at = 0; PAUSED = true; userPauseEligibleUntil = 0; bgWatch.explicitPause = true; bgWatch.wanted = false; ++skipSerial; if (v) enforceExplicitPause(v); break;
         case 'seek': if (v) v.currentTime = arg; break;
         case 'rate': if (v) v.playbackRate = arg; break;
@@ -3812,12 +3898,21 @@
       if (qualityHeight[qualityOrder[i]] >= side) return qualityOrder[i];
     return '';
   }
+  /* On the phone's own screen the same: without a limit Auto went up to 4K for the small window, the sound had to
+   * wait for all of it, and stopped in the background (seen on a phone, Dec 30, 2026). It ends at the tier that about
+   * fills the screen, and at 1080p: the small window can't show more, so a larger one had to be loaded anew there.
+   * More than that is a choice in the quality menu. */
+  function phoneCeiling() {
+    if (A.isCar || carSound()) return '';
+    var s = window.screen, side = s ? Math.min(s.width || 0, s.height || 0) * (window.devicePixelRatio || 1) : 0;
+    return side > 0 && side * 0.8 <= 720 ? 'hd720' : 'hd1080';
+  }
   function desiredQuality() {
     if (songWanted()) return SONG_TIERS[songFloor];
     if (bgSaverActive()) return BG_SAVER_QUALITY;
     var q = capForDevice(savedQuality());
-    var car = savedQuality() === 'auto' ? carCeiling() : '';
-    if (car && (q === 'auto' || qualityOrder.indexOf(q) > qualityOrder.indexOf(car))) q = car;
+    var most = savedQuality() === 'auto' ? carCeiling() || phoneCeiling() : '';
+    if (most && (q === 'auto' || qualityOrder.indexOf(q) > qualityOrder.indexOf(most))) q = most;
     if ((A.inPip || A.isMini) && (q === 'auto' || qualityOrder.indexOf(q) > qualityOrder.indexOf(PIP_MAX_QUALITY)))
       return PIP_MAX_QUALITY;
     return q;

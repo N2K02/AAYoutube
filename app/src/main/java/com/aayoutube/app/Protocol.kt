@@ -62,6 +62,8 @@ data class Snap(
     /** Paused, and another app is heard already: shown like [held], while the app still makes sure of it. */
     val yielding: Boolean = false,
     val buffering: Boolean = false,
+    /** Meant to play, and nothing has been loaded for seconds: the page loads the stream again. */
+    val stuck: Boolean = false,
     val ended: Boolean = false,
     /** What the page expects after an end, see [NextVideoPolicy]. Only the player's own process needs it. */
     val follow: String = "",
@@ -94,6 +96,7 @@ data class Snap(
         putBoolean("held", held)
         putBoolean("yielding", yielding)
         putBoolean("buffering", buffering)
+        putBoolean("stuck", stuck)
         putBoolean("ended", ended)
         putBoolean("advancing", advancing)
         putBoolean("live", live)
@@ -115,7 +118,7 @@ data class Snap(
             val playing = b.getBoolean("playing")
             val rate = b.getFloat("rate", 1f)
             val age = (SystemClock.elapsedRealtime() - b.getLong("stamp")).coerceAtLeast(0L)
-            val pos = b.getLong("pos") + if (playing) (age * rate).toLong() else 0L
+            val pos = b.getLong("pos") + if (playing && !b.getBoolean("stuck")) (age * rate).toLong() else 0L
             return Snap(
                 id = b.getString("id").orEmpty(),
                 title = b.getString("title").orEmpty(),
@@ -127,6 +130,7 @@ data class Snap(
                 held = b.getBoolean("held"),
                 yielding = b.getBoolean("yielding"),
                 buffering = b.getBoolean("buffering"),
+                stuck = b.getBoolean("stuck"),
                 ended = b.getBoolean("ended"),
                 advancing = b.getBoolean("advancing"),
                 live = b.getBoolean("live"),
