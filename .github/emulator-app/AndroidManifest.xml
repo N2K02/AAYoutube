@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only in the build that the emulator check makes for itself (emulator-check.yml, sound=pip-car). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <receiver android:name="com.aayoutube.app.CarStandIn" android:exported="true" />
+    </application>
+</manifest>

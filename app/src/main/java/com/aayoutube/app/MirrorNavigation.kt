@@ -17,6 +17,7 @@ internal class MirrorBridge(
     private val onLinkResult: (doc: Int, request: String, accepted: Boolean) -> Unit = { _, _, _ -> },
     private val dispatchLink: (() -> Unit) -> Unit = dispatch,
     private val isVideoOnly: () -> Boolean = { false },
+    private val onPlace: (StandardPipPolicy.VideoPlace) -> Unit = {},
 ) {
     private var currentDoc = 0
     private var lastSeq = 0L
@@ -31,6 +32,14 @@ internal class MirrorBridge(
     /** Mini-player / PiP layout from the first frame of a new document (no YouTube header flash). */
     @JavascriptInterface
     fun videoOnly(): Boolean = isVideoOnly()
+
+    /** Where the page has the video, in CSS pixels: from there the small window opens. */
+    @JavascriptInterface
+    fun place(left: Double, top: Double, width: Double, height: Double, pageWidth: Double, pageHeight: Double, providedToken: String?) {
+        if (providedToken != token) return
+        val place = StandardPipPolicy.VideoPlace(left, top, width, height, pageWidth, pageHeight)
+        if (place.usable) dispatch { onPlace(place) }
+    }
 
     /** A new document registers itself; commands from any earlier document are rejected from now on. */
     @JavascriptInterface
