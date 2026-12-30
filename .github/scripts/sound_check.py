@@ -860,6 +860,8 @@ def car(label):
 
 def car_mute():
     """The car's mute button sends a Pause each time: the first pauses, the next plays. The app keeps the car's sound meanwhile."""
+    begin()  # a long song
+    to_the_other_screen()
     shell("logcat -c", check=False)
     since = today()
     for wait in (2, 75):

@@ -47,6 +47,8 @@ class CarFocusTest {
         assertFalse("a page that opens paused takes nothing", CarFocusPolicy.waits(true, playing.copy(playing = false), false))
         assertFalse(CarFocusPolicy.waits(true, playing.copy(userPaused = true), false))
         assertFalse("another app has the sound", CarFocusPolicy.waits(true, playing, held = true))
+        assertTrue("sound off between two songs", CarFocusPolicy.waits(true, Snap(id = "a", advancing = true), false))
+        assertTrue("its own video takes the sound too", read("CarFocus.kt").contains("taken = paused() && CarFocusPolicy.taken(change)"))
         assertTrue(CarFocusPolicy.taken(android.media.AudioManager.AUDIOFOCUS_LOSS))
         assertTrue(CarFocusPolicy.taken(android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT))
         assertFalse("a direction", CarFocusPolicy.taken(android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK))
