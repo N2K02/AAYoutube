@@ -30,6 +30,15 @@ class MediaStatePolicyTest {
         assertTrue(ForegroundDemotePolicy.wantsWakeLock(video.copy(yielding = true, recovering = true), true))
     }
 
+    @Test fun aStreamThatStandsStillShowsALoadingSign() {
+        val silent = video.copy(playing = true, buffering = true)
+        shows(PlaybackStateCompat.STATE_PLAYING, silent) // a moment only
+        shows(PlaybackStateCompat.STATE_BUFFERING, silent.copy(stuck = true))
+        shows(PlaybackStateCompat.STATE_PAUSED, video) // the last try has failed: Play
+        val service = listOf("app/", "").map { File(it + "src/main/java/com/aayoutube/app/PlaybackService.kt") }.first { it.isFile }.readText()
+        assertTrue("no running clock", service.contains("!s.playing || s.stuck -> 0f"))
+    }
+
     @Test fun theOtherStatesStayAsTheyWere() {
         shows(PlaybackStateCompat.STATE_BUFFERING, video.copy(buffering = true))
         shows(PlaybackStateCompat.STATE_BUFFERING, video.copy(recovering = true))

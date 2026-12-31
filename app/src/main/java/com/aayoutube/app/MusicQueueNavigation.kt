@@ -24,6 +24,10 @@ internal object MusicQueueNavigation {
     fun transportPrevious(current: String, queue: List<QItem>): String? =
         if (queue.any { it.id == current }) previous(current, queue) else null
 
+    /** Nothing comes before it: Previous starts it again, as in every other player, instead of doing nothing. */
+    fun isFirst(current: String, queue: List<QItem>): Boolean =
+        current.isNotBlank() && queue.firstOrNull()?.id == current
+
     fun at(position: Long, queue: List<QItem>): String? =
         if (position >= 0 && position < queue.size) queue[position.toInt()].id else null
 }

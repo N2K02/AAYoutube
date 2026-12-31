@@ -7,8 +7,11 @@ playback need a real phone.
 """
 import sys
 import time
+import json
+import os
+import re
 
-from emulator import (CheckFailed, alive, back, become_root, install, launch, nodes, ok, run, screenshot, see, shell, tap,
+from emulator import (OUT, CheckFailed, alive, back, become_root, focused, install, launch, nodes, ok, run, screenshot, see, shell, tap,
                       texts, wait_for)
 
 PACKAGE = "com.aayoutube.app"
@@ -109,5 +112,112 @@ def comes_back():
     time.sleep(2)
 
 
+def large_text():
+    """Settings remains reachable and identifiable at large font scale in dark mode."""
+    old = shell("settings get system font_scale").strip()
+    try:
+        shell("settings put system font_scale 1.3; cmd uimode night yes")
+        time.sleep(3)
+        if not any("Make watching your own" in text for text in texts()):
+            settings()
+        see("Make watching your own")
+        see("Features")
+        screenshot("9-dark-large-settings")
+        find("About")
+        tap("About")
+        see("Under the hood")
+        screenshot("10-dark-large-about")
+        back()
+    finally:
+        if old and old != "null":
+            shell(f"settings put system font_scale {float(old)}")
+        else:
+            shell("settings delete system font_scale")
+        shell("cmd uimode night no")
+        time.sleep(2)
+
+
+def launch_times(output):
+    return {key.lower(): int(value) for key, value in re.findall(r"(?m)^(ThisTime|TotalTime|WaitTime):\s*(\d+)\s*$", output)}
+
+
+def pss_kb(output):
+    values = [int(v) for v in re.findall(r"TOTAL PSS:\s*(\d+)", output)]
+    if not values:
+        values = [int(v) for v in re.findall(r"(?m)^\s*TOTAL\s+(\d+)\s+\d+", output)]
+    return sum(values) if values else None
+
+
+def baseline():
+    """Collect three cold launches and process memory, not real-device battery measurements."""
+    samples = []
+    for index in range(3):
+        # Only before a measured cold launch; never during or after the Quit assertion.
+        shell(f"am force-stop {PACKAGE}")
+        time.sleep(1)
+        times = launch_times(shell(f"am start -W -n {PACKAGE}/.MainActivity"))
+        if not times:
+            raise CheckFailed("cold-start timing unavailable")
+        wait_for("app is in front after measured launch", lambda: focused(PACKAGE), 40)
+        time.sleep(5)
+        memory = pss_kb(shell(f"dumpsys meminfo {PACKAGE}", check=False))
+        samples.append({"sample": index + 1, "launch_ms": times, "total_pss_kb": memory})
+    with open(os.path.join(OUT, "performance-baseline.json"), "w") as out:
+        json.dump({"sdk": shell("getprop ro.build.version.sdk").strip(),
+                   "model": shell("getprop ro.product.model").strip(),
+                   "display": shell("wm size").strip(), "scenario": "cold start, home, 5s settle",
+                   "samples": samples, "battery": "not measured on emulator"}, out, indent=2)
+
+
+def service_records(output):
+    return [line for line in output.splitlines() if "ServiceRecord{" in line and f"{PACKAGE}/" in line]
+
+
+def active_jobs(output):
+    # Ignore historical/registered jobs; only active/running records.
+    active = re.split(r"(?mi)^\s*(?:active|running) jobs:\s*$", output, maxsplit=1)
+    if len(active) < 2:
+        return None
+    section = re.split(r"(?mi)^\s*(?:pending jobs|registered jobs|job history|job concurrency manager):", active[1], maxsplit=1)[0]
+    return [line for line in section.splitlines() if PACKAGE in line]
+
+
+def is_quiet():
+    if focused(PACKAGE):
+        return False
+    service_dump = shell(f"dumpsys activity services {PACKAGE}")
+    jobs_dump = shell("dumpsys jobscheduler")
+    power = shell("dumpsys power")
+    jobs = active_jobs(jobs_dump)
+    with open(os.path.join(OUT, "quit-resources.json"), "w") as out:
+        json.dump({"service_records": service_records(service_dump), "active_jobs": jobs,
+                   "active_job_coverage": "unavailable: unrecognized heading" if jobs is None else "observed"}, out, indent=2)
+    if service_records(service_dump) or jobs:
+        return False
+    if any(("WakeLock" in line or "PARTIAL_WAKE_LOCK" in line) and
+           ("AAYouTube:BackgroundAudio" in line or "AAYoutube:media-hold" in line) for line in power.splitlines()):
+        return False
+    return True
+
+
+def quit_app():
+    """Tap the real Quit control, then verify no activity, service, active job or app-owned wake lock restarts."""
+    def shown():
+        shell("input swipe 540 1200 540 1150 50")
+        time.sleep(0.5)
+        button = [n for n in nodes() if n[0] == "Quit AAYoutube"]
+        if not button:
+            return False
+        shell(f"input tap {button[0][1]} {button[0][2]}")
+        return True
+    wait_for("Quit control tapped", shown, 60)
+    wait_for("foreground and resources released after normal Quit", is_quiet, 30)
+    for _ in range(8):
+        time.sleep(1)
+        if not is_quiet():
+            raise CheckFailed("app service, active job, wake lock or foreground restarted after Quit")
+    screenshot("11-after-quit")
+
+
 if __name__ == "__main__":
-    run(PACKAGE, [starts, pages, quality, comes_back])
+    run(PACKAGE, [starts, pages, quality, comes_back, large_text, baseline, quit_app], final_stops_app=True)

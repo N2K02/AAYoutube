@@ -6,10 +6,11 @@ import android.view.ViewGroup
 import android.webkit.WebView
 
 internal object HandoverPolicy {
-    /** The new page is given up on, not the user's patience: two players never sound longer than this. */
-    const val MAX_MS = 10_000L
+    /** Only the old one is heard for that long. After 10 s the new page had not caught up yet on a car's mobile
+     *  network, which cost a second of silence and three of the song (seen Dec 30, 2026). */
+    const val MAX_MS = 18_000L
     /** Also when the screen changes again meanwhile. */
-    const val LONGEST_MS = 20_000L
+    const val LONGEST_MS = 30_000L
     /** A page needs about this long to play on another screen; the old one goes on meanwhile. */
     const val AHEAD_MS = 4_000L
     private const val LEAST_LEFT_MS = 20_000L

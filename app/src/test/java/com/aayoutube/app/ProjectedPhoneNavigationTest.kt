@@ -33,12 +33,31 @@ class ProjectedPhoneNavigationTest {
         assertTrue(pane.contains("mirrorSupported"))
     }
 
+    @Test fun theSmallWindowsShowTheVideoOrItsCoverAndNothingElse() {
+        val pane = read("Screens.kt").substringAfter("private fun ProjectedPhonePane(")
+            .substringBefore("private fun rememberLivePosition(")
+        // No card with buttons in the floating window: it was cut off there.
+        assertTrue(pane.contains("val showFallback = mirrorBlocked && hasVideo && !pip &&"))
+        assertTrue(pane.contains("&& mirrorBlocked && hasVideo) VideoCover(cover, snap.title, shown = true, Modifier.fillMaxSize()"))
+        assertTrue(pane.contains("if (small || pip) VideoCover("))
+        val cover = pane.substringAfter("private fun VideoCover(").substringBefore("/** The mirror WebView")
+        assertTrue("edge to edge at every size", cover.contains("Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop"))
+        assertFalse(cover.contains("Button"))
+        // The car gives the page back while the window is open.
+        assertTrue(read("Screens.kt").contains("VideoCover(cover, snap.title, shown = handingOver, Modifier.fillMaxSize())"))
+    }
+
     @Test fun phonePipDoesNotChangeProjectedPlayer() {
         val activity = read("MainActivity.kt")
         val callback = activity.substringAfter("override fun onPictureInPictureModeChanged(")
-        assertTrue(callback.contains("if (WebHost.phonePreviewOnly || previewPip.value)"))
+        assertTrue(callback.contains("if (WebHost.phonePreviewOnly || previewPip)"))
         assertTrue(callback.indexOf("return") < callback.indexOf("WebHost.pip(isInPictureInPictureMode)"))
-        assertTrue(activity.contains("if (!WebHost.phonePreviewOnly) WebHost.pip(true)"))
+        assertTrue(activity.contains("if (!WebHost.phonePreviewOnly) WebHost.leavingToPip()"))
+        // The car can connect while the window is open. Android calls nothing then, and the window stayed black.
+        val screens = read("Screens.kt")
+        assertTrue(screens.contains("LaunchedEffect(projectedToCar, audioRetained) { activity.carCameOrWent() }"))
+        assertTrue(screens.contains("val pip = activity?.floating?.value == true"))
+        assertTrue(callback.indexOf("floating.value = isInPictureInPictureMode") in 0 until callback.indexOf("previewPip)"))
         val web = read("WebHost.kt")
         assertTrue(web.contains("val phonePreviewOnly: Boolean get() = carShown || carAudioRetained.value"))
     }

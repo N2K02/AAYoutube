@@ -281,10 +281,11 @@ fun AppRoot(activity: MainActivity) {
     val providerVersion by LyricsPrefs.providersVersion.collectAsState()
     val fullscreenView by WebHost.fullscreenView.collectAsState()
     val rendererPip by WebHost.inPip.collectAsState()
-    val inPip = rendererPip || activity.previewPip.value
+    val inPip = rendererPip || activity.floating.value
     val onCar by WebHost.carScreen.collectAsState()
     val projectedToCar by WebHost.carProjectionActive.collectAsState()
     val audioRetained by WebHost.carAudioRetained.collectAsState()
+    LaunchedEffect(projectedToCar, audioRetained) { activity.carCameOrWent() }
     // While Android Auto projects the video, YouTube's fullscreen view belongs
     // to the car window. A still-composed phone screen must not reparent it
     // (car turns black) or rotate the phone for it.
@@ -323,7 +324,7 @@ fun AppRoot(activity: MainActivity) {
         }
         onDispose { if (landFill) controller.show(WindowInsetsCompat.Type.systemBars()) }
     }
-    val headerAllowed = showAAYoutubeHeader(watchTab, onCar, inPip, fullscreen != null || landFill, false)
+    val headerAllowed = showAAYoutubeHeader(watchTab, onCar, inPip || activity.shrinking.value, fullscreen != null || landFill, false)
     // Battery/GPU: a <=60 fps video does not need a 120 Hz screen. While it plays in the
     // full player (or PiP), ask Android for 60 Hz, as the YouTube app does. Browsing,
     // the mini player and Settings keep the normal rate so scrolling stays smooth.
@@ -407,9 +408,11 @@ fun AppRoot(activity: MainActivity) {
     }
 
     // Respond to PiP setting changes and avoid entering PiP from a settings screen.
-    LaunchedEffect(snap.playing, flags.autoPip, playerMode, tab, inPip) {
+    LaunchedEffect(snap.playing, flags.autoPip, playerMode, tab, inPip, projectedToCar, audioRetained) {
         activity.updatePip(tab == Tab.Watch.ordinal)
     }
+    // The video took another place on the page, or its page another size.
+    LaunchedEffect(activity) { WebHost.videoMoved.collect { activity.updatePip() } }
     // Picture in picture always shows the video: go back to the YouTube tab.
     LaunchedEffect(inPip) { if (inPip) tab = Tab.Watch.ordinal }
     LaunchedEffect(tab) { AppLog.add("UI", "Tab ${Tab.entries[tab].label}") }
@@ -458,7 +461,7 @@ fun AppRoot(activity: MainActivity) {
             PlayerNavigationPolicy.Home.OpenHome -> WebHost.openUrl(WebHost.home())
         }
     }
-    val goBack: () -> Unit = {
+    val performBack: () -> Unit = {
         if ((projectedToCar || audioRetained) && !onCar && tab == Tab.Watch.ordinal) {
             if (!PhoneMirror.exitFullscreen(activity)) when (ProjectedPhoneNav.back(BrowseHost.phoneMode.value, BrowseHost.phone.canGoBack())) {
                 ProjectedPhoneNav.Back.Minimize ->
@@ -492,6 +495,29 @@ fun AppRoot(activity: MainActivity) {
                 else WebHost.enterMini()
             PlayerNavigationPolicy.Back.PageBack ->
                 if (!WebHost.goBack() && !WebHost.carDisplay) activity.moveTaskToBack(true)
+        }
+    }
+    // YouTube's overflow/settings sheet does not create a WebView history entry.
+    // Give it first chance to close before Back minimises a playing video.
+    var menuBackPending by remember { mutableStateOf(false) }
+    val goBack: () -> Unit = {
+        if (!menuBackPending) {
+            if (tab != Tab.Watch.ordinal || fullscreen != null || WebHost.landscapeFill.value || onCar) {
+                performBack()
+            } else {
+                menuBackPending = true
+                val handled: (Boolean) -> Unit = { dismissed ->
+                    menuBackPending = false
+                    if (!dismissed && tab == Tab.Watch.ordinal) performBack()
+                }
+                if ((projectedToCar || audioRetained) && BrowseHost.phoneMode.value != WebHost.PlayerMode.FULL)
+                    BrowseHost.phone.dismissPageMenu(handled)
+                else if (projectedToCar || audioRetained)
+                    handled(false)
+                else if (WebHost.mode.value == WebHost.PlayerMode.FULL)
+                    WebHost.dismissPageMenu(handled)
+                else BrowseHost.dismissPageMenu(handled)
+            }
         }
     }
     BackHandler(enabled = true) { goBack() }
@@ -719,8 +745,10 @@ fun WebPane(modifier: Modifier = Modifier, bottomInset: androidx.compose.ui.unit
     val onCar by WebHost.carScreen.collectAsState()
     val projectedToCar by WebHost.carProjectionActive.collectAsState()
     val audioRetained by WebHost.carAudioRetained.collectAsState()
-    if ((projectedToCar || audioRetained) && !onCar) {
-        ProjectedPhonePane(snap, previewVisible, modifier)
+    val phoneCopy = (projectedToCar || audioRetained) && !onCar
+    val cover = videoCover(snap, wanted = phoneCopy)
+    if (phoneCopy) {
+        ProjectedPhonePane(snap, previewVisible, cover, modifier)
         return
     }
     // Picture in picture always shows the video full size, whatever the mode.
@@ -877,6 +905,11 @@ fun WebPane(modifier: Modifier = Modifier, bottomInset: androidx.compose.ui.unit
                 // A projection may begin between compositions: never steal the car's player.
                 Box(Modifier.fillMaxSize().background(Color.Black))
             }
+            // The car gave the page back to the floating window: its new page takes a moment to load.
+            if (inPip || (context.findActivity() as? MainActivity)?.floating?.value == true) {
+                val handingOver by WebHost.handingOver.collectAsState()
+                VideoCover(cover, snap.title, shown = handingOver, Modifier.fillMaxSize())
+            }
 
             if (scrim.value > 0f && !onCar) Box(
                 playerMod.graphicsLayer { alpha = scrim.value }.background(Color.Black),
@@ -912,7 +945,10 @@ fun WebPane(modifier: Modifier = Modifier, bottomInset: androidx.compose.ui.unit
                     miniMod
                         .pointerInput(maxX, maxY) {
                             detectDragGestures(
-                                onDragEnd = { prefs.edit().putFloat("miniX", mx).putFloat("miniY", my).apply() },
+                                onDragEnd = {
+                                    prefs.edit().putFloat("miniX", mx).putFloat("miniY", my).apply()
+                                    (context.findActivity() as? MainActivity)?.updatePip()
+                                },
                             ) { change, drag ->
                                 change.consume()
                                 mx = (mx + drag.x / (maxX - minX).coerceAtLeast(1f)).coerceIn(0f, 1f)
@@ -1123,6 +1159,7 @@ fun FeaturesPage() {
             Toggle("Hide Shorts", "Removes Shorts shelves; Shorts links open as normal videos.", f.hideShorts) { s, v -> s.copy(hideShorts = v) }
             Toggle("Hide promos", "Removes banners that ask you to install or upgrade.", f.hidePromos) { s, v -> s.copy(hidePromos = v) }
             Toggle("Background play", "The sound goes on when you leave the app or turn the screen off. The unseen video is not decoded, which saves battery, and the picture is back when you return.", f.backgroundPlay) { s, v -> s.copy(backgroundPlay = v) }
+            Toggle("Smart Song Mode", "When you leave the app, turn the screen off or use music mode in the car, the same video goes on with its smallest picture (144p) and the same sound, without a gap. It uses much less data, sooner for music, and the full picture is back when you look.", f.smartSongMode, enabled = f.backgroundPlay) { s, v -> s.copy(smartSongMode = v) }
             Choice("Video quality", "Used for every video. A quality picked in YouTube's menu is saved here.",
                 VideoQualityPolicy.choices, f.preferredQuality, VideoQualityPolicy::label) { v ->
                 Features.update { it.copy(preferredQuality = v) }
@@ -1131,7 +1168,7 @@ fun FeaturesPage() {
                 listOf("") + VideoQualityPolicy.choices, f.mobileQuality, VideoQualityPolicy::label) { v ->
                 Features.update { it.copy(mobileQuality = v) }
             }
-            Toggle("Picture in picture", "Shrink to a floating player when you leave the app.", f.autoPip) { s, v -> s.copy(autoPip = v) }
+            Toggle("Picture in picture", "Shrink to a floating player when you leave the app. Not while Android Auto plays.", f.autoPip) { s, v -> s.copy(autoPip = v) }
             Toggle("Keep watching", "Attempts to dismiss YouTube's inactivity prompts.", f.autoContinue) { s, v -> s.copy(autoContinue = v) }
         }
         Card() {
@@ -1240,6 +1277,11 @@ fun FeaturesPage() {
                 }
             }
         }
+        Text("Android Auto", style = MaterialTheme.typography.titleMedium)
+        Card() {
+            Toggle("Map over the car's video", "Shows the Google Maps or Waze that is already running on this phone, in a card on the car's screen while a video plays. You can move it, resize it and close it there.", f.mapCard) { s, v -> s.copy(mapCard = v) }
+            if (f.mapCard) MapCardSetup()
+        }
         // Account action is shown only after YouTube's own configuration confirms login.
         // Wrap the controls on narrow screens rather than clipping a third button.
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1256,6 +1298,33 @@ fun FeaturesPage() {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
+}
+
+/** Android asks every time, on the phone, which app may be shared: there is nothing to set once and for all. */
+@Composable
+private fun MapCardSetup() {
+    val context = LocalContext.current
+    val map by RunningMap.state.collectAsState()
+    val carVideo by RunningMap.carVideo.owner.collectAsState()
+    val onPhone = DisplayCompat.displayId(context) == android.view.Display.DEFAULT_DISPLAY
+    ListItem(
+        headlineContent = { Text(if (map.sharing) "Your map is shared" else "Share your map") },
+        supportingContent = {
+            Text(when {
+                !RunningMap.supported -> "This needs Android 14 or newer."
+                !onPhone -> "Do this on the phone."
+                map.sharing -> "Keep it open on the phone, with the screen on. Locking the phone ends it."
+                carVideo == null -> "Play a video on the car's screen first. No map opens without one."
+                else -> "Pick Google Maps or Waze when Android asks. It asks once for every drive, and the picture only goes to the car's screen."
+            })
+        },
+        trailingContent = {
+            if (RunningMap.supported && onPhone) Button(enabled = map.sharing || carVideo != null, onClick = {
+                if (map.sharing) RunningMap.stop("Settings", byUser = true) else context.startActivity(MapShare.askIntent(context))
+            }) { Text(if (map.sharing) "Stop" else "Share") }
+        },
+        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+    )
 }
 
 // ---------------------------------------------------------------------------- update
@@ -1386,7 +1455,7 @@ fun InfoPage() {
  *  - HIDDEN: browse page only (the mirror stops decoding).
  */
 @Composable
-private fun ProjectedPhonePane(snap: Snap, visible: Boolean, modifier: Modifier) {
+private fun ProjectedPhonePane(snap: Snap, visible: Boolean, cover: android.graphics.Bitmap?, modifier: Modifier) {
     val phoneMode by BrowseHost.phoneMode.collectAsState()
     val revision by BrowseHost.phone.revision.collectAsState()
     val mirrorRevision by PhoneMirror.revision.collectAsState()
@@ -1400,7 +1469,7 @@ private fun ProjectedPhonePane(snap: Snap, visible: Boolean, modifier: Modifier)
     val fallback = PhoneMirrorPolicy.fallback(mirrorSupported, mirrorCrashed, mirrorSuspended)
     val mirrorBlocked = fallback != PhoneMirrorPolicy.Fallback.NONE
     val activity = LocalContext.current.findActivity()
-    val pip = activity?.previewPip?.value == true
+    val pip = activity?.floating?.value == true
     val lifecycle = activity?.lifecycle?.currentStateFlow?.collectAsState()?.value
     val started = lifecycle?.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) == true
     val resumed = lifecycle == androidx.lifecycle.Lifecycle.State.RESUMED
@@ -1409,7 +1478,7 @@ private fun ProjectedPhonePane(snap: Snap, visible: Boolean, modifier: Modifier)
     val browsing = (phoneMode != WebHost.PlayerMode.FULL || mirrorBlocked) && !pip
     val mirrorShown = hasVideo && !mirrorBlocked && (pip || phoneMode != WebHost.PlayerMode.HIDDEN)
     // Allocation follows visibility: nothing is composed (and so nothing is recreated) while hidden.
-    val mirrorWanted = (pip && started) || (resumed && visible)
+    val mirrorWanted = PhoneMirrorPolicy.wanted(started, visible, pip)
     val small = phoneMode == WebHost.PlayerMode.MINI && !pip
     LaunchedEffect(hasVideo) {
         val next = ProjectedPhoneNav.onVideoChanged(BrowseHost.phoneMode.value, hasVideo)
@@ -1421,7 +1490,7 @@ private fun ProjectedPhonePane(snap: Snap, visible: Boolean, modifier: Modifier)
         if (browsing && visible && resumed) BrowseHost.phone.resume() else BrowseHost.phone.pause()
     }
     // Decode on the phone only while its video is actually on screen (PiP counts).
-    LaunchedEffect(hasVideo, mirrorCrashed, phoneMode, visible, started, resumed, pip, mirrorRevision, mirrorSupported) {
+    LaunchedEffect(hasVideo, mirrorCrashed, phoneMode, visible, started, pip, mirrorRevision, mirrorSupported) {
         PhoneMirror.setVisible(hasVideo && !mirrorCrashed && mirrorSupported &&
             (pip || phoneMode != WebHost.PlayerMode.HIDDEN) && mirrorWanted)
     }
@@ -1450,17 +1519,51 @@ private fun ProjectedPhonePane(snap: Snap, visible: Boolean, modifier: Modifier)
                 )
             }
         }
-        val showFallback = mirrorBlocked && hasVideo && (pip || phoneMode != WebHost.PlayerMode.HIDDEN)
-        if (showFallback) MirrorFallback(snap, fallback, large = pip, Modifier.align(
-            if (pip) Alignment.Center else Alignment.BottomCenter))
+        val showFallback = mirrorBlocked && hasVideo && !pip && phoneMode != WebHost.PlayerMode.HIDDEN
+        if (showFallback) MirrorFallback(snap, fallback, Modifier.align(Alignment.BottomCenter))
         if (mirrorShown && mirrorWanted) ProjectedMirrorPlayer(snap, small = small, pip = pip, visible = mirrorWanted,
-            revision = mirrorRevision)
+            revision = mirrorRevision, cover = cover)
+        // From the first moment of the move: Android shows what was drawn before the window had its new size.
+        if ((pip || activity?.shrinking?.value == true) && mirrorBlocked && hasVideo) VideoCover(cover, snap.title, shown = true, Modifier.fillMaxSize().zIndex(12f))
+    }
+}
+
+/** The cover of the engine's video, loaded before anybody needs it: the small window opens with it. */
+@Composable
+private fun videoCover(snap: Snap, wanted: Boolean): android.graphics.Bitmap? {
+    var tick by remember { mutableIntStateOf(0) }
+    val loader = remember { MediaArtworkLoader(width = 480) { tick++ } }
+    DisposableEffect(loader) { onDispose { loader.shutdown() } }
+    val url = MediaArtworkLoader.urlFor(snap.art, snap.id)
+    LaunchedEffect(url, wanted) { if (wanted) loader.request(url) }
+    // A better cover can follow the first one: that one stays until it is loaded.
+    val last = remember(snap.id) { arrayOfNulls<android.graphics.Bitmap>(1) }
+    if (tick >= 0) loader.bitmapFor(url)?.let { last[0] = it }
+    return last[0]
+}
+
+/**
+ * The video's cover, edge to edge: a 4:3 cover loses only its own black bars that way. It is there at once
+ * and fades away once the video itself has a picture.
+ */
+@Composable
+private fun VideoCover(cover: android.graphics.Bitmap?, title: String, shown: Boolean, modifier: Modifier) {
+    val alpha by androidx.compose.animation.core.animateFloatAsState(if (shown) 1f else 0f,
+        if (shown) androidx.compose.animation.core.snap() else androidx.compose.animation.core.tween(250), label = "cover")
+    if (alpha == 0f) return
+    Box(modifier.graphicsLayer { this.alpha = alpha }.background(Color(0xFF303030)), contentAlignment = Alignment.Center) {
+        if (cover != null) androidx.compose.foundation.Image(cover.asImageBitmap(), contentDescription = null,
+            modifier = Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+        else Text(title.ifBlank { "Playing on Android Auto" }, Modifier.padding(16.dp), color = Color.White, maxLines = 2,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
     }
 }
 
 /** The mirror WebView, resized (never re-parented) between full and mini. */
 @Composable
-private fun ProjectedMirrorPlayer(snap: Snap, small: Boolean, pip: Boolean, visible: Boolean, revision: Int) {
+private fun ProjectedMirrorPlayer(snap: Snap, small: Boolean, pip: Boolean, visible: Boolean, revision: Int,
+    cover: android.graphics.Bitmap?) {
+    val hasPicture by PhoneMirror.hasPicture.collectAsState()
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("aay_ui", Context.MODE_PRIVATE) }
     val density = LocalDensity.current
@@ -1493,6 +1596,10 @@ private fun ProjectedMirrorPlayer(snap: Snap, small: Boolean, pip: Boolean, visi
                 onRelease = { PhoneMirror.detach(it) },
             )
         }
+        // Loading, or an advertisement in the car: the video's cover instead of a black player.
+        if (small || pip) VideoCover(cover, snap.title,
+            shown = PhoneMirrorPolicy.smallWindow(PhoneMirrorPolicy.Fallback.NONE, hasPicture) == PhoneMirrorPolicy.SmallWindow.COVER,
+            frameMod)
         if (small) {
             // Touch layer like the YouTube app's mini-player: drag to move, tap to expand.
             Box(
@@ -1535,7 +1642,7 @@ private fun ProjectedMirrorPlayer(snap: Snap, small: Boolean, pip: Boolean, visi
  * artwork, title and the transport controls of the one engine. Android Auto is untouched.
  */
 @Composable
-private fun MirrorFallback(snap: Snap, reason: PhoneMirrorPolicy.Fallback, large: Boolean, modifier: Modifier) {
+private fun MirrorFallback(snap: Snap, reason: PhoneMirrorPolicy.Fallback, modifier: Modifier) {
     var tick by remember { mutableStateOf(0) }
     val loader = remember { MediaArtworkLoader { tick++ } }
     DisposableEffect(loader) { onDispose { loader.shutdown() } }
@@ -1556,7 +1663,7 @@ private fun MirrorFallback(snap: Snap, reason: PhoneMirrorPolicy.Fallback, large
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             if (art != null) {
                 androidx.compose.foundation.Image(art.asImageBitmap(), contentDescription = null,
-                    modifier = Modifier.size(if (large) 96.dp else 48.dp)
+                    modifier = Modifier.size(48.dp)
                         .clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp)),
                     contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                 Spacer(Modifier.width(12.dp))

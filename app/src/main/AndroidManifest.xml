@@ -6,6 +6,8 @@
     <!-- Keeps playing with the screen off (media notification) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- "Map over the car's video": Android asks the user every time before the map's window is shared. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Car App Library media templates (not navigation or video projection). -->
@@ -188,6 +190,18 @@
             android:excludeFromRecents="true"
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- "Map over the car's video", off by default. Carries Android's own "Share one app" question. -->
+        <activity android:name=".MapShareActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:taskAffinity="com.aayoutube.app.map"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode|density"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <service android:name=".MapShareService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
 
         <!-- MediaCompat media-button delivery -->
         <receiver

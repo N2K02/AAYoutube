@@ -308,6 +308,8 @@ internal class FullscreenCarPresentation(
                 )
             }
 
+            CarMapCard(carToken, Modifier.zIndex(15f))
+
             // Test-pattern probe overlay
             if (carTestPattern.visible && carTestPattern.owner == carToken &&
                 activeHost == carToken && experimentalVideoEnabled) {
@@ -335,6 +337,7 @@ internal class FullscreenCarPresentation(
             }
 
             // FloatingVideoBar
+            val mapButton = rememberMapButton()
             AnimatedVisibility(
                 visible = controlsVisible,
                 enter = fadeIn(),
@@ -362,6 +365,7 @@ internal class FullscreenCarPresentation(
                     onPrevious = { WebHost.cmd("prev"); controlsVersion++ },
                     onNext = { WebHost.cmd("next"); controlsVersion++ },
                 ) { size ->
+                    if (mapButton) MapButton(size) { controlsVersion++ }
                     if (VideoFitPolicy.buttonShown(
                             filled = !mini && !carWatchPage,
                             playing = playing.playing

@@ -11,7 +11,11 @@ import java.net.URL
 import java.util.concurrent.Executors
 
 /** Bounded, asynchronous MediaCompat artwork loader owned by PlaybackService. */
-internal class MediaArtworkLoader(private val onChanged: () -> Unit) {
+internal class MediaArtworkLoader(
+    /** Pictures are halved as long as this width is left. 0: halved once, whatever their size. */
+    private val width: Int = 0,
+    private val onChanged: () -> Unit,
+) {
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor { task ->
         Thread(task, "aay-artwork").apply { isDaemon = true }
@@ -45,8 +49,10 @@ internal class MediaArtworkLoader(private val onChanged: () -> Unit) {
                     }
                     if (output.size() > 768_000) null else {
                         val bytes = output.toByteArray()
+                        val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        if (width > 0) BitmapFactory.decodeByteArray(bytes, 0, bytes.size, size)
                         BitmapFactory.decodeByteArray(bytes, 0, bytes.size,
-                            BitmapFactory.Options().apply { inSampleSize = 2 })
+                            BitmapFactory.Options().apply { inSampleSize = sampleFor(size.outWidth, width) })
                     }
                 } finally { conn.disconnect() }
             }.getOrNull()
@@ -70,6 +76,13 @@ internal class MediaArtworkLoader(private val onChanged: () -> Unit) {
 
     companion object {
         private val trusted = listOf("ytimg.com", "ggpht.com", "googleusercontent.com")
+        fun sampleFor(pictureWidth: Int, wanted: Int): Int {
+            if (wanted <= 0) return 2
+            var sample = 1
+            while (pictureWidth / (sample * 2) >= wanted) sample *= 2
+            return sample
+        }
+
         /** Do not request arbitrary URLs from WebView-controlled metadata. */
         fun urlFor(input: String, videoId: String): String {
             val trusted = allowedUrl(input)

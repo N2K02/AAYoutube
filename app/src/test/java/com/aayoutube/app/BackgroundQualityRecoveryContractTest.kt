@@ -36,7 +36,7 @@ class BackgroundQualityRecoveryContractTest {
         assertTrue(js.contains("var manual = !allowPause && Date.now() <= userPauseEligibleUntil"))
         assertTrue(js.contains("if (!allowPause && !manual && holding() && !this.ended)"))
         assertTrue(js.contains("if (manual) noteManualPause()"))
-        assertTrue(js.contains("if (ev === 'pause' && Date.now() <= userPauseEligibleUntil) noteManualPause()"))
+        assertTrue(js.contains("if (ev === 'pause' && Date.now() <= userPauseEligibleUntil && !atEnd(v)) noteManualPause()"))
         assertTrue(js.contains("N.userPause(BRIDGE_TOKEN)"))
         assertTrue(js.contains("case 'pause': AUTO = false; selectedWatch.at = 0; PAUSED = true; userPauseEligibleUntil = 0; bgWatch.explicitPause = true"))
         assertTrue(web.contains("fun onJsUserPause(generation: Int)"))
@@ -92,7 +92,7 @@ class BackgroundQualityRecoveryContractTest {
         assertTrue(protocol.contains("const val TRANSPORT_ACK = 106"))
         assertTrue(web.contains("send(Msg.TRANSPORT_ACK"))
         assertTrue(web.contains("what == Msg.TRANSPORT_ACK"))
-        assertTrue(media.contains("private val idleStop = Runnable { if (!snapshot.playing && !recoveringPlayback && !quitRequested && !carAttached) stopSelf() }"))
+        assertTrue(media.contains("if (!snapshot.playing && !recoveringPlayback && !quitRequested && !carAttached) stopSelf()"))
     }
 
     @Test fun fullDocumentNavigationClearsStaleMediaBeforeScriptIsReplaced() {
@@ -154,11 +154,15 @@ class BackgroundQualityRecoveryContractTest {
         val main = source("app/src/main/java/com/aayoutube/app/MainActivity.kt")
         val host = source("app/src/main/java/com/aayoutube/app/WebHost.kt")
         val manifest = source("app/src/main/AndroidManifest.xml")
-        assertTrue(main.contains("!isInPictureInPictureMode && WebHost.pipSourceRect(bounds)"))
+        val asked = main.substringAfter("if (!isInPictureInPictureMode) {\n            val known =")
+        assertTrue(asked.substringBefore("\n").endsWith("if (WebHost.phonePreviewOnly) PhoneMirror.pipSourceRect(bounds) else WebHost.pipSourceRect(bounds)"))
         assertTrue(main.contains("if (isInPictureInPictureMode) return"))
         assertTrue(main.contains("setAspectRatio(Rational(16, 9))"))
-        assertTrue(host.contains("if (mode.value != PlayerMode.FULL || !isOnWatchPage()) return false"))
-        assertTrue(host.contains("StandardPipPolicy.isValidSource(out.width(), out.height(), density)"))
+        // The video's own place, never the page's: StandardPipPolicyTest has the numbers.
+        assertTrue(host.contains("PlayerMode.FULL -> videoPlace?.let"))
+        assertTrue(host.contains("StandardPipPolicy.fullHint(it, at[0], at[1], view.width, view.height, density)"))
+        assertTrue(host.contains("PlayerMode.MINI -> StandardPipPolicy.miniHint("))
+        assertFalse(host.contains("getGlobalVisibleRect(out)"))
         assertTrue(manifest.contains("android:minWidth=\"240dp\""))
         assertTrue(manifest.contains("android:minHeight=\"135dp\""))
         assertFalse(manifest.contains("android:minWidth=\"1dp\""))

@@ -11,6 +11,7 @@ import ssl
 import subprocess
 import tempfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from emulator import adb, shell
@@ -20,7 +21,13 @@ PORT = 8443
 NAMES = ["youtube.com", "*.youtube.com", "google.com", "*.google.com", "*.googlevideo.com", "*.ytimg.com",
          "*.ggpht.com", "*.googleapis.com", "*.gstatic.com", "*.doubleclick.net", "lrclib.net"]
 SECONDS = 1500
+# A tone shows every gap. Two copies of a tone some ms apart add up or cancel out, though, which music does not:
+# for its loudness this noise stands in, as strong in the low notes as music is.
+SOUND = "sine=frequency=330"
+NOISE = "anoisesrc=color=pink:seed=1:amplitude=0.3,highpass=f=80"
 SIZE, FPS, RATE = "1280x720", 30, "1500k"
+PICTURE = "testsrc2=size={size}:rate={rate}"
+LOOK = ""  # what a check adds to the end of the page
 
 
 def run(*args):
@@ -37,6 +44,9 @@ class Handler(BaseHTTPRequestHandler):
     files = {}
     seen = {}
     refused = []
+    slow = 0  # seconds that every piece of a video takes longer, as on a bad mobile connection
+    orders = []  # script for a page opened with &orders=1, which asks for it several times a second
+    still = b""
 
     def log_message(self, *args):
         pass
@@ -63,15 +73,24 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         host, path = self.headers.get("Host", ""), self.path.split("?")[0]
         Handler.seen[host + path] = Handler.seen.get(host + path, 0) + 1
-        if path in self.files:
+        if "ytimg.com" in host and not path.endswith("/hq720.jpg"):
+            self.answer(self.files["cover"], "image/jpeg")
+        elif path in self.files:
+            time.sleep(self.slow)
             self.answer(self.files[path], "video/mp4")
+        elif path == "/do":
+            self.answer(Handler.orders.pop(0).encode() if Handler.orders else b"", "text/plain")
+        elif host.startswith("i.ytimg.com") and path.endswith("/hq720.jpg"):
+            self.answer(Handler.still, "image/jpeg")
         elif host.startswith("lrclib.net"):
             hit = {"id": 1, "trackName": "Stand-in song", "artistName": "Test artist", "albumName": "Test",
                    "duration": SECONDS, "instrumental": False, "plainLyrics": "Line 1", "syncedLyrics": lyrics()}
             self.answer(json.dumps([hit] if "search" in path else hit).encode(), "application/json")
         elif "youtube.com" in host and path in ("/", "/watch"):
+            if "list=PLsongs" in self.path:
+                time.sleep(0.4)  # as long as YouTube takes at best
             with open(os.path.join(HERE, "standin_page.html"), encoding="utf-8") as f:
-                page = f.read().replace("DURATION", str(SECONDS)).replace("CODEC", "avc1.42c01f")
+                page = f.read().replace("DURATION", str(SECONDS)).replace("CODEC", "avc1.42c01f").replace("</body>", LOOK + "</body>")
             self.answer(page.encode(), "text/html; charset=utf-8")
         else:
             self.answer(b"", "text/plain", 404)
@@ -88,12 +107,16 @@ def start():
     work = tempfile.mkdtemp()
     at = lambda name: os.path.join(work, name)
     make = []
+    # The video's own still picture: one colour, not to be mistaken for the video.
+    Handler.still = subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "color=magenta:size=1280x720", "-frames:v", "1", "-f", "mjpeg", "-"],
+                                   capture_output=True, check=True).stdout
     for name, source, codec in (
-            ("hd720", f"testsrc2=size={SIZE}:rate={FPS}", ["-b:v", RATE]),
-            ("tiny", f"testsrc2=size=256x144:rate={FPS}", ["-b:v", "90k"]),
-            ("audio", "sine=frequency=330", ["-c:a", "aac", "-b:a", "64k"])):
+            ("hd720", PICTURE.format(size=SIZE, rate=FPS), ["-b:v", RATE]),
+            ("tiny", PICTURE.format(size="256x144", rate=FPS), ["-b:v", "90k"]),
+            ("audio", SOUND, ["-c:a", "aac", "-b:a", "96k"]),
+            ("other", "sine=frequency=990", ["-c:a", "aac", "-b:a", "64k"])):  # every second song of the list PLsongs
         os.mkdir(at(name))
-        if name != "audio":
+        if name not in ("audio", "other"):
             codec = ["-c:v", "libx264", "-preset", "ultrafast", "-profile:v", "baseline", "-level", "3.1",
                      "-pix_fmt", "yuv420p", "-g", str(5 * FPS), "-keyint_min", str(5 * FPS), "-sc_threshold", "0", *codec]
         make.append((name, subprocess.Popen(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", source, "-t", str(SECONDS), *codec,
@@ -106,6 +129,11 @@ def start():
             if part.endswith(".m4s"):
                 with open(os.path.join(at(name), part), "rb") as f:
                     Handler.files[f"/{name}/{part}"] = f.read()
+    # A video's cover as YouTube has it: 16:9 with black bars above and below, orange here.
+    run("ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=0xff8000:size=480x270", "-vf", "pad=480:360:0:45",
+        "-frames:v", "1", "-q:v", "2", at("cover.jpg"))
+    with open(at("cover.jpg"), "rb") as f:
+        Handler.files["cover"] = f.read()
     run("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "30", "-subj", "/CN=Emulator check only",
         "-addext", "basicConstraints=critical,CA:TRUE", "-keyout", at("ca.key"), "-out", at("ca.pem"))
     run("openssl", "req", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=standin", "-keyout", at("key.pem"), "-out", at("csr.pem"))

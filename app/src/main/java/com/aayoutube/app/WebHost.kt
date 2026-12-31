@@ -74,6 +74,8 @@ object WebHost {
     private var webGeneration = 0
     internal val rendererGeneration: Int get() = webGeneration
     private var scriptHandler: ScriptHandler? = null
+    /** What the installed script tells the next page: in the car, and music mode there. */
+    private var scriptPlace = Triple(false, false, false)
     private var link: Messenger? = null
     private var linkEpoch = -1
     private var frozen = false
@@ -165,6 +167,9 @@ object WebHost {
     private var skipTraceOrigin = ""
     private var skipTraceStartedAt = 0L
     private var modeHandoffStartedAt = 0L
+        set(value) { field = value; if (value == 0L) handingOver.value = false }
+    /** The page went to the car or came back, and does not play again yet. */
+    val handingOver = MutableStateFlow(false)
     private val modeMeter = ModeTransitionMeter()
     private val modeDeadline = Runnable {
         modeMeter.expire(SystemClock.elapsedRealtime())?.let { e ->
@@ -195,6 +200,7 @@ object WebHost {
         modeHandoffStartedAt = now
         main.removeCallbacks(modeDeadline)
         if (modeMeter.running) main.postDelayed(modeDeadline, 30_000L)
+        handingOver.value = modeMeter.running
         AppLog.add("CAR", "Mode handoff start direction=$direction positionMs=${state.posMs} " +
             "generation=$webGeneration playing=${state.playing} buffering=${state.buffering}")
     }
@@ -363,6 +369,8 @@ object WebHost {
     }
     val shown: Boolean get() = activityVisible || carShown
     /** The phone shows a preview of the car player (or its retained audio), not the page. */
+    /** The page itself is on the car's screen, or parked for the car's music. */
+    val pageLeftPhone: Boolean get() = webDisplayId.let { it != null && it != android.view.Display.DEFAULT_DISPLAY } || parking.holds(web)
     val phonePreviewOnly: Boolean get() = carShown || carAudioRetained.value
 
     fun init(application: Application) {
@@ -376,6 +384,7 @@ object WebHost {
             }
         }
         scope.launch { Features.state.drop(1).collect { applyFeatures(it) } }
+        scope.launch { Features.state.map { it.mapCard }.distinctUntilChanged().drop(1).collect { on -> if (!on) MapShare.off(app) } }
         watchCarConnection(application)
         watchDisplays(application)
     }
@@ -399,6 +408,7 @@ object WebHost {
                 AppLog.add("CAR", "Car connection type=$type previous=$previous")
                 if (type != CarConnectionPolicy.NOT_CONNECTED) parking.prepare()
                 if (CarConnectionPolicy.disconnected(previous, type)) {
+                    carFocus.release("the car is gone")
                     pauseForCarDisconnect()
                     onCarDisconnected()
                 }
@@ -454,6 +464,9 @@ object WebHost {
             if (width <= 0 || height <= 0 ||
                 (width == oldRight - oldLeft && height == oldBottom - oldTop)) return@addOnLayoutChangeListener
             webResizeCount++
+            // Once the new layout stands, also after the way to the small player.
+            main.removeCallbacks(tellVideoMoved)
+            main.postDelayed(tellVideoMoved, 300L)
             val now = SystemClock.elapsedRealtime()
             if (now - lastWebResizeLogAt >= 1_000L) {
                 lastWebResizeLogAt = now
@@ -564,7 +577,7 @@ object WebHost {
         val source = jsSource ?: run {
             fun asset(name: String) = app.assets.open(name).bufferedReader().use { it.readText() }
             // Experimental builds also log what YouTube's page does while nobody sees it.
-            (if (BuildConfig.DEBUG) asset("page-meter.js") else "") + asset("aay.js")
+            asset("cover.js") + (if (BuildConfig.DEBUG) asset("page-meter.js") else "") + asset("aay.js")
         }.also { jsSource = it }
         registerThermalWatch()
         val cfg = Features.current.toJson().put("decodeCaps", DecoderCapabilities.json())
@@ -576,12 +589,16 @@ object WebHost {
             JSONObject.quote(bridgeToken) + ";window.__AAY_CFG=" + cfg +
             ";window.__AAY_CAR=" + (carDisplay || carShown) +
             ";window.__AAY_AUDIO_ONLY=" + carAudioRetained.value +
-            ";window.__AAY_QUIET_UNTIL=" + handover.until + ";\n" + source
+            ";window.__AAY_QUIET_UNTIL=" + handover.until +
+            ";window.__AAY_SONG_MODE=" + smartSong.active + ";\n" + source
     }
+
+    private fun scriptPlace() = Triple(carDisplay || carShown, carAudioRetained.value, smartSong.active)
 
     private fun installScript(w: WebView) {
         runCatching { scriptHandler?.remove() }
         scriptHandler = null
+        scriptPlace = scriptPlace()
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             scriptHandler = WebViewCompat.addDocumentStartJavaScript(w, script(), setOf("https://*.youtube.com"))
         }
@@ -687,8 +704,11 @@ object WebHost {
             webDisplayId, targetDisplay, carWindowId, targetWindow, detachedReuse, forced, trial)
         val reused = reason == null && detachedReuse && (trial || (carWindowId != null && carWindowId != targetWindow))
         retainedRendererDetached = false
+        val covers = CarStartPolicy.covers(reason != null, isOnWatchPage(), snapshot.value.id,
+            playbackWanted && !snapshot.value.userPaused && !snapshot.value.ended)
         if (reason != null) recreateRenderer(context, targetDisplay ?: -1, reason)
         val w = ensureWeb(context)
+        if (covers) carStart.show(frame, snapshot.value.id)
         val sameBinding = w.parent === frame && carWindowId == targetWindow && reason == null
         if (w.parent !== frame) (w.parent as? ViewGroup)?.removeView(w)
         carWindowId = targetWindow
@@ -874,9 +894,19 @@ object WebHost {
 
     fun isActiveCarHost(token: String): Boolean = carHosts.isActive(token)
 
-    private val nextVideo = NextVideo(main, { shown || carShown || inPip.value }, ::otherMediaActive,
+    private val nextVideo = NextVideo(main, { shown || carShown || inPip.value }, { otherMediaActive(true) },
         { js("window.__aay&&window.__aay.goOn&&window.__aay.goOn()") },
-        { publish(snapshot.value.copy(advancing = false)) })
+        { stopKeepingCarSound(); publish(snapshot.value.copy(advancing = false)) })
+    private val carFocus = CarFocus(main, { app.getSystemService(android.media.AudioManager::class.java) },
+        { snapshot.value.let { CarFocusPolicy.heard(it.playing, it.buffering) } }, { snapshot.value.userPaused })
+    private fun stopKeepingCarSound() = carFocus.release("none came")
+    internal fun inCar(): Boolean = carDisplay || carProjectionActive() || carConnectionType > CarConnectionPolicy.NOT_CONNECTED
+    internal val carSoundTaken: Boolean get() = carFocus.taken
+    private fun keepCarSound() {
+        if (CarFocusPolicy.bridges(inCar(), snapshot.value.userPaused, otherMediaHeldSince != 0L)) carFocus.bridge()
+    }
+    /** The still picture over the car's screen while its new page loads. */
+    private val carStart = CarStart(main, { handover.active }, { snapshot.value.userPaused }) { web }
     private val parking = ParkingWindow { app }
     private val handover = RendererHandover(main, parking) {
         web?.let(::installScript)
@@ -1218,7 +1248,7 @@ object WebHost {
             web?.takeIf { !parking.holds(it) }?.let(parking::take)
         }
         // retainedRendererDetached survives until the next car bind consumes it.
-        if (carShown) carAudioRetained.value = false
+        if (carShown) carAudioRetained.value = false else carStart.remove()
         if (!carShown) setCarPage(false)
         // The disconnect arrived before this teardown: finish it now.
         if (alreadyProjected && !carShown && carDisconnected) main.post { onCarDisconnected() }
@@ -1260,6 +1290,14 @@ object WebHost {
         if (!carShown && !carAudioRetained.value) webVersion.update { it + 1 }
     }
 
+    /** The car's Video icon was pressed: its window opens in a moment, and the better picture can load until then. */
+    fun expectCarVideo() {
+        carStart.prepare(snapshot.value.id)
+        if (carShown || !carAudioRetained.value || !playbackWanted) return
+        AppLog.add("CAR", "Video called for: the picture is prepared")
+        js("window.__aay&&window.__aay.expectLook&&window.__aay.expectLook()")
+    }
+
     /** The screen is leaving the foreground (or came back): page pauses are ignored until it returns. */
     fun setHold(on: Boolean) {
         noteVisibilityChange()
@@ -1279,23 +1317,65 @@ object WebHost {
         syncWebAudioMode(pipEntering = on)
     }
 
-    /** Use the measured native video/WebView bounds as the Android PiP source. */
+    /** The window gets another size: see [FirstPicture]. [video] is where the video was in it. */
+    fun waitForFirstPicture(window: android.view.Window, floating: Boolean, video: android.graphics.Rect?) {
+        web?.takeIf { it.isAttachedToWindow && it.isShown && it.rootView === window.decorView && fullscreenView.value == null }
+            ?.let { FirstPicture.waitFor(window, it, floating, video) }
+    }
+
+    /** Android begins to shrink the app: the controls over the video go now, not after the move. */
+    fun leavingToPip() = js("window.__aay&&window.__aay.leaving&&window.__aay.leaving()")
+
+    /** Where the page last had the video, full size. It says so itself whenever that changes. */
+    private var videoPlace: StandardPipPolicy.VideoPlace? = null
+    /** Counts up when the video or its page took another place: the activity then renews what Android knows. */
+    val videoMoved = MutableStateFlow(0)
+    private val tellVideoMoved = Runnable { videoMoved.update { it + 1 } }
+
+    internal fun noteVideoMoved() { main.post(tellVideoMoved) }
+
+    internal fun onJsVideoPlace(place: StandardPipPolicy.VideoPlace, generation: Int) {
+        main.post {
+            if (generation != webGeneration || !place.usable) return@post
+            videoPlace = place
+            tellVideoMoved.run()
+        }
+    }
+
+    /** The video's place in the window, as Android wants it for the move into the floating window. */
     fun pipSourceRect(out: android.graphics.Rect): Boolean {
-        // Only a real, full-size player is a valid transition origin.
-        // The internal 224dp mini window must never seed Android's PiP bounds.
-        if (mode.value != PlayerMode.FULL || !isOnWatchPage()) return false
+        if (!isOnWatchPage()) return false
         val w = web ?: return false
-        if (!w.isAttachedToWindow || !w.getGlobalVisibleRect(out)) return false
-        val density = w.resources.displayMetrics.density
-        // Ignore stale/1px rectangles while Activity and car displays reparent.
-        return StandardPipPolicy.isValidSource(out.width(), out.height(), density)
+        val view = fullscreenView.value ?: w
+        if (!view.isAttachedToWindow) return false
+        val density = view.resources.displayMetrics.density
+        val at = IntArray(2).also(view::getLocationInWindow)
+        val hint = when (mode.value) {
+            PlayerMode.FULL -> videoPlace?.let {
+                StandardPipPolicy.fullHint(it, at[0], at[1], view.width, view.height, density)
+            }
+            PlayerMode.MINI -> StandardPipPolicy.miniHint(at[0], at[1], view.width, view.height,
+                view.rootView.width, view.rootView.height, density)
+            else -> null
+        } ?: return false
+        out.set(hint.left, hint.top, hint.left + hint.width, hint.top + hint.height)
+        return true
     }
 
     private fun backgroundWebAudio(): Boolean = UnseenVideoPolicy.mayHide(
         shown, inPip.value, carDisplay || carProjectionActive(), Features.current.backgroundPlay)
 
     private fun syncWebAudioMode(pipEntering: Boolean = false) {
+        // The next page has to know from its start whether it is in the car, and whether anybody sees it.
+        web?.takeIf { scriptPlace != scriptPlace() }?.let(::installScript)
         js("window.__aay&&window.__aay.audioMode&&window.__aay.audioMode(${carAudioRetained.value},${!pipEntering && backgroundWebAudio()})")
+        smartSong.onSignalsChanged(
+            screenOn = PerformanceMonitor.screenOn(),
+            appVisible = shown,
+            inPip = pipEntering || inPip.value,
+            inCar = carDisplay || carShown,
+            carMusic = carAudioRetained.value,
+        )
     }
 
     fun refreshBackgroundQuality() {
@@ -1315,6 +1395,17 @@ object WebHost {
 
     private val unseenVideo = UnseenVideo(main, { web as? BackgroundWebView }, { PerformanceMonitor.screenOn() }) {
         UnseenVideoPolicy.mayHide(shown, inPip.value, carDisplay || carProjectionActive(), Features.current.backgroundPlay)
+    }
+
+    /** Smart Song Mode: the smallest picture while nobody looks. The page changes it without a gap (cover.js). */
+    internal val smartSong: SmartSongController = SmartSongController(
+        later = { run, ms -> main.postDelayed(run, ms) }, cancel = { main.removeCallbacks(it) },
+        now = SystemClock::elapsedRealtime, features = { Features.current },
+        hot = { PerformanceMonitor.level.value.ordinal >= 1 },
+    ) { entering ->
+        // The next page has to start like this one goes on.
+        web?.takeIf { scriptPlace != scriptPlace() }?.let(::installScript)
+        js("window.__aay&&window.__aay.songMode&&window.__aay.songMode($entering)")
     }
 
     fun openUrl(url: String) {
@@ -1566,6 +1657,12 @@ object WebHost {
         w.loadUrl(home())
     }
 
+    fun dismissPageMenu(done: (Boolean) -> Unit) {
+        val w = web
+        if (w == null || !isSafePageUrl(w.url.orEmpty()) || sessionClearing) done(false)
+        else w.dismissTransientMenu(done)
+    }
+
     fun goBack(): Boolean {
         val w = web ?: return false
         if (w.canGoBack()) {
@@ -1795,6 +1892,8 @@ object WebHost {
         parking.release()
         // The phone's secondary player never outlives the engine it follows (Quit, idle shutdown).
         if (!preserveCarOwners) {
+            RunningMap.stop("the player ended")
+            RunningMap.forgetAnswers()
             if (!sessionCookiePending) {
                 main.removeCallbacks(sessionResetTimeout)
                 sessionGate.cancelIfSafe()
@@ -1803,6 +1902,8 @@ object WebHost {
             PhoneMirror.release()
         }
         // No renderer, no playback session: the performance engine stops with it (any release).
+        // A crashed page is replaced at once and nobody looks any more than before: the new one starts small, too.
+        if (!preserveCarOwners) smartSong.destroy()
         PerformanceMonitor.reset()
         NetworkMonitor.stop()
         main.removeCallbacks(networkResume)
@@ -1813,6 +1914,7 @@ object WebHost {
         // Quit, idle shutdown and renderer replacement: no hold, listener, timed wake
         // lock or delayed resume may outlive (or act on the successor of) this renderer.
         cancelOtherMediaWork("WebView released")
+        carFocus.release("player closed")
         unregisterThermalWatch()
         resetResumeBudget()
         cancelTransportTrace()
@@ -1997,6 +2099,7 @@ object WebHost {
         }
         val playlist = playlistId?.let { "&list=" + Uri.encode(it) }.orEmpty()
         AppLog.add("MEDIA", "Open queued video id=$id playlistContext=${playlistId != null}")
+        if (snapshot.value.playing) js("window.__aay&&window.__aay.hush&&window.__aay.hush()")
         load("$base/watch?v=${Uri.encode(id)}" + playlist +
             (if (startSec > 0) "&t=${startSec}s" else "") + "&aay=1")
     }
@@ -2091,6 +2194,7 @@ object WebHost {
                 playing = o.optBoolean("playing"),
                 userPaused = o.optBoolean("userPaused"),
                 buffering = o.optBoolean("buffering"),
+                stuck = o.optBoolean("stuck"),
                 ended = o.optBoolean("ended"),
                 follow = o.optString("follow"),
                 live = o.optBoolean("live"),
@@ -2353,10 +2457,30 @@ object WebHost {
     private var otherMediaCallbackPending = false
     private var otherMediaQuietFromCallback = false
 
-    internal fun otherMediaActive(): Boolean = !handover.active && runCatching {
+    /**
+     * [ownStop]: our player stopped for a reason of our own, a change between Video and Music or the end of a video. Then
+     * what is left of its sound is no other app. After any other stop it counts as one, because another app may have
+     * taken the sound already and still be loading its own: it needs that time.
+     */
+    internal fun otherMediaActive(ownStop: Boolean = modeHandoffStartedAt != 0L): Boolean = !handover.active && runCatching {
         val am = app.getSystemService(android.media.AudioManager::class.java)
-        OtherMediaHoldPolicy.othersActive(am.isMusicActive, am.mode)
+        OtherMediaHoldPolicy.othersActive(am.isMusicActive && !(ownStop && ownSound.onlyOurs(outputs(am), SystemClock.elapsedRealtime())), am.mode)
     }.getOrDefault(false)
+
+    private val ownSound = OwnSound()
+    private var ownSoundAt = 0L
+
+    /** The players that sound now, by Android's own numbers. One without a number is nobody's we know. */
+    private fun outputs(am: android.media.AudioManager): Set<String> =
+        am.activePlaybackConfigurations.mapTo(HashSet()) { OwnSound.key(it.toString()) ?: "?" }
+
+    /** Our player is heard: these outputs belong to it. */
+    private fun noteOwnSound() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - ownSoundAt < 1_000L) return
+        ownSoundAt = now
+        runCatching { ownSound.playing(outputs(app.getSystemService(android.media.AudioManager::class.java)), now) }
+    }
 
     // ---------------------------------------------------------------- connection loss
     private var lastGoodId = ""
@@ -2541,7 +2665,10 @@ object WebHost {
         confirmTransport(incoming)
         reportModeHandoff(incoming)
         val previous = snapshot.value
+        if (incoming.playing && !incoming.buffering && otherMediaHeldSince == 0L) noteOwnSound()
+        else if (previous.playing && !incoming.playing) ownSound.stopped(SystemClock.elapsedRealtime())
         if (incoming.id != previous.id) resetResumeBudget()
+        if (incoming.id != previous.id && inCar() && !carShown) carStart.prepare(incoming.id)
         if (incoming.userPaused && !incoming.playing) {
             playbackWanted = false
             userPausedAt = SystemClock.elapsedRealtime()
@@ -2549,7 +2676,14 @@ object WebHost {
         // The new page of the next video starts without a sound of its own; only what plays has arrived.
         if (incoming.playing) nextVideo.end("it plays")
         else if (incoming.userPaused) nextVideo.end("paused by the user")
-        else if (NextVideoPolicy.begins(previous, incoming, goesOnHere())) nextVideo.begin(incoming.follow)
+        else if (NextVideoPolicy.begins(previous, incoming, goesOnHere())) {
+            nextVideo.begin(incoming.follow)
+            keepCarSound()
+        }
+        if (incoming.userPaused && !incoming.playing) {
+            if (CarFocusPolicy.waits(inCar(), previous, otherMediaHeldSince != 0L)) carFocus.keep()
+            else carFocus.release("paused by the user", unlessWaiting = true)
+        }
         if (nextVideo.active) playbackWanted = true
         else if (incoming.ended || incoming.id.isBlank()) playbackWanted = false
         if (incoming.playing || incoming.buffering || incoming.id != previous.id || !playbackWanted) {
@@ -2568,12 +2702,15 @@ object WebHost {
             advancing = nextVideo.active, held = otherMediaHeldSince != 0L && !incoming.playing, yielding = othersHeard)
         resumeIfDropped(previous, s)
         ensurePlaybackService(previous, s)
-        val key = "${s.id}|${s.playing}|${s.buffering}|${s.ad}|${s.ended}|${s.live}|${s.rate}"
+        val key = "${s.id}|${s.playing}|${s.buffering}|${s.stuck}|${s.ad}|${s.ended}|${s.live}|${s.rate}"
         if (key != lastLogged) {
             lastLogged = key
-            AppLog.add("PLAY", "id=${s.id} \"${s.title}\" playing=${s.playing} buffering=${s.buffering} ad=${s.ad} ended=${s.ended} live=${s.live} pos=${s.posMs / 1000}s/${s.durMs / 1000}s rate=${s.rate} next=${s.canNext} prev=${s.canPrev}")
+            AppLog.add("PLAY", "id=${s.id} \"${s.title}\" playing=${s.playing} buffering=${s.buffering} stuck=${s.stuck} ad=${s.ad} ended=${s.ended} live=${s.live} pos=${s.posMs / 1000}s/${s.durMs / 1000}s rate=${s.rate} next=${s.canNext} prev=${s.canPrev}")
         }
         if (s.id.isNotBlank() && s.posMs > 0L && !s.ad) { lastGoodId = s.id; lastGoodPosMs = s.posMs }
+        if (s.id != previous.id || s.title != previous.title) {
+            smartSong.onContentChanged(s.title, s.artist, s.durMs)
+        }
         snapshot.value = s
         updateBackgroundPlaybackProbe()
         // The video may have been paused or loading when it could have been hidden: try again as it plays.
@@ -2672,6 +2809,7 @@ object WebHost {
             expectedWatchVideoId = incomingId?.takeIf { route == "/watch" && it.isNotBlank() }
             selectedWatchVideoId.value = expectedWatchVideoId.orEmpty()
             if (PlaybackRoutePolicy.shouldClearPrevious(route, incomingId, previous.id)) {
+                if (mainFrameAllowsPlayback && previous.playing) keepCarSound()
                 playbackWanted = nextVideo.active
                 unexpectedPauseRecoveryUntil = 0L
                 val cleared = Snap(advancing = nextVideo.active)
@@ -2891,6 +3029,13 @@ class WebBridge(private val generation: Int, private val bridgeToken: String) {
     fun newStream(token: String?) {
         if (!authorized(token)) return
         WebHost.postNewStream(generation)
+    }
+
+    /** Where the page has the video, in CSS pixels, and the size of the page's window. */
+    @JavascriptInterface
+    fun place(left: Double, top: Double, width: Double, height: Double, pageWidth: Double, pageHeight: Double, token: String?) {
+        if (!authorized(token)) return
+        WebHost.onJsVideoPlace(StandardPipPolicy.VideoPlace(left, top, width, height, pageWidth, pageHeight), generation)
     }
 
     /** Aggregated metrics; never URLs, tokens or video IDs. */

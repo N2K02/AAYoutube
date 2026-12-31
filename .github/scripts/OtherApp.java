@@ -11,7 +11,7 @@ import android.os.Looper;
 /**
  * Another app that takes the sound for a moment, again and again, like short videos in a feed.
  * It plays silence, so that only the video's own tone is heard in the recording.
- * Usage: OtherApp transient|for-good times soundMs pauseMs
+ * Usage: OtherApp transient|for-good times soundMs pauseMs [loadMs: it has the sound that long before it is heard]
  */
 public class OtherApp {
     static class Shell extends ContextWrapper {
@@ -57,6 +57,7 @@ public class OtherApp {
                 ? AudioManager.AUDIOFOCUS_GAIN : AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
                 .setAudioAttributes(media).setOnAudioFocusChangeListener(change -> { }).build();
             int answer = audio.requestAudioFocus(request);
+            if (args.length > 4) Thread.sleep(Integer.parseInt(args[4]));
             AudioTrack track = new AudioTrack.Builder().setAudioAttributes(media)
                 .setAudioFormat(new AudioFormat.Builder().setSampleRate(48000)
                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).build())

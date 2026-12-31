@@ -123,7 +123,8 @@ jobs:
       - name: Verify injected JavaScript and mini-player behavior
         run: |
           node --check app/src/main/assets/aay.js
-          node --test .github/scripts/miniplayer.test.cjs
+          node --check app/src/main/assets/cover.js
+          node --test .github/scripts/miniplayer.test.cjs .github/scripts/cover.test.cjs
 
       - name: Build APK
         env:
@@ -134,7 +135,7 @@ jobs:
           yes | "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
           chmod +x gradlew
           set -o pipefail
-          ./gradlew --no-daemon testDebugUnitTest assemble$BUILD_VARIANT -PuseN2K02Libraries=true -PappVersion="$VERSION" -PappVersionCode="$VERSION_CODE" -PappVersionSuffix="$VERSION_SUFFIX" 2>&1 | tee build.log || {
+          ./gradlew --no-daemon --refresh-dependencies testDebugUnitTest assemble$BUILD_VARIANT -PuseN2K02Libraries=true -PappVersion="$VERSION" -PappVersionCode="$VERSION_CODE" -PappVersionSuffix="$VERSION_SUFFIX" 2>&1 | tee build.log || {
             # One annotation with the full error text (GitHub caps annotations per step at 10).
             msg=$(grep -E '^e: |error:|What went wrong|Dependency .* requires|compileSdk|Android Gradle plugin' -A3 build.log | head -80 | sed -e 's/%/%25/g' | awk 'BEGIN{ORS="%0A"} {print}')
             echo "::error title=Build failed::$msg"
