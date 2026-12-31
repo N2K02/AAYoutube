@@ -298,7 +298,7 @@ class ProjectedPlaybackPolicyTest {
         val rail = car.substringAfter("FloatingVideoBar(").substringBefore("private fun carVideoToMini(")
         assertTrue(rail.contains("BarIcon(Icons.Filled.Settings, \"Settings\", size,"))
         assertTrue(rail.contains("availableWidth = if (carLandscape) maxWidth else null"))
-        assertTrue(rail.contains("extraCount = if (fitShown) 3 else 2"))
+        assertTrue(rail.contains("extraCount = (if (fitShown) 3 else 2) + (if (mapButton) 1 else 0)"))
         assertTrue(car.contains("if (carSettings.back()) return true"))
     }
 

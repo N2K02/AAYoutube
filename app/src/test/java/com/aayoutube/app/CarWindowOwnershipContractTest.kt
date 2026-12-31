@@ -102,7 +102,7 @@ class CarWindowOwnershipContractTest {
         assertTrue(host.contains("if (handover.active) web?.let { handover.meet(it) }"))
         assertTrue(host.contains("if (name != \"play\") handover.end(name)"))
         assertTrue(host.substringAfter("fun release(preserveCarOwners").contains("handover.end(\"released\")"))
-        assertTrue("its own sound is no other app's", host.contains("fun otherMediaActive(): Boolean = !handover.active &&"))
+        assertTrue("its own sound is no other app's", host.contains("fun otherMediaActive(ownStop: Boolean = modeHandoffStartedAt != 0L): Boolean = !handover.active &&"))
     }
 
     @Test fun quitClearsCarHostOwnership() {

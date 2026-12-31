@@ -227,8 +227,10 @@ class PlaybackService : MediaBrowserServiceCompat() {
     }
     // A transient WebView pause must not immediately drop foreground-media priority.
     // Android may throttle/kill the :web process before JS gets a chance to resume.
-    private val demoteForeground = Runnable {
+    private fun again(ms: Long) { handler.postDelayed(demoteForeground, ms) }
+    private val demoteForeground: Runnable = Runnable {
         if (foreground && !snapshot.playing && !snapshot.betweenVideos && !recoveringPlayback && !carAttached) {
+            if (mutedInCar()) return@Runnable again(60_000L)
             AppLog.add("MEDIA", "Foreground grace period expired; playback still paused " +
                 "phase=${ForegroundDemotePolicy.phase(snapshot, recoveringPlayback)}")
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -287,7 +289,16 @@ class PlaybackService : MediaBrowserServiceCompat() {
     }
     private val retry = Runnable { if (!shuttingDown && !quitRequested && !bound) ensureWeb() }
     private val freeze = Runnable { if (!snapshot.playing && !recoveringPlayback && !quitRequested && outgoing != null) send(Msg.FREEZE) }
-    private val idleStop = Runnable { if (!snapshot.playing && !recoveringPlayback && !quitRequested && !carAttached) stopSelf() }
+    private val idleStop: Runnable = Runnable {
+        if (mutedInCar()) stopLater()
+        else if (!snapshot.playing && !recoveringPlayback && !quitRequested && !carAttached) stopSelf()
+    }
+    private fun stopLater() { handler.postDelayed(idleStop, 900_000L) }
+    private val carPrefs by lazy { getSharedPreferences("aay_car", MODE_PRIVATE) }
+    private val carMute by lazy {
+        CarMute(carPrefs.getBoolean("muteSendsPlay", false)) { carPrefs.edit().putBoolean("muteSendsPlay", true).apply() }
+    }
+    private fun mutedInCar(): Boolean = carMute.waits(android.os.SystemClock.elapsedRealtime()) && WebHost.inCar()
     /** As AABrowser's ForegroundService: foreground for as long as the car screen exists. */
     private var carAttached = false
     private var snapshot = Snap()
@@ -325,6 +336,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
             recoveringPlayback = recovery.active || fresh.recovering
             transportSkips.onPlaybackState(fresh.id, fresh.playing)
             snapshot = fresh
+            if (fresh.playing) carMute.over(android.os.SystemClock.elapsedRealtime())
             publish(fresh)
             if (resume) send(Msg.PLAY)
         } else if (message.what == Msg.TRANSPORT_ACK && !quitRequested && validWebMessage(message)) {
@@ -504,7 +516,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
         val state = MediaStatePolicy.stateOf(s)
         val position = s.posMs.coerceAtLeast(0L)
         val speed = when {
-            !s.playing -> 0f
+            !s.playing || s.stuck -> 0f
             !s.rate.isFinite() -> 1f
             else -> s.rate.coerceIn(0.1f, 4f)
         }
@@ -609,11 +621,18 @@ class PlaybackService : MediaBrowserServiceCompat() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (!NoisyAudioPolicy.shouldPause(intent?.action, snapshot.playing, quitRequested,
                     recovering = recoveringPlayback || snapshot.recovering || snapshot.held || snapshot.betweenVideos)) return
-            AppLog.add("MEDIA", "Audio output disconnected (headphones/Bluetooth): pausing")
+            AppLog.add("PLAY", "Audio output disconnected (headphones/Bluetooth): pausing")
             runCatching { session.controller.transportControls.pause() }
         }
     }
     private var noisyRegistered = false
+
+    // Only for the log of test versions: a car's sound button may change the volume instead of asking for a pause.
+    private val volumeReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            PlaybackRequests.volume(intent)?.let { AppLog.add("PLAY", it) }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -622,6 +641,11 @@ class PlaybackService : MediaBrowserServiceCompat() {
                 android.content.IntentFilter(android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY),
                 androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
             noisyRegistered = true
+        }
+        if (BuildConfig.DEBUG) runCatching {
+            androidx.core.content.ContextCompat.registerReceiver(this, volumeReceiver, android.content.IntentFilter().apply {
+                PlaybackRequests.VOLUME_ACTIONS.forEach(::addAction)
+            }, androidx.core.content.ContextCompat.RECEIVER_EXPORTED)
         }
         notifications.createChannel()
         Library.init(this)
@@ -637,7 +661,39 @@ class PlaybackService : MediaBrowserServiceCompat() {
             setFlags(MediaSessionCompat.FLAG_HANDLES_MEDIA_BUTTONS or
                 MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS)
             setCallback(object : MediaSessionCompat.Callback() {
+                // Who asked: a car's button, Android Auto itself, a headset or the notification.
+                private fun asked(what: String): String {
+                    val caller = PlaybackRequests.caller(
+                        runCatching { session.currentControllerInfo.packageName }.getOrNull(), packageName)
+                    AppLog.add("PLAY", "$what asked by $caller")
+                    return caller
+                }
+                override fun onMediaButtonEvent(mediaButtonEvent: Intent?): Boolean {
+                    PlaybackRequests.key(mediaButtonEvent)?.let {
+                        val caller = asked(it)
+                        if (it == "Key play" && caller == PlaybackRequests.ANDROID_AUTO) carMute.playKey()
+                        if (it == "Key pause") carMute.key(android.os.SystemClock.elapsedRealtime())
+                    }
+                    return super.onMediaButtonEvent(mediaButtonEvent)
+                }
+                /** The car's mute button was pressed again: true if that is no Pause any more. */
+                private fun soundOnAgain(caller: String): Boolean {
+                    if (!CarMute.fromCar(WebHost.inCar(), caller)) { carMute.over(); return false }
+                    val audio = getSystemService(android.media.AudioManager::class.java)
+                    val free = !WebHost.carSoundTaken && (audio == null || audio.mode == android.media.AudioManager.MODE_NORMAL)
+                    return when (carMute.pressed(snapshot.userPaused && !snapshot.playing, free, android.os.SystemClock.elapsedRealtime())) {
+                        CarMute.Press.PAUSE -> false
+                        CarMute.Press.SAME -> true
+                        CarMute.Press.PLAY -> {
+                            AppLog.add("PLAY", "The car's Pause again: its sound is on, it plays")
+                            onPlay()
+                            true
+                        }
+                    }
+                }
                 override fun onPlay() {
+                    asked("Play")
+                    carMute.played()
                     val target = MediaResumeTarget.select(snapshot, Library.last)
                     if (snapshot.id.isBlank() && target != null) {
                         send(Msg.OPEN, Bundle().apply {
@@ -658,6 +714,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
                     }
                 }
                 override fun onPause() {
+                    if (soundOnAgain(asked("Pause"))) return
                     resumePrefs.edit().clear().apply()
                     transportSkips.clear()
                     recovery.cancel()
@@ -699,6 +756,9 @@ class PlaybackService : MediaBrowserServiceCompat() {
                         send(Msg.OPEN, Bundle().apply { putString("id", target) })
                     } else if (transportSkips.hasPending(now)) {
                         AppLog.add("MEDIA", "Previous: pending native queue boundary; awaiting playback")
+                    } else if (MusicQueueNavigation.isFirst(snapshot.id, queueGate.items())) {
+                        AppLog.add("MEDIA", "Previous: first of the queue, from the start again")
+                        send(Msg.SEEK, Bundle().apply { putLong("ms", 0L) })
                     } else {
                         AppLog.add("MEDIA", "Previous: YouTube player fallback")
                         send(Msg.PREV)
@@ -710,6 +770,8 @@ class PlaybackService : MediaBrowserServiceCompat() {
                     send(Msg.OPEN, Bundle().apply { putString("id", item) })
                 }
                 override fun onStop() {
+                    asked("Stop")
+                    carMute.over()
                     resumePrefs.edit().clear().apply()
                     transportSkips.clear()
                     recovery.cancel()
@@ -907,6 +969,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
 
     override fun onDestroy() {
         if (noisyRegistered) runCatching { unregisterReceiver(noisyReceiver) }
+        runCatching { unregisterReceiver(volumeReceiver) }
         noisyRegistered = false
         AppLog.add("LIFECYCLE", "service destroyed playing=${snapshot.playing} recovering=$recoveringPlayback quit=$quitRequested")
         shuttingDown = true

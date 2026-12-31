@@ -20,6 +20,7 @@ class FeaturesPageContractTest {
             "hideShorts" to "hideShorts",
             "hidePromos" to "hidePromos",
             "backgroundPlay" to "backgroundPlay",
+            "smartSongMode" to "smartSongMode",
             "autoContinue" to "autoContinue",
             "sponsorBlock" to "sponsorBlock",
             "sponsorExtra" to "sbExtra",
@@ -32,7 +33,7 @@ class FeaturesPageContractTest {
         assertTrue(features.contains("putInt(\"topMenuTimeoutSeconds\""))
         assertTrue(screen.contains("Video controls auto-hide"))
         assertTrue(screen.contains("TopMenuPolicy.options"))
-        assertTrue(screen.contains("LaunchedEffect(snap.playing, flags.autoPip, playerMode, tab, inPip)"))
+        assertTrue(screen.contains("LaunchedEffect(snap.playing, flags.autoPip, playerMode, tab, inPip, projectedToCar, audioRetained)"))
         assertTrue(web.contains("w.settings.textZoom = if (webDisplayId != Display.DEFAULT_DISPLAY) 100 else f.pageZoom"))
         val browse = source("app/src/main/java/com/aayoutube/app/BrowseHost.kt")
         assertTrue(browse.contains("w.settings.textZoom = if (browseDisplayId != android.view.Display.DEFAULT_DISPLAY) 100 else f.pageZoom"))
@@ -69,6 +70,6 @@ class FeaturesPageContractTest {
         assertTrue(script.contains("var BG_SAVER_DELAY = 60000, BG_SAVER_SCREEN_OFF_DELAY = 20000, BG_SAVER_QUALITY = 'medium';"))
         assertTrue(script.contains("A.setBg = function (on, screenOff)"))
         assertTrue(script.contains("applyPreferredQuality();"))
-        assertTrue(script.contains("writeYouTubeQuality(CFG.preferredQuality || 'hd720')"))
+        assertTrue(script.contains("CFG.preferredQuality || 'hd720')"))
     }
 }

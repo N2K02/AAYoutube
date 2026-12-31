@@ -53,8 +53,7 @@ class UnseenVideoPolicyTest {
 
     @Test fun theSoundComesFirst() {
         // Version 12 of the 10.2 test builds hid the video again and again, with a gap in the sound each time.
-        assertTrue(UnseenVideoPolicy.mayBegin(screenOn = false))
-        assertFalse("somebody uses another app", UnseenVideoPolicy.mayBegin(screenOn = true))
+        assertTrue("a quick look elsewhere hides nothing", UnseenVideoPolicy.settleMs(screenOn = true) >= 3 * UnseenVideoPolicy.settleMs(screenOn = false))
         fun read(name: String) = listOf("src/main", "app/src/main").map { java.io.File(it, "java/com/aayoutube/app/$name") }
             .first { it.isFile }.readText()
         val saver = read("UnseenVideo.kt")
@@ -64,7 +63,9 @@ class UnseenVideoPolicyTest {
         assertTrue("and that video is left alone", watch.contains("ask(\"unseenUseless\")"))
         assertEquals("the one place that hides it", 1, Regex("w\\.unseen = true").findAll(saver).count())
         val begin = saver.substringAfter("private fun begin() {").substringBefore("w.unseen = true")
-        assertTrue(begin.indexOf("mayBegin(screenOn())") in 0 until begin.indexOf("ask("))
+        assertTrue("somebody uses another app: the page hides only what it can cover",
+            begin.contains("ask(\"unseenReady\", if (screenOn()) \"true\" else \"\")"))
+        assertTrue(begin.indexOf("mayTry(w)") in 0 until begin.indexOf("ask("))
     }
 
     @Test fun aPauseGivesThePictureBackWhileNobodyHearsIt() {
@@ -100,6 +101,7 @@ class UnseenVideoPolicyTest {
 
     @Test fun aNewStreamHasTimeToLoadAndTheDecoderTimeToStop() {
         assertTrue(UnseenVideoPolicy.RELOAD_POLL_MS * UnseenVideoPolicy.RELOAD_POLLS >= 15_000L)
+        assertTrue("the copy of the sound has nine seconds to be ready", UnseenVideoPolicy.COVER_POLL_MS * UnseenVideoPolicy.COVER_POLLS > 9_000L)
         assertTrue(UnseenVideoPolicy.PROOF_MS + UnseenVideoPolicy.DECODER_STOP_MS > 10_000L)
     }
 }

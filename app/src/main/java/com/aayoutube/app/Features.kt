@@ -73,6 +73,10 @@ data class FeatureFlags(
     val seekSeconds: Int = PlayerPrefsPolicy.YOUTUBE_SEEK_SECONDS,
     val hideComments: Boolean = false,
     val hideEndCards: Boolean = false,
+    /** The smallest picture while nobody looks: in the background, with the screen off, in the car's music mode. */
+    val smartSongMode: Boolean = true,
+    /** The phone's running Google Maps or Waze in a card over the car's video. Off: nothing of it is made or asked. */
+    val mapCard: Boolean = false,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("blockAds", blockAds)
@@ -92,6 +96,7 @@ data class FeatureFlags(
         .put("seekSeconds", seekSeconds)
         .put("hideComments", hideComments)
         .put("hideEndCards", hideEndCards)
+        .put("smartSongMode", smartSongMode)
 }
 
 /**
@@ -156,6 +161,8 @@ object Features {
             seekSeconds = PlayerPrefsPolicy.normalizeSeek(prefs.getInt("seekSeconds", d.seekSeconds)),
             hideComments = prefs.getBoolean("hideComments", d.hideComments),
             hideEndCards = prefs.getBoolean("hideEndCards", d.hideEndCards),
+            smartSongMode = prefs.getBoolean("smartSongMode", d.smartSongMode),
+            mapCard = prefs.getBoolean("mapCard", d.mapCard),
         )
     }
 
@@ -198,6 +205,8 @@ object Features {
             .putInt("seekSeconds", n.seekSeconds)
             .putBoolean("hideComments", n.hideComments)
             .putBoolean("hideEndCards", n.hideEndCards)
+            .putBoolean("smartSongMode", n.smartSongMode)
+            .putBoolean("mapCard", n.mapCard)
             .apply()
     }
 }

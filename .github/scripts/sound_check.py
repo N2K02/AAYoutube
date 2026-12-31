@@ -6,6 +6,7 @@ heard. "nothing" is the control: gaps in it come from the slow test machine.
 Usage: sound_check.py label=app.apk [label=app.apk ...]
 """
 import array
+import base64
 import json
 import math
 import os
@@ -92,6 +93,28 @@ class Recording:
     def __init__(self):
         self.began, self.start = time.time(), len(LISTENER.data) // FRAME * FRAME
 
+    def uneven(self, samples):
+        """The softest and the loudest tenth of a second against the usual one, and where it is off by too much, as
+        (second, ms, how many times as loud). Two copies heard at once make it louder."""
+        size, step, sums = RATE // 10, RATE // 100, [0]
+        for i in range(0, len(samples) - step, step):
+            sums.append(sums[-1] + sum(s * s for s in samples[i:i + step]))
+        parts = size // step
+        level = [math.sqrt((sums[i + parts] - sums[i]) / size) for i in range(len(sums) - parts)]
+        usual = sorted(level)[len(level) // 2] if level else 0
+        if not usual:
+            return []
+        self.range = (round(min(level) / usual, 2), round(max(level) / usual, 2))
+        found, start = [], None
+        for i, value in enumerate(level + [usual]):
+            if not QUIETER < value / usual < LOUDER:
+                start = i if start is None else start
+            elif start is not None:
+                worst = max(level[start:i], key=lambda x: abs(math.log(max(x, 1) / usual)))
+                found.append((round(start / 100, 1), (i - start) * 10, round(worst / usual, 2)))
+                start = None
+        return found
+
     def gaps(self):
         seconds = time.time() - self.began
         with LISTENER.lock:
@@ -100,10 +123,13 @@ class Recording:
         samples = array.array("h", raw[:len(raw) // FRAME * FRAME])[::2]
         self.missing = int((seconds - len(samples) / RATE) * 1000)
         self.loudest = max(samples, default=0)
+        self.range = (0, 0)
+        self.odd = self.uneven(samples)
         return silent_stretches(samples)
 
 
 PROBLEMS = []
+MISSED = []  # only the new build has to do it
 LOOKED = []
 
 
@@ -144,7 +170,7 @@ def nothing():
 
 def screen_off():
     key("SLEEP")
-    time.sleep(32)
+    time.sleep(60)  # song mode comes first, then the page is hidden, and the decoder stops a while after that
 
 
 def screen_on_locked():
@@ -165,6 +191,64 @@ def go_home():
 def return_from_home():
     back_to_app()
     time.sleep(8)
+
+
+def song_mode_home():
+    """Song mode: the smallest picture a few seconds after the app is left. The stream is loaded again for it, unheard."""
+    home()
+    time.sleep(45)
+    changed("hd720", "tiny")
+
+
+def song_mode_return():
+    back_to_app()
+    time.sleep(22)
+    changed("tiny", "hd720")
+
+
+def song_mode_screen_off():
+    """Only a few seconds after the screen went off, before the page is hidden from the browser."""
+    key("SLEEP")
+    time.sleep(65)
+    changed("hd720", "tiny")
+
+
+def song_mode_next():
+    """The next video starts small by itself."""
+    key("MEDIA_NEXT")
+    time.sleep(35)
+
+
+def song_mode_quick():
+    """Back and away again in the middle of a change."""
+    for wait in (9.5, 0.8, 11.0, 1.6):
+        home()
+        time.sleep(wait)
+        back_to_app()
+        time.sleep(wait if wait < 5 else 2.0)
+    time.sleep(8)
+
+
+def song_mode_pause():
+    """Pause in the middle of the change: silent at once, and it goes on from there."""
+    home()
+    time.sleep(10.5)
+    shell("cmd media_session dispatch pause")
+    time.sleep(6)
+    if shown() != 2:
+        PROBLEMS.append(f"Pause during song mode's change is lost: {shown()}")
+    shell("cmd media_session dispatch play")
+    time.sleep(6)
+    back_to_app()
+    time.sleep(8)
+
+
+def changed(before, after):
+    """The page said that the quality changed under cover."""
+    said = shell("logcat -d -s AAYouTube-JS | grep -E 'smart song mode|sound cover' | tail -12", check=False)
+    print("\n".join("    " + line[line.find("[aay]"):][:170] for line in said.splitlines()))
+    if not re.search(rf"smart song mode (begins|ends): {before} to {after}.*the player is heard again", said, re.S):
+        MISSED.append(f"song mode: no change under cover from {before} to {after}")
 
 
 def other_app():
@@ -316,6 +400,70 @@ def look_at_picture():
                 PROBLEMS.append(f"the picture is not there as before: {title}")
 
 
+def filmed(title, go, seconds=12):
+    """The screen, ten times a second, while the video comes back: the test picture stays on it from its first frame on."""
+    recorder = subprocess.Popen(["adb", "shell", f"screenrecord --size 540x960 --bit-rate 6000000 --time-limit {seconds} /sdcard/look.mp4"])
+    time.sleep(1)
+    go()
+    recorder.wait(seconds + 30)
+    name = f"look-{re.sub('[^a-z]+', '-', title.lower())}"
+    adb("pull", "/sdcard/look.mp4", f"{name}.mp4")
+    raw = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", f"{name}.mp4", "-vf", "fps=10,scale=54:96", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                         capture_output=True, check=True).stdout
+    size = 54 * 96 * 3
+    strong = [sum(max(f[i:i + 3]) - min(f[i:i + 3]) > 100 for i in range(0, size, 3)) for f in (raw[n:n + size] for n in range(0, len(raw) - size + 1, size))]
+    usual = sorted(strong[-20:])[10] if len(strong) > 20 else 0
+    first = next((i for i, s in enumerate(strong) if i > 10 and s > 0.6 * usual), len(strong))
+    gone = [i for i in range(first, len(strong)) if strong[i] < 0.6 * usual]
+    print(f"  {title}: the picture is there {first / 10 - 1:.1f} s after the step, then missing for {len(gone) * 100} ms; strong colours {strong}", flush=True)
+    sheet = subprocess.run(["ffmpeg", "-loglevel", "error", "-ss", "1", "-i", f"{name}.mp4", "-vf", "fps=2.5,scale=108:192,tile=12x2", "-frames:v", "1", "-q:v", "9", "-f", "mjpeg", "-"],
+                           capture_output=True, check=True).stdout
+    text = base64.b64encode(sheet).decode()
+    for i in range(0, len(text), 3000):
+        print(f"FILM {name} {text[i:i + 3000]}", flush=True)
+    # A window that opens shows a copy of its last picture, then nothing for a moment, whatever the page does.
+    late = [i for i in gone if i > first + 12]
+    if usual < 40 or late or len(gone) > 7:
+        MISSED.append(f"{title}: the picture is missing for {len(gone) * 100} ms, {len(late) * 100} of them after it was there")
+
+
+def look_at_return():
+    """Song mode and back: no black, no loading sign, on the phone."""
+    filmed("back on the phone", back_to_app)
+    time.sleep(8)
+
+
+def look_from_music():
+    """Music mode of Android Auto, as far as an emulator has it: the page is told what the car would tell it, and that
+    the Video icon was pressed. The app's window follows, like the car's, a moment later."""
+    home()
+    time.sleep(8)
+    standin.Handler.orders.append("__aay.audioMode(true, false); __aay.songMode(true)")
+    time.sleep(55)  # decoding stops after about 40, and the copy that waits is lined up once more then
+
+    def press():
+        standin.Handler.orders.append("__aay.expectLook()")
+        time.sleep(0.6)
+        back_to_app()
+    filmed("Music to Video", press)
+    time.sleep(8)
+    said = re.findall(r"the new picture shows ([0-9.]+) s after", shell("logcat -d -s AAYouTube-JS", check=False))
+    print(f"  the new pictures came after {said} s", flush=True)
+    # The Android 15 emulator has no time left while its screen is recorded: there it is only looked at.
+    if not said or float(said[-1]) > LOOK_S and int(shell("getprop ro.build.version.sdk")) >= 36:
+        MISSED.append(f"Music to Video: the picture came after {said[-1:] or 'no'} s, not {LOOK_S}")
+
+
+LOOK_S = 4  # from the press to the new stream's picture; measured 1.6 to 2.4 on the emulator, 1.2 on YouTube's own page
+
+
+def look_at_car():
+    """The same in the car: Music there closes the app's window, Video opens it again."""
+    swiped_away()
+    filmed("back in the car", lambda: show_on(SCREEN[0]))
+    time.sleep(8)
+
+
 def long_small():
     """More than a minute in the small player, then full again."""
     small()
@@ -351,7 +499,7 @@ def use_other_apps():
 def unseen_screen_off():
     """Now nobody sees or touches anything: here the decoding ends."""
     key("SLEEP")
-    time.sleep(50)
+    time.sleep(65)
 
 
 def next_with_screen_off():
@@ -374,8 +522,8 @@ def second_display():
     return max(ids)
 
 
-def show_on(display):
-    shell(f"am start -W --display {display} -f 0x10008000 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n {PACKAGE}/.MainActivity")
+def show_on(display, by="-a android.intent.action.MAIN -c android.intent.category.LAUNCHER"):
+    shell(f"am start -W --display {display} -f 0x10008000 {by} -n {PACKAGE}/.MainActivity")
 
 
 def to_the_other_screen():
@@ -408,6 +556,31 @@ def pause_after_move():
     time.sleep(8)
 
 
+def tap_after_pause():
+    """Paused in the car, then another window opens the video: it stays paused. The first tap on it plays, and so does the car."""
+    not_from_its_icon = "-a android.intent.action.VIEW"  # its icon opens YouTube's home page
+    show_on(SCREEN[0])
+    time.sleep(15)
+    shell("cmd media_session dispatch pause")
+    time.sleep(3)
+    for title, ask in (("a tap", "input tap 540 450"), ("Play", "cmd media_session dispatch play")):
+        show_on(0, not_from_its_icon)
+        time.sleep(12)
+        if shown() != 2:
+            PROBLEMS.append(f"The pause is lost in another window: {shown()}")
+        shell(ask)
+        time.sleep(5)
+        if shown() != 3:
+            PROBLEMS.append(f"{title} on the paused video does nothing: {shown()}")
+        shell("cmd media_session dispatch pause")
+        time.sleep(2)
+        show_on(SCREEN[0], not_from_its_icon)
+        time.sleep(12)
+    shell("cmd media_session dispatch play")
+    time.sleep(5)
+    print(shell("logcat -d | grep -E 'asked by|resume gesture|had no effect|Music (volume|muted)' | tail -14", check=False))
+
+
 def forward_after_move():
     """A skip while the player changes over is kept."""
     show_on(0)
@@ -431,7 +604,7 @@ def swiped_away():
 SCREEN = []
 GROUPS = {
     "display": [nothing, to_the_other_screen, back_to_the_phone, swiped_away, return_from_home, nothing],
-    "moves": [nothing, twice_quickly, pause_after_move, forward_after_move],
+    "moves": [nothing, twice_quickly, pause_after_move, forward_after_move, tap_after_pause],
     "fast": [nothing, small_player, look_at_picture, fast_windows, long_small, fast_floating],
     "apps": [nothing, use_other_apps, return_from_home, use_other_apps, unseen_screen_off, return_unlocked],
     "screen": [nothing, screen_off, screen_on_locked, unlock, quick_screen, other_app, off_behind_other_app],
@@ -440,19 +613,25 @@ GROUPS = {
     "call": [nothing, go_home, unseen_screen_off],
     "others": [nothing, go_home, unseen_screen_off],
     "icon": [],
+    "car": [],
     "ends": [],
+    "song": [nothing, song_mode_home, song_mode_return, song_mode_screen_off, return_unlocked, song_mode_quick, song_mode_pause,
+             song_mode_screen_off, song_mode_next, return_unlocked],
     "floating": [nothing, floating, floating_screen_off, floating_back],
+    "look": [nothing, song_mode_home, look_at_return, look_from_music, to_the_other_screen, look_at_car],
 }
 # The unseen video is decoded no more by the end of these.
-STOPS = [screen_off, unseen_screen_off, next_with_screen_off]
+STOPS = [song_mode_screen_off, screen_off, unseen_screen_off, next_with_screen_off]
 # Somebody looks at the phone or uses it: no gap at all, but for what the test machine itself adds.
-SMOOTH = [fast_windows, long_small, fast_floating, use_other_apps, go_home, return_from_home, return_unlocked, quick_switches, other_app]
+SMOOTH = [song_mode_home, song_mode_return, song_mode_quick, fast_windows, long_small, fast_floating, use_other_apps, go_home, return_from_home, return_unlocked, quick_switches, other_app]
 SMOOTH_MS = 120
+# Where two copies of the sound are changed over, a tenth of a second is never much louder or softer than the song.
+LOUDER, QUIETER = 1.35, 0.65
 
 
 def begin(watch="", **settings):
     shell(f"am force-stop {PACKAGE}")
-    features(topMenuTimeoutSeconds=0, **settings)
+    features(**{"topMenuTimeoutSeconds": 0, **settings})
     wake()
     shell(f"am start -W -n {PACKAGE}/.MainActivity")
     time.sleep(5)
@@ -519,7 +698,8 @@ def others(label):
     result = {}
     for title, how, seconds in (("eight short sounds", "transient 8 1300 900", 17.6),
                                 ("one long sound", "transient 1 12000 0", 12),
-                                ("three sounds for good", "for-good 3 2500 800", 9.9)):
+                                ("three sounds for good", "for-good 3 2500 800", 9.9),
+                                ("one that loads for 6 s first", "for-good 1 4000 800 6000", 10.8)):
         shell(f"log -t CHECK 'step {title}'")
         recording = Recording()
         said = shell(f"su 2000 sh -c 'CLASSPATH=/data/local/tmp/other-app.jar app_process / OtherApp {how}' 2>&1", check=False, timeout=60)
@@ -532,6 +712,8 @@ def others(label):
         print(f"  {label:8} {title} ({seconds} s in all): longest silence {longest} ms  {gaps}", flush=True)
         if label == "after" and (longest is None or longest > seconds * 1000 + 6000):
             PROBLEMS.append(f"the sound does not come back after {title}")
+        if label == "after" and "loads" in title and longest is not None and longest < 9000:
+            PROBLEMS.append(f"it plays over {title}")
         states = re.findall(r"Unseen video: (.*)", shell("logcat -d -s AAYouTube-POWER", check=False))
         if label == "after" and any("given up" in state for state in states):
             PROBLEMS.append(f"the saving was given up after {title}")
@@ -573,6 +755,132 @@ def call(label):
 
 def behind_another_app():
     shell("am start -W -a android.settings.SETTINGS")
+
+
+def focus_times():
+    """Who had Android's audio focus and when, as [seconds, taken or given back, client]: its own history of today."""
+    times = []
+    for line in shell("dumpsys audio", check=False).splitlines():
+        found = re.search(r"(\d\d):(\d\d):(\d\d):(\d\d\d) (requestAudioFocus|abandonAudioFocus)\(\) from uid/pid.*? clientId=(\S+)", line)
+        if found:
+            h, m, sec, ms = (int(x) for x in found.groups()[:4])
+            times.append((h * 3600 + m * 60 + sec + ms / 1000, found[5].startswith("request"), found[6]))
+    return times
+
+
+def free_stretches(since):
+    """Milliseconds in which nobody had the focus, once it was taken: Android Auto lets go of the car's speakers then."""
+    holder, free_at, free = None, None, []
+    for at, taken, client in focus_times():
+        if taken:
+            if free_at is not None and free_at >= since:
+                free.append(round((at - free_at) * 1000))
+            holder, free_at = client, None
+        elif client == holder:
+            holder, free_at = None, at
+    return free
+
+
+def today():
+    h, m, sec = shell("date +%H:%M:%S").strip().split(":")
+    return int(h) * 3600 + int(m) * 60 + int(sec)
+
+
+def tones(raw):
+    """What is heard as [milliseconds, 330, 990 or 0]: the songs of the list PLsongs have these tones in turn."""
+    samples = array.array("h", raw[:len(raw) // FRAME * FRAME])[::2]
+    size, heard = RATE // 100, []
+    for at in range(0, len(samples) - size, size):
+        part = samples[at:at + size]
+        power = {}
+        for hz in (330, 990):
+            c = sum(x * math.cos(2 * math.pi * hz * i / RATE) for i, x in enumerate(part))
+            q = sum(x * math.sin(2 * math.pi * hz * i / RATE) for i, x in enumerate(part))
+            power[hz] = math.hypot(c, q) / size
+        hz = max(power, key=power.get)
+        kind = hz if power[hz] > 30 else 0
+        if heard and heard[-1][1] == kind:
+            heard[-1][0] += 10
+        else:
+            heard.append([10, kind])
+    return heard
+
+
+def starts(heard):
+    """What is wrong with the way each song begins: a burst before a cut, or the old song once more."""
+    wrong, last = [], 0
+    # The moment in which a tone stops or starts holds a little of every tone.
+    heard = [part for i, part in enumerate(heard) if not (part[1] and part[0] <= 10 and any(
+        near[1] and near[1] != part[1] and near[0] > 100 for near in heard[max(0, i - 1):i] + heard[i + 1:i + 2]))]
+    songs = [part for part in heard if part[1] == 0 and part[0] >= 100 or part[1]]
+    for at, (ms, hz) in enumerate(songs):
+        if not hz:
+            continue
+        # What the slow machine drops within a song is no cut: only a silence before and after makes a burst.
+        # Bursts were up to 150 ms long. Next may also be pressed a second into a song.
+        if 0 < at < len(songs) - 1 and not songs[at - 1][1] and not songs[at + 1][1] and ms < 400:
+            wrong.append(f"{ms} ms of {hz} Hz between two silences")
+        elif at and not songs[at - 1][1] and hz == last:
+            wrong.append(f"{hz} Hz again")
+        last = hz
+    return wrong
+
+
+def car(label):
+    """One song follows another, on the phone and in the car: the sound of each begins once."""
+    result = {}
+    begin("&list=PLsongs")
+    for where in ("phone", "car"):
+        if where == "car":
+            to_the_other_screen()
+        for title, presses in (("by itself", 0), ("Next", 5)):
+            shell(f"logcat -c; logcat -b events -c; log -t CHECK 'step {where} {title}'", check=False)
+            since, recording = today(), Recording()
+            for _ in range(presses):
+                time.sleep(5)
+                shell("cmd media_session dispatch next")
+            time.sleep(5 if presses else 42)
+            with LISTENER.lock:
+                raw = bytes(LISTENER.data[recording.start:])
+            heard, free = tones(raw), free_stretches(since)
+            wrong = starts(heard)
+            result[f"{where} {title}"] = recording.gaps()
+            print(f"  {label:8} {where} {title}: wrong {wrong}, focus free for {free} ms, heard (ms, tone) {heard}", flush=True)
+            died = shell("logcat -d -b events | grep -E 'am_anr|am_crash|am_kill' | grep aayoutube", check=False)
+            if label != "after":
+                continue
+            print(shell("logcat -d -v time | grep -E 'AAYouTube-(JS|PLAY|MEDIA|FOCUS)' | grep -vE 'standin. at|positions heard|HISTORY' | cut -c7-200 | tail -60", check=False))
+            if wrong:
+                PROBLEMS.append(f"{where}, {title}: {'; '.join(wrong)}")
+            if where == "car" and any(ms > 500 for ms in free):
+                PROBLEMS.append(f"car, {title}: nobody had the focus for {max(free)} ms")
+            if died.strip():
+                PROBLEMS.append(f"{where}, {title}: {died.strip()}")
+    if label == "after":
+        car_mute()
+    return result
+
+
+def car_mute():
+    """The car's mute button sends a Pause each time: the first pauses, the next plays. The app keeps the car's sound meanwhile."""
+    begin()  # a long song
+    to_the_other_screen()
+    shell("logcat -c", check=False)
+    since = today()
+    for wait in (2, 75):
+        shell("cmd media_session dispatch pause")
+        time.sleep(wait)
+        if shown() != 2:
+            PROBLEMS.append(f"mute: it is not paused: {shown()}")
+        shell("cmd media_session dispatch pause")
+        time.sleep(6)
+        if shown() != 3:
+            PROBLEMS.append(f"mute, sound on again after {wait} s: it doesn't play: {shown()}")
+    free = free_stretches(since)
+    print(f"  mute: focus free for {free} ms", flush=True)
+    print(shell("logcat -d -v time | grep -E 'AAYouTube-(PLAY|FOCUS|MEDIA)' | cut -c7-200 | tail -40", check=False))
+    if any(ms > 500 for ms in free):
+        PROBLEMS.append(f"mute: nobody had the focus for {max(free)} ms")
 
 
 def ends(label):
@@ -632,17 +940,20 @@ def use(label, apk):
     for name, steps in GROUPS.items():
         if os.environ.get("SOUND") in GROUPS and os.environ["SOUND"] != name:
             continue
-        if name in ("display", "moves"):
+        if name in ("display", "moves", "car", "look"):
             SCREEN[:] = [second_display()]
-        if name == "ends":
-            result.update(ends(label))
+        if name in ("ends", "car"):
+            result.update((ends if name == "ends" else car)(label))
             continue
-        begin(autoPip=name in ("floating", "fast"))
+        begin("&orders=1" if name == "look" else "", autoPip=name in ("floating", "fast"))
         for step in steps:
             shell(f"log -t CHECK 'step {step.__name__}'")
             recording = Recording()
             at = place()
             step()
+            if label == "after":
+                PROBLEMS.extend(MISSED)
+            MISSED.clear()
             then = place()
             gaps = recording.gaps()
             title = ("floating: " if name == "floating" else "") + step.__name__.replace("_", " ")
@@ -656,14 +967,19 @@ def use(label, apk):
                     PROBLEMS.append(f"{title}: the unseen video is still decoded")
             if label == "after" and step in SMOOTH and (gaps is None or any(ms > SMOOTH_MS for _, ms in gaps)):
                 PROBLEMS.append(f"{title}: the sound is cut")
+            if label == "after" and standin.SOUND == standin.NOISE:
+                if any(times > LOUDER for *_, times in recording.odd):
+                    PROBLEMS.append(f"{title}: louder than the song {recording.odd}")
+                elif recording.odd and not gaps:  # a gap has a limit of its own
+                    PROBLEMS.append(f"{title}: softer than the song {recording.odd}")
             shown = "no sound at all" if gaps is None else f"longest {max([g[1] for g in gaps], default=0)} ms, {len(gaps)} gaps, {sum(g[1] for g in gaps)} ms in all  {gaps}"
-            shown += f"  arrived late {recording.stalls}, loudest {recording.loudest}, {recording.missing} ms less than the clock"
+            shown += f"  arrived late {recording.stalls}, loudest {recording.loudest}, {recording.range[0]} to {recording.range[1]} times as loud {recording.odd}, {recording.missing} ms less than the clock"
             print(f"  {label:8} {title:32} {shown}", flush=True)
-            if None not in (at, then, gaps) and "next" not in step.__name__:
+            if None not in (at, then, gaps) and "next" not in step.__name__ and step is not leave_while_starting:  # another video
                 # Behind the clock by the silence is no loss: the video waited. The rest was skipped or heard twice.
                 off = (round(then - at + sum(g[1] for g in gaps)) - (30_000 if step is forward_after_move else 0) + 5_000_000) % 10_000_000 - 5_000_000  # that clock starts anew
                 print(f"  {label:8} {title:32} {'skipped' if off > 0 else 'repeated'} {abs(off)} ms", flush=True)
-                if label == "after" and abs(off) > 500:
+                if label == "after" and abs(off) > (2000 if step is tap_after_pause else 500):  # five new pages, each from a whole second
                     PROBLEMS.append(f"{title}: {'skipped' if off > 0 else 'repeated'} {abs(off)} ms")
             if gaps is None:
                 screenshot(f"{label}-silent-{step.__name__}")
@@ -686,6 +1002,8 @@ if __name__ == "__main__":
     # A small picture: decoding a big one keeps this machine too busy to play sound without gaps.
     standin.SIZE, standin.RATE = "426x240", "100k"
     standin.FPS = 60 if os.environ.get("SOUND") == "next" else 10
+    if os.environ.get("SOUND") in ("song", "screen", "home"):  # where Smart Song Mode changes over
+        standin.SOUND = standin.NOISE
     standin.start()
     LISTENER = Listener()
     results, failure = {}, None
