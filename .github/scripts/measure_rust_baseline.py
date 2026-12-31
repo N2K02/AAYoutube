@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+"""Same disposable emulator, same offline startup/idle scenario, exact stable/candidate APKs.
+
+No playback, no network fixtures, no user data. CPU ticks cover only the named app
+processes (not the isolated Chromium renderer). This is not a battery measurement.
+"""
+import json
+import os
+import re
+import sys
+import time
+from emulator import OUT, CheckFailed, adb, alive, become_root, focused, install, shell, wait_for
+from emulator_check import launch_times, pss_kb
+
+PACKAGE = "com.aayoutube.app"
+
+
+def parse_cpu_stat(line):
+    # /proc/pid/stat comm can contain spaces and parentheses; the final
+    # closing parenthesis precedes field 3. utime/stime are fields 14/15,
+    # starttime field 22 detects process replacement/PID reuse.
+    rest = line.rsplit(")", 1)[-1].split()
+    if len(rest) < 20:
+        return None
+    return int(rest[11])+int(rest[12]), int(rest[19])
+
+
+def cpu_sample():
+    data = {}
+    for row in shell("ps -A -o PID,NAME").splitlines():
+        columns = row.split()
+        if len(columns) != 2 or not columns[0].isdigit():
+            continue
+        pid, name = columns
+        if name != PACKAGE and not name.startswith(PACKAGE + ":"):
+            continue
+        result = shell(f"cat /proc/{pid}/stat", check=False).strip()
+        try:
+            values = parse_cpu_stat(result)
+        except ValueError:
+            continue
+        if values is not None:
+            data[(pid, name, values[1])] = values[0]
+    return data
+
+
+def sample(apk, label):
+    install(apk, PACKAGE)
+    # Suppress only the notification permission prompt on this disposable AVD.
+    shell(f"pm grant {PACKAGE} android.permission.POST_NOTIFICATIONS", check=False)
+    samples = []
+    for index in range(3):
+        shell(f"am force-stop {PACKAGE}")
+        time.sleep(1)
+        launch = launch_times(shell(f"am start -W -n {PACKAGE}/.MainActivity"))
+        if not launch:
+            raise CheckFailed("no cold launch measurement")
+        wait_for(f"{label} APK starts and stays in front", lambda: focused(PACKAGE), 40)
+        time.sleep(10)
+        alive(PACKAGE)
+        pss = pss_kb(shell(f"dumpsys meminfo {PACKAGE}", check=False))
+        before = cpu_sample()
+        start = time.monotonic()
+        time.sleep(10)
+        after = cpu_sample()
+        elapsed = time.monotonic() - start
+        # Missing/new PID is explicitly unknown, not zero usage.
+        cpu = sum(after[key] - before[key] for key in before) if before and before.keys() == after.keys() else None
+        if cpu is not None and cpu < 0:
+            cpu = None
+        samples.append({"launch_ms": launch, "pss_kb": pss, "app_cpu_ticks": cpu, "sample_seconds": elapsed})
+        print(f"RUST-APP-BASELINE {label} {index+1} {samples[-1]}", flush=True)
+    return samples
+
+
+def main():
+    stable, candidate = sys.argv[1:3]
+    become_root()
+    # Offline idle makes the comparison independent of transient web content.
+    old_airplane = shell("settings get global airplane_mode_on").strip()
+    old_wifi = shell("settings get global wifi_on").strip()
+    try:
+        shell("cmd connectivity airplane-mode enable")
+        shell("svc wifi disable")
+        time.sleep(3)
+        info = {"sdk": shell("getprop ro.build.version.sdk").strip(),
+                "model": shell("getprop ro.product.model").strip(),
+                "scenario": "offline cold app start and idle; 10s settle, 10s CPU sample; renderer excluded",
+                "stable_bytes": os.path.getsize(stable),
+                "candidate_bytes": os.path.getsize(candidate)}
+        info["stable"] = sample(stable, "stable")
+        info["candidate"] = sample(candidate, "candidate")
+        with open(os.path.join(OUT, "rust-baseline-comparison.json"), "w") as f:
+            json.dump(info, f, indent=2)
+    finally:
+        shell(f"pm uninstall {PACKAGE}", check=False)
+        shell("cmd connectivity airplane-mode " + ("enable" if old_airplane == "1" else "disable"), check=False)
+        shell("svc wifi " + ("enable" if old_wifi == "1" else "disable"), check=False)
+
+
+if __name__ == "__main__":
+    main()

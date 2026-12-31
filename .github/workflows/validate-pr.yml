@@ -17,6 +17,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: ./.github/actions/setup-timed-text
+        with:
+          host-parity: 'true'
       - name: Verify injected JavaScript and mini-player behavior
         run: |
           node --check app/src/main/assets/aay.js

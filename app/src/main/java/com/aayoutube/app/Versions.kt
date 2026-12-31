@@ -75,6 +75,7 @@ object Versions {
                     Row("Activity Compose", BuildConfig.LIB_ACTIVITYCOMPOSE),
                     Row("Kotlin", KotlinVersion.CURRENT.toString()),
                     Row("Coroutines", BuildConfig.LIB_COROUTINES),
+                    Row("Timed text", if (NativeTimedText.verified()) "Rust (verified)" else "Kotlin fallback"),
                 ),
             ),
         )

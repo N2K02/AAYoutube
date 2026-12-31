@@ -11,3 +11,6 @@
 -keepclassmembers class com.aayoutube.app.BrowseBridge {
     @android.webkit.JavascriptInterface <methods>;
 }
+
+# Stable Rust JNI entry point even if a future build uses R8.
+-keep class com.aayoutube.app.NativeTimedTextBridge { *; }

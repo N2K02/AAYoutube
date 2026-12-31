@@ -25,6 +25,17 @@ val v = mapOf(
 android {
     namespace = "com.aayoutube.app"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
+    ndkVersion = "28.2.13676358"
+    sourceSets.getByName("main").jniLibs.srcDir(layout.buildDirectory.dir("generated/rustTimedText/jniLibs"))
+    // Authenticated CI builds the host library from the same Rust and JNI
+    // sources, then exercises it against Kotlin in the test JVM.
+    testOptions.unitTests.all {
+        System.getenv("AAY_TIMED_TEXT_HOST_LIBS")?.let { nativeDir ->
+            it.systemProperty("java.library.path", nativeDir)
+            it.systemProperty("aay.requireNativeTimedText", "true")
+            it.testLogging.showStandardStreams = true
+        }
+    }
 
     defaultConfig {
         applicationId = "com.aayoutube.app"
@@ -197,4 +208,32 @@ val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3Run
 }
 tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
     dependsOn(verifyComposeMaterial3RuntimeAbi)
+}
+
+// Compile all Android ABIs into build/ (never check in a native binary).
+// Missing toolchain is a build failure, not a silently Kotlin-only APK.
+val rustTextRoot = rootProject.file("native/timed-text")
+val rustJniDir = layout.buildDirectory.dir("generated/rustTimedText/jniLibs")
+val rustTargetDir = layout.buildDirectory.dir("rustTimedTextTarget")
+val androidSdkDir = androidComponents.sdkComponents.sdkDirectory
+val buildRustTimedText = tasks.register<Exec>("buildRustTimedText") {
+    group = "build"
+    description = "Build pinned Rust timed text for the existing four Android ABIs"
+    inputs.files(fileTree(rustTextRoot) {
+        include("src/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "bridge.c", "build.py")
+    })
+    outputs.dir(rustJniDir)
+    // Gradle has a separate task output directory; no device/host binaries
+    // can be mistaken for the packaged Android libraries.
+    workingDir(rootProject.projectDir)
+    doFirst {
+        val python = if (System.getProperty("os.name").startsWith("Windows")) "python" else "python3"
+        commandLine(python, rustTextRoot.resolve("build.py").absolutePath,
+            "--android-sdk", androidSdkDir.get().asFile.absolutePath,
+            "--output", rustJniDir.get().asFile.absolutePath,
+            "--target-dir", rustTargetDir.get().asFile.absolutePath)
+    }
+}
+tasks.matching { it.name == "preBuild" || it.name.matches(Regex("merge.*JniLibFolders")) }.configureEach {
+    dependsOn(buildRustTimedText)
 }

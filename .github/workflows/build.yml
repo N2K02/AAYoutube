@@ -39,6 +39,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: ./.github/actions/setup-timed-text
+        with:
+          host-parity: 'true'
 
       - name: Configure APK build channel
         run: |
@@ -156,6 +159,8 @@ jobs:
             --out "${APK_NAME:-$APP-$VERSION}.apk" $APK_INPUT
           rm -rf "$K"
           "$BT/apksigner" verify --print-certs "${APK_NAME:-$APP-$VERSION}.apk" | grep -E "Signer.*(DN|SHA-256 digest)"
+          python3 .github/scripts/verify_timed_text_apk.py "${APK_NAME:-$APP-$VERSION}.apk"
+          "$BT/zipalign" -c -P 16 4 "${APK_NAME:-$APP-$VERSION}.apk"
 
       - name: Upload APK (workflow artifact)
         uses: actions/upload-artifact@v7

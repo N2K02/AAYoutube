@@ -75,6 +75,11 @@ def pages():
         time.sleep(2)
         if inside:
             see(inside)
+        if row == "About":
+            # Actual release APK, actual JNI symbol + synthetic native parse.
+            # About is deliberately the first load point for this diagnostic.
+            find("Rust (verified)")
+            ok("bundled Rust timed-text JNI parsed a synthetic fixture")
         screenshot(f"4-{number}-{row.lower().replace(' ', '-')}")
         back()
         see("Make watching your own")

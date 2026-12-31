@@ -44,6 +44,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: ./.github/actions/setup-timed-text
+        if: github.event.inputs.power == '' || github.event.inputs.build != 'false'
       - name: Build the release APK and sign it with a throwaway key
         if: github.event.inputs.power == '' || github.event.inputs.build != 'false'
         env:
@@ -103,7 +105,23 @@ jobs:
           SOUND: ${{ github.event.inputs.sound }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ -z "$POWER" ]; then python3 .github/scripts/test-reliability-contract.py && python3 .github/scripts/emulator_check.py "$RUNNER_TEMP/app.apk"; exit; fi
+          if [ -z "$POWER" ]; then
+            python3 .github/scripts/test-reliability-contract.py
+            python3 .github/scripts/test-rust-support.py
+            # The currently published stable APK, same disposable emulator.
+            # Release asset is downloaded only; no media content is requested.
+            BASELINE_TAG=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+            [[ "$BASELINE_TAG" =~ ^v[0-9]+\.[0-9]$ ]]
+            echo "RUST-BASELINE $BASELINE_TAG"
+            gh release download "$BASELINE_TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --output "$RUNNER_TEMP/rust-baseline.apk"
+            sha256sum "$RUNNER_TEMP/rust-baseline.apk"
+            BT=$(ls -d "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/* | sort -V | tail -1)
+            "$BT/apksigner" verify --print-certs "$RUNNER_TEMP/rust-baseline.apk" | grep -E 'Signer.*(DN|SHA-256 digest)'
+            python3 .github/scripts/verify_timed_text_apk.py "$RUNNER_TEMP/app.apk" --baseline "$RUNNER_TEMP/rust-baseline.apk"
+            python3 .github/scripts/measure_rust_baseline.py "$RUNNER_TEMP/rust-baseline.apk" "$RUNNER_TEMP/app.apk"
+            python3 .github/scripts/emulator_check.py "$RUNNER_TEMP/app.apk"
+            exit
+          fi
           command -v ffmpeg >/dev/null || { sudo apt-get update -q; sudo apt-get install -yq ffmpeg; } >/dev/null
           gh release download "$POWER" --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --output "$RUNNER_TEMP/before.apk"
           AFTER=(); [ ! -f "$RUNNER_TEMP/app.apk" ] || AFTER=("after=$RUNNER_TEMP/app.apk")
