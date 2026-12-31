@@ -177,9 +177,22 @@ pub unsafe extern "C" fn aay_timed_text_parse(
 // all capacities are checked; the tuple comparator is total. On a genuine
 // impossible invariant failure abort rather than unwinding across JNI.
 #[cfg(feature = "lean")]
+extern "C" { fn abort() -> !; }
+
+#[cfg(feature = "lean")]
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo<'_>) -> ! {
-    extern "C" { fn abort() -> !; }
+    unsafe { abort() }
+}
+
+// The prebuilt core can contain unwind-table references even when our crate
+// uses panic=abort. Android's loader resolves them eagerly. No unwinding
+// through our JNI boundary is supported (including ARM EHABI), so if the
+// personality were ever invoked, abort rather than reading ABI-specific
+// unwind arguments or pretending an exception had been handled.
+#[cfg(feature = "lean")]
+#[no_mangle]
+pub extern "C" fn rust_eh_personality() -> ! {
     unsafe { abort() }
 }
 

@@ -48,13 +48,20 @@ def android(sdk, out, target_dir):
         folder.mkdir(parents=True, exist_ok=True)
         library = folder / "libaay_timed_text.so"
         run(clang, "--target=" + clang_target, "-O2", "-shared", "-fPIC",
-            "-Wall", "-Wextra", "-Werror", "-Wl,--gc-sections,--exclude-libs,ALL",
+            "-Wall", "-Wextra", "-Werror", "-Wl,--no-undefined,--gc-sections,--exclude-libs,ALL",
             "-Wl,-z,max-page-size=16384,-z,common-page-size=16384,-s",
             HERE / "bridge.c", archive, "-ldl", "-lm", "-llog", "-o", library)
         report = subprocess.check_output([str(readelf), "-lW", str(library)], text=True)
         loads = [line.split() for line in report.splitlines() if line.strip().startswith("LOAD ")]
         if not loads or any(int(line[-1], 16) < 16384 for line in loads):
             raise SystemExit("Rust native library missing 16KiB load alignment: " + abi)
+        symbols = subprocess.check_output([str(readelf), "--dyn-syms", "-W", str(library)], text=True)
+        leaked = [line for line in symbols.splitlines() if " UND " in line and
+                  ("rust_eh_personality" in line or "rust_begin_unwind" in line)]
+        jni = [line for line in symbols.splitlines() if "Java_com_aayoutube_app_NativeTimedTextBridge_parsePacked" in line
+               and " UND " not in line]
+        if leaked or not jni:
+            raise SystemExit("Rust native loader symbol contract failed: " + abi)
         print(f"RUST-APK-LIB {abi} bytes={library.stat().st_size} LOAD alignment>=16KiB", flush=True)
 
 
@@ -67,7 +74,7 @@ def host(out, target_dir):
     library = out / "libaay_timed_text.so"
     run("cc", "-O2", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror",
         "-I" + str(java / "include"), "-I" + str(java / "include" / "linux"),
-        "-Wl,--gc-sections,--exclude-libs,ALL,-s", HERE / "bridge.c", archive,
+        "-Wl,--no-undefined,--gc-sections,--exclude-libs,ALL,-s", HERE / "bridge.c", archive,
         "-lpthread", "-ldl", "-lm", "-lrt", "-lutil", "-o", library)
     print(f"RUST-HOST-LIB bytes={library.stat().st_size}", flush=True)
 

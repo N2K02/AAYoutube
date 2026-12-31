@@ -46,6 +46,26 @@ jobs:
           java-version: '17'
       - uses: ./.github/actions/setup-timed-text
         if: github.event.inputs.power == '' || github.event.inputs.build != 'false'
+      - name: Fetch exact stable comparison APK and verify version
+        if: github.event.inputs.power == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Public release only, no media content. Reuse the exact version
+          # metadata so the updater does not compare 1.0 against 10.4.
+          BASELINE_TAG=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          [[ "$BASELINE_TAG" =~ ^v[0-9]+\.[0-9]$ ]]
+          echo "RUST-BASELINE $BASELINE_TAG"
+          gh release download "$BASELINE_TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --output "$RUNNER_TEMP/rust-baseline.apk"
+          sha256sum "$RUNNER_TEMP/rust-baseline.apk"
+          BT=$(ls -d "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/* | sort -V | tail -1)
+          "$BT/apksigner" verify --print-certs "$RUNNER_TEMP/rust-baseline.apk" | grep -E 'Signer.*(DN|SHA-256 digest)'
+          BADGING=$("$BT/aapt2" dump badging "$RUNNER_TEMP/rust-baseline.apk" | sed -n '1p')
+          VERSION=$(sed -n "s/.*versionName='\([^']*\)'.*/\1/p" <<<"$BADGING")
+          CODE=$(sed -n "s/.*versionCode='\([^']*\)'.*/\1/p" <<<"$BADGING")
+          [[ "$VERSION" == "${BASELINE_TAG#v}" && "$CODE" =~ ^[0-9]+$ ]]
+          echo "RUST_BASELINE_VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "RUST_BASELINE_CODE=$CODE" >> "$GITHUB_ENV"
       - name: Build the release APK and sign it with a throwaway key
         if: github.event.inputs.power == '' || github.event.inputs.build != 'false'
         env:
@@ -57,7 +77,11 @@ jobs:
           chmod +x gradlew
           # Only in this throwaway build: something that takes the video away as Android Auto does.
           { [ "$SOUND" != pip-car ] && [ "$SOUND" != map ]; } || cp -r .github/emulator-app app/src/release
-          ./gradlew --no-daemon --refresh-dependencies assembleRelease -PuseN2K02Libraries=true
+          VERSION_ARGS=()
+          if [ -n "${RUST_BASELINE_VERSION:-}" ]; then
+            VERSION_ARGS=("-PappVersion=$RUST_BASELINE_VERSION" "-PappVersionCode=$RUST_BASELINE_CODE")
+          fi
+          ./gradlew --no-daemon --refresh-dependencies assembleRelease -PuseN2K02Libraries=true "${VERSION_ARGS[@]}"
           keytool -genkeypair -keystore "$RUNNER_TEMP/check.p12" -storetype PKCS12 -storepass android -alias check \
             -keyalg RSA -keysize 2048 -validity 30 -dname "CN=Emulator check"
           BT=$(ls -d "$SDK"/build-tools/* | sort -V | tail -1)
@@ -108,15 +132,6 @@ jobs:
           if [ -z "$POWER" ]; then
             python3 .github/scripts/test-reliability-contract.py
             python3 .github/scripts/test-rust-support.py
-            # The currently published stable APK, same disposable emulator.
-            # Release asset is downloaded only; no media content is requested.
-            BASELINE_TAG=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
-            [[ "$BASELINE_TAG" =~ ^v[0-9]+\.[0-9]$ ]]
-            echo "RUST-BASELINE $BASELINE_TAG"
-            gh release download "$BASELINE_TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --output "$RUNNER_TEMP/rust-baseline.apk"
-            sha256sum "$RUNNER_TEMP/rust-baseline.apk"
-            BT=$(ls -d "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/* | sort -V | tail -1)
-            "$BT/apksigner" verify --print-certs "$RUNNER_TEMP/rust-baseline.apk" | grep -E 'Signer.*(DN|SHA-256 digest)'
             python3 .github/scripts/verify_timed_text_apk.py "$RUNNER_TEMP/app.apk" --baseline "$RUNNER_TEMP/rust-baseline.apk"
             python3 .github/scripts/measure_rust_baseline.py "$RUNNER_TEMP/rust-baseline.apk" "$RUNNER_TEMP/app.apk"
             python3 .github/scripts/emulator_check.py "$RUNNER_TEMP/app.apk"

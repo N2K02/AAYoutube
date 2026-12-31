@@ -25,6 +25,9 @@ class RustSupportTest(unittest.TestCase):
         self.assertIn("addGeneratedSourceDirectory(task, BuildRustTimedTextTask::jniOutput)", build)
         self.assertIn("@get:OutputDirectory abstract val jniOutput", build)
         self.assertNotIn('.jniLibs.srcDir(', build)
+    def test_lean_link_rejects_undefined_symbols(self):
+        script = (Path(__file__).resolve().parents[2] / "native/timed-text/build.py").read_text()
+        self.assertEqual(2, script.count("--no-undefined"))
     def test_cpu_stat_with_weird_comm(self):
         rest = ["S"] + [str(i) for i in range(4, 25)]
         self.assertEqual((29,22), parse_cpu_stat("123 (fake process ) name) " + " ".join(rest)))

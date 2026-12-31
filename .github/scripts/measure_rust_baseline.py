@@ -44,33 +44,43 @@ def cpu_sample():
     return data
 
 
-def sample(apk, label):
+def sample(apk, label, index):
     install(apk, PACKAGE)
-    # Suppress only the notification permission prompt on this disposable AVD.
+    # Each sample uses a clean install and one identical warmup start.
+    # Alternate version order in main so a warmed emulator is not credited
+    # entirely to the second version.
     shell(f"pm grant {PACKAGE} android.permission.POST_NOTIFICATIONS", check=False)
-    samples = []
-    for index in range(3):
-        shell(f"am force-stop {PACKAGE}")
-        time.sleep(1)
-        launch = launch_times(shell(f"am start -W -n {PACKAGE}/.MainActivity"))
-        if not launch:
-            raise CheckFailed("no cold launch measurement")
-        wait_for(f"{label} APK starts and stays in front", lambda: focused(PACKAGE), 40)
-        time.sleep(10)
-        alive(PACKAGE)
-        pss = pss_kb(shell(f"dumpsys meminfo {PACKAGE}", check=False))
-        before = cpu_sample()
-        start = time.monotonic()
-        time.sleep(10)
-        after = cpu_sample()
-        elapsed = time.monotonic() - start
-        # Missing/new PID is explicitly unknown, not zero usage.
-        cpu = sum(after[key] - before[key] for key in before) if before and before.keys() == after.keys() else None
-        if cpu is not None and cpu < 0:
-            cpu = None
-        samples.append({"launch_ms": launch, "pss_kb": pss, "app_cpu_ticks": cpu, "sample_seconds": elapsed})
-        print(f"RUST-APP-BASELINE {label} {index+1} {samples[-1]}", flush=True)
-    return samples
+    shell(f"am start -W -n {PACKAGE}/.MainActivity")
+    wait_for(f"{label} APK installed and starts", lambda: focused(PACKAGE), 40)
+    time.sleep(5)
+    shell(f"am force-stop {PACKAGE}")
+    time.sleep(1)
+    launch = launch_times(shell(f"am start -W -n {PACKAGE}/.MainActivity"))
+    if not launch:
+        raise CheckFailed("no cold launch measurement")
+    wait_for(f"{label} APK cold starts and stays in front", lambda: focused(PACKAGE), 40)
+    time.sleep(10)
+    alive(PACKAGE)
+    before = cpu_sample()
+    start = time.monotonic()
+    time.sleep(10)
+    after = cpu_sample()
+    elapsed = time.monotonic() - start
+    # Missing/new PID is explicitly unknown, not zero usage.
+    same = bool(before) and before.keys() == after.keys()
+    cpu = sum(after[key] - before[key] for key in before) if same else None
+    if cpu is not None and cpu < 0:
+        cpu = None
+    # Measure each owned PID separately: package-level dumpsys can include
+    # aggregate sections and unrelated/restarted renderer processes.
+    memory = {}
+    for pid, name, _ in after:
+        memory[f"{name}:{pid}"] = pss_kb(shell(f"dumpsys meminfo {pid}", check=False))
+    total = sum(memory.values()) if same and memory and all(v is not None for v in memory.values()) else None
+    result = {"launch_ms": launch, "pss_kb": total, "app_process_pss_kb": memory,
+              "app_cpu_ticks": cpu, "sample_seconds": elapsed}
+    print(f"RUST-APP-BASELINE {label} {index+1} {result}", flush=True)
+    return result
 
 
 def main():
@@ -85,11 +95,17 @@ def main():
         time.sleep(3)
         info = {"sdk": shell("getprop ro.build.version.sdk").strip(),
                 "model": shell("getprop ro.product.model").strip(),
-                "scenario": "offline cold app start and idle; 10s settle, 10s CPU sample; renderer excluded",
+                "scenario": "same version metadata, alternating clean installs; one warmup, cold process start, 10s settle, 10s CPU sample; owned process PSS and CPU only",
                 "stable_bytes": os.path.getsize(stable),
                 "candidate_bytes": os.path.getsize(candidate)}
-        info["stable"] = sample(stable, "stable")
-        info["candidate"] = sample(candidate, "candidate")
+        info["stable"] = []
+        info["candidate"] = []
+        for index in range(3):
+            order = (("stable", stable), ("candidate", candidate))
+            if index % 2:
+                order = tuple(reversed(order))
+            for label, apk in order:
+                info[label].append(sample(apk, label, index))
         with open(os.path.join(OUT, "rust-baseline-comparison.json"), "w") as f:
             json.dump(info, f, indent=2)
     finally:
