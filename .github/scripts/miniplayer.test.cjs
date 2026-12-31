@@ -4041,7 +4041,7 @@ test('Smart Song Mode: a pause, a jump, another video or another app\'s sound en
     [p => p.window.__aay.cmd('seek', 5), 'seek', false],
     [p => p.window.__aay.cmd('next'), 'next', false],
     [p => p.window.__aay.mediaHold(true), 'another app has the sound', false],
-    [p => { p.emitWindow('pointerup', { isTrusted: true }); p.emitWindow('seeking', { target: p.video }); }, 'the user jumps', true],
+    [p => { p.emitWindow('pointerup', { isTrusted: true, target: { closest: selector => selector.includes('.ytp-progress-bar') } }); p.emitWindow('seeking', { target: p.video }); }, 'the user jumps', true],
   ]) {
     const { p, cover } = songPage();
     leave(p);
@@ -4484,4 +4484,52 @@ test('Smart Song: the sharp guard records the real visible edge after a long abs
   assert.equal(looks.at(-1).since, first.since + 33_000);
   assert.notEqual(looks.at(-1).key, first.key);
   assert.equal(first.same(), false, 'an old return cannot reveal the newest one');
+});
+
+
+test('Smart Song: unrelated PiP or settings taps cannot cancel the audio cover on an internal quality seek', () => {
+  const { p, cover } = songPage();
+  leave(p);
+  const unrelated = { closest: () => null };
+  p.emitWindow('pointerup', {isTrusted: true, target: unrelated, clientX: 15, clientY: 15});
+  p.emitWindow('loadstart', {target: p.video});
+  p.emitWindow('seeking', {target: p.video});
+  assert.equal(cover.busy, true, 'the audio cover continues through the reload');
+  assert.equal(cover.stops.length, 0);
+  p.emitWindow('pointerdown', {isTrusted: true, target: { closest: s => s.includes('.ytp-progress-bar') }});
+  p.emitWindow('seeking', {target: p.video});
+  assert.deepEqual(cover.stops.at(-1), ['the user jumps', true], 'real scrubbing still wins');
+});
+
+test('Smart Song: a trusted double tap of the same side of the video cancels the cover only on a seek', () => {
+  const {p,cover} = songPage();
+  leave(p);
+  const target = {closest: s => s.startsWith('video,') ? target : null};
+  const tap = () => p.emitWindow('pointerup', {isTrusted: true, target, clientX: 20, clientY: 70});
+  tap(); p.emitWindow('seeking', {target: p.video});
+  assert.equal(cover.busy, true, 'one ordinary video tap is not a seek');
+  p.advance(200); tap(); p.emitWindow('seeking', {target: p.video});
+  assert.deepEqual(cover.stops.at(-1), ['the user jumps', true]);
+});
+
+test('Smart Song: phone standby audio is bounded, screen-off does not prewarm, and real return can use the spare', () => {
+  const cover = fakeCover(), cares = [];
+  cover.standby = (_player, wanted) => cares.push(wanted);
+  const {p} = songPage({cover});
+  leave(p); p.player.setCurrentQuality('tiny'); cover.end(); p.flush();
+  p.window.__aay.applyQuality();
+  assert.ok(cares.length && cares.at(-1)(), 'background phone can briefly prepare its own silent audio copy');
+  const wanted = cares.at(-1);
+  p.advance(16000);
+  assert.equal(wanted(), false, 'does not keep a second decoder warm for a long session');
+  p.window.__aay.setBg(true, true);
+  assert.equal(wanted(), false, 'screen off never keeps a spare');
+  p.window.__aay.setBg(true, false);
+  p.window.__aay.applyQuality();
+  assert.equal(cares.at(-1)(), true, 'waking the screen prewarms again');
+  cover.why = 'little loaded';
+  comeBack(p);
+  assert.equal(cares.at(-1)(), true, 'spare remains available while the visible restoration is still pending');
+  p.window.__aay.cmd('pause');
+  assert.equal(cares.at(-1)(), false, 'explicit pause ends standby');
 });

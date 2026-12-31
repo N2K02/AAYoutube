@@ -498,9 +498,23 @@
     if (!v || !v.parentNode) return;
     if (k.parentNode !== v.parentNode || k.previousSibling !== v) v.parentNode.insertBefore(k, v.nextSibling);
     var is = window.getComputedStyle(v), fixed = is.position === 'fixed';
-    var style = { position: fixed ? 'fixed' : 'absolute', left: v.offsetLeft + 'px', top: v.offsetTop + 'px', width: v.offsetWidth + 'px', height: v.offsetHeight + 'px',
-      right: 'auto', bottom: 'auto', margin: '0', 'max-width': 'none', 'max-height': 'none', 'object-fit': is.objectFit, 'object-position': is.objectPosition,
-      transform: is.transform, 'transform-origin': is.transformOrigin, 'z-index': is.zIndex, background: '#000', display: 'block', 'pointer-events': 'none' };
+    // On return from PiP the media element can still report the OLD small
+    // dimensions even while the player container has expanded. Anchor the
+    // sharp placeholder to the known player viewport with percentages so it
+    // resizes in the very same layout pass (not to a stale 240px video box).
+    // Never size it to an arbitrary ancestor such as the whole watch page.
+    var parent = v.parentNode, viewport = '#movie_player,.html5-video-player,.html5-video-container';
+    var fills = !!(this.minHeight && parent.matches && parent.matches(viewport) &&
+      window.getComputedStyle(parent).position !== 'static');
+    if (!fills && this.minHeight && v.offsetParent && v.offsetParent.matches &&
+        v.offsetParent.matches(viewport) && k.offsetParent === v.offsetParent) fills = true;
+    var style = { position: fills ? 'absolute' : fixed ? 'fixed' : 'absolute',
+      left: fills ? '0' : v.offsetLeft + 'px', top: fills ? '0' : v.offsetTop + 'px',
+      width: fills ? '100%' : v.offsetWidth + 'px', height: fills ? '100%' : v.offsetHeight + 'px',
+      right: 'auto', bottom: 'auto', margin: '0', 'max-width': 'none', 'max-height': 'none',
+      'object-fit': fills ? 'contain' : is.objectFit, 'object-position': fills ? '50% 50%' : is.objectPosition,
+      transform: fills ? 'none' : is.transform, 'transform-origin': is.transformOrigin,
+      'z-index': is.zIndex, background: '#000', display: 'block', 'pointer-events': 'none' };
     this.styled = this.styled || {};
     for (var name in style) if (this.styled[name] !== style[name]) k.style.setProperty(name, this.styled[name] = style[name], 'important');
   };
@@ -958,6 +972,12 @@
     },
     /** Where the sound is that is heard, in seconds, while the player loads; null otherwise. */
     heardAt: function () { return c && c.phase === 'covering' && !c.audio.paused ? c.audio.currentTime : null; },
+    // Physical output cannot be measured here; expose actual element gain, not the
+    // shield's virtual public volume, for bounded background diagnostics.
+    audioState: function (v) {
+      return { phase: c ? c.phase : 'none', playerVolume: v ? Math.round(volume.get.call(v) * 10000) / 10000 : 0,
+        copyVolume: c ? Math.round(volume.get.call(c.audio) * 10000) / 10000 : 0 };
+    },
     soundRate: soundRate,
     /** For the log: bytes and pieces of this video's sound, its kbit/s, and the bytes of all copies. Nothing about the video. */
     stats: function (v) {

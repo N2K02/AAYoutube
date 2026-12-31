@@ -100,7 +100,13 @@ class SmartSongPolicyTest {
         val car = SmartSongPolicy.evaluate(signals(isMusicContent = true).copy(carMusic = true))
         assertEquals(SmartSongPolicy.PHONE_MUSIC_GRACE_MS, phone.delayMs)
         assertTrue(screenOff.delayMs < phone.delayMs)
-        assertTrue(car.delayMs < phone.delayMs)
+        assertTrue(car.delayMs <= phone.delayMs)
+    }
+
+    @Test fun backgroundMusicGraceIsBoundedEvenForQuickReturners() {
+        val d = SmartSongPolicy.evaluate(signals(appVisible = false, isMusicContent = true, averageReturnMs = 14_000))
+        assertTrue(d.delayMs <= SmartSongPolicy.BACKGROUND_DELAY_MS)
+        assertTrue(d.delayMs >= SmartSongPolicy.PHONE_MUSIC_GRACE_MS)
     }
 
     @Test fun delayNeverBelowMinimum() {

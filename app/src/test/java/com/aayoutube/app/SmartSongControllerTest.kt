@@ -56,13 +56,13 @@ class SmartSongControllerTest {
 
     @Test fun aReturnBeforeThatChangesNothingAndIsLearned() {
         repeat(4) {
-            signals(seen = false); pass(14_000); signals(); pass(60_000)
+            signals(seen = false); pass(7_000); signals(); pass(60_000)
         }
         assertEquals(emptyList<Boolean>(), told)
         signals(seen = false)
-        pass(SmartSongPolicy.BACKGROUND_DELAY_MS + 4_000)
-        assertEquals("somebody who is always back after 14 s gets more time", emptyList<Boolean>(), told)
-        pass(2_000)
+        pass(SmartSongPolicy.BACKGROUND_DELAY_MS - 1)
+        assertEquals("quick returns do not cause needless reloads", emptyList<Boolean>(), told)
+        pass(1)
         assertEquals(listOf(true), told)
     }
 

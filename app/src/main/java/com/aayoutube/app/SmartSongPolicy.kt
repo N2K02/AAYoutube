@@ -15,9 +15,9 @@ internal object SmartSongPolicy {
 
     /** How long to wait (ms) before switching to song mode after signals suggest it. */
     const val SCREEN_OFF_DELAY_MS = 3_000L
-    const val BACKGROUND_DELAY_MS = 16_000L
+    const val BACKGROUND_DELAY_MS = 8_000L
     /** Music seen recently on a phone should not reload in both directions during a brief app switch. */
-    const val PHONE_MUSIC_GRACE_MS = 12_000L
+    const val PHONE_MUSIC_GRACE_MS = 4_000L
     private const val CAR_BACKGROUND_DELAY_MS = 8_000L
     const val MUSIC_CONTENT_ACCELERATION = 0.5  // multiply delay by this for music content
 
@@ -157,8 +157,10 @@ internal object SmartSongPolicy {
             }
         }
 
-        val minimum = if (signals.screenOn && !signals.appVisible && !signals.carMusic) PHONE_MUSIC_GRACE_MS else MIN_DELAY_MS
-        return delay.toLong().coerceAtLeast(minimum)
+        val phoneBackground = signals.screenOn && !signals.appVisible && !signals.carMusic
+        // A long learned delay must not postpone the background audio handover for tens of seconds.
+        return if (phoneBackground) delay.toLong().coerceIn(PHONE_MUSIC_GRACE_MS, BACKGROUND_DELAY_MS)
+        else delay.toLong().coerceAtLeast(MIN_DELAY_MS)
     }
 
     // ---------------------------------------------------------------- content detection

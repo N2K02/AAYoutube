@@ -699,6 +699,18 @@
     A.backgroundAudioMode = bg;
     A.audioOnly = next;
     console.log('[aay] lightweight audio mode=' + next + ' background=' + bg);
+    if (bg) {
+      var entered = getVideo(), enteredAt = entered && entered.currentTime;
+      [350, 2200].forEach(function (ms) { later(function () {
+        var v = getVideo(), cover = window.__aayCover;
+        if (!A.backgroundAudioMode || !v || v !== entered) return;
+        var info = cover && cover.audioState ? cover.audioState(v) : null;
+        console.log('[aay] background audio health: ready=' + v.readyState + ' paused=' + v.paused +
+          ' muted=' + !!v.muted + ' clockMs=' + Math.round((v.currentTime - enteredAt) * 1000) +
+          ' playerVolume=' + (info ? info.playerVolume : v.volume) + ' cover=' + (info ? info.phase : 'none') +
+          ' coverVolume=' + (info ? info.copyVolume : 0));
+      }, ms); });
+    }
     // Leaving audio-only: catch up with the DOM once (car/phone layout, ads, dialogs).
     if (!next) lastNonCriticalDomAt = 0;
     if (!retained) applyPreferredQuality();
@@ -1199,6 +1211,8 @@
       if (!v || !isFinite(v.duration) || v.duration <= 0) return;
       var fraction = Math.max(0, Math.min(1,
         (getComputedStyle(bar).direction === 'rtl' ? rect.right - t.x : t.x - rect.left) / rect.width));
+      noteUserSeek(v);
+      stopCover('the user jumps', true);
       v.currentTime = fraction * v.duration;
       console.log('[aay] car progress tap seeks to ' + Math.round(v.currentTime) + 's');
       schedReport(120);
@@ -2141,6 +2155,8 @@
       e.stopPropagation();
       if (e.cancelable) e.preventDefault();
       var target = Math.max(0, Math.min(v.duration - 0.5, v.currentTime + dir * secs));
+      noteUserSeek(v);
+      stopCover('the user jumps', true);
       v.currentTime = target;
       seekHold = { v: v, target: target, until: now + 700 };
       schedReport(250);
@@ -2233,14 +2249,46 @@
     qualityState.element = v;
   }
   // A human seeking to 0 is not a resolution change and must never be undone.
-  document.addEventListener('pointerdown', function (e) {
+  // Record an actual seek control/shortcut, not an arbitrary tap: a PiP or quality
+  // menu gesture immediately before the player's own load/seek is not seek intent.
+  var seekIntent = null, seekTapAt = null;
+  var SEEK_CONTROL = '.ytp-progress-bar,.ytp-progress-bar-container,.ytPlayerProgressBarDragContainer,' +
+    '.ytm-progress-bar, [role="slider"][aria-label*="Seek"], [role="slider"][aria-label*="seek"], .ytp-doubletap-ui, .ytp-seek-overlay';
+  function noteUserSeek(v) {
+    if (!v) return;
+    qualityState.seekAt = Date.now(); qualityState.reset = null;
+    seekIntent = { v: v, id: qualityVideoId(), at: qualityState.seekAt };
+  }
+  function seekControl(e) {
     var t = e.target;
-    if (t && t.closest && t.closest('.ytp-progress-bar,.ytp-progress-bar-container,.ytPlayerProgressBarDragContainer'))
-      { qualityState.seekAt = Date.now(); qualityState.reset = null; }
-  }, true);
+    if (e.isTrusted === false || !t || typeof t.closest !== 'function') return false;
+    // Do not mistake volume sliders or settings menu controls for a seek bar.
+    return !!t.closest(SEEK_CONTROL) && !t.closest('.ytp-volume-panel,.ytp-volume-slider,[aria-label*="Volume"],input[type="range"][aria-label*="volume"]');
+  }
+  ['pointerdown', 'pointerup'].forEach(function (type) {
+    window.addEventListener(type, function (e) {
+      if (seekControl(e)) { noteUserSeek(getVideo()); return; }
+      if (e.isTrusted === false || type !== 'pointerup' || e.isPrimary === false) return;
+      var t = e.target, v = getVideo();
+      // Native double-tap seeking: only two close taps in the same outer third of the video.
+      if (!v || !t || !t.closest || !t.closest('video,.html5-video-player,#movie_player,#player-container-id,ytm-player') ||
+          t.closest('button,a,[role="button"],[role="dialog"],input,[role="slider"]') ||
+          typeof e.clientX !== 'number' || typeof e.clientY !== 'number') { seekTapAt = null; return; }
+      var b = v.getBoundingClientRect(), x = e.clientX, y = e.clientY;
+      if (!(b.width > 0 && b.height > 0) || x < b.left || x > b.left + b.width || y < b.top || y > b.top + b.height) {
+        seekTapAt = null; return;
+      }
+      var side = x < b.left + b.width / 3 ? -1 : x > b.left + b.width * 2 / 3 ? 1 : 0;
+      var now = Date.now(), last = seekTapAt;
+      seekTapAt = side ? { v: v, side: side, at: now, x: x, y: y } : null;
+      if (side && last && last.v === v && last.side === side && now - last.at <= 350 &&
+          Math.hypot(x - last.x, y - last.y) <= 48) { noteUserSeek(v); seekTapAt = null; }
+    }, true);
+  });
   document.addEventListener('keydown', function (e) {
-    if (/^(ArrowLeft|ArrowRight|Home|End|[0-9]|j|l)$/i.test(e.key || ''))
-      { qualityState.seekAt = Date.now(); qualityState.reset = null; }
+    var t = e.target;
+    if (e.isTrusted !== false && !(t && t.closest && t.closest('input,textarea,[contenteditable]')) &&
+        /^(ArrowLeft|ArrowRight|Home|End|[0-9]|j|l)$/i.test(e.key || '')) noteUserSeek(getVideo());
   }, true);
 
   /* WebView timers may be throttled with the screen off. Check only when the
@@ -3113,7 +3161,7 @@
       switch (c) {
         case 'play': ++skipSerial; PAUSED = false; bgWatch.explicitPause = false; bgWatch.wanted = true; bgWatch.attempts = 0; bgWatch.lastAttemptAt = 0; if (bgWatch.held && arg !== 'user') { console.log('[aay] Play deferred while other media holds focus'); break; } if (bgWatch.held) { bgWatch.held = false; userResumeEligibleUntil = Date.now() + 1500; console.log('[aay] user Play ends media hold'); } if (!v) AUTO = true; else if (arg !== 'user' || !dryPlay(v)) { requestPlayerPlay(v); if (arg === 'user') playsSoon(v, 'command'); } stateFixAt = 0; scheduleStateRepair(800); break;
         case 'pause': AUTO = false; selectedWatch.at = 0; PAUSED = true; userPauseEligibleUntil = 0; bgWatch.explicitPause = true; bgWatch.wanted = false; ++skipSerial; if (v) enforceExplicitPause(v); break;
-        case 'seek': if (v) v.currentTime = arg; break;
+        case 'seek': if (v) { noteUserSeek(v); v.currentTime = arg; } break;
         case 'rate': if (v) v.playbackRate = arg; break;
         case 'next': PAUSED = false; bgWatch.explicitPause = false; bgWatch.wanted = true; next(); break;
         case 'prev': PAUSED = false; bgWatch.explicitPause = false; bgWatch.wanted = true; prev(); break;
@@ -3814,11 +3862,11 @@
    * that says it is hidden is stopped, not played as sound alone (read on m.youtube.com, Dec 30, 2026). At 144p the
    * picture was about 57 kbit/s and the sound 127: some 25 of 82 MB an hour. */
   var SONG_LEAST_S = 60, SONG_RETRY_MS = 30000, SONG_RETRY_BACK_MS = 5000, SONG_WAIT_MS = 24000, SONG_MOST_H = 240,
-    SONG_BACK_S = 10; // somebody waits for the picture: that much sound is enough, a new stream comes in two to five seconds
+    SONG_BACK_S = 10, PHONE_WARM_MS = 15000; // somebody waits for the picture: that much sound is enough, a new stream comes in two to five seconds
   A.songModeActive = startsSmall;
   var song = { since: 0, screenOff: false, stored: startsSmall, key: '', fails: 0, retryAt: 0, retryBackAt: 0, why: '',
     made: startsSmall ? urlId() : '', // the video that song mode made small, until somebody has seen it in its own quality
-    before: '', lifted: '', wish: '', tries: 0, triedAt: 0, lookUntil: 0, lookedAt: 0, drawing: 0, drawnFor: 0, image: null, imageId: '' };
+    before: '', lifted: '', wish: '', tries: 0, triedAt: 0, lookUntil: 0, lookedAt: 0, drawing: 0, drawnFor: 0, image: null, imageId: '', warmId: '', warmUntil: 0 };
   /** When the picture was called for, for the log and its limit in the emulator check. */
   function lookedAt(anew) { if (anew || !song.lookedAt) song.lookedAt = Date.now(); }
   /* The app's window has just opened: first the page is drawn, then the copies are made. On a slow device they kept
@@ -3837,11 +3885,27 @@
     return true;
   }
   function notLookedAt() { return pageHidden() && Date.now() >= song.lookUntil; }
-  /* Prepare one sharp placeholder in every unseen mode. Only car music prewarms a second audio decoder. */
+  /* Prepare one sharp placeholder. On a phone, warm the audio-only spare briefly
+   * after becoming small or waking the screen, not throughout a long background session. */
+  function phoneWarm(id) {
+    return !!id && songModeOn() && song.warmId === id && Date.now() < song.warmUntil && !song.screenOff &&
+      !A.isCar && !carSound() && isSmall() && !isAd() && !PAUSED && !bgWatch.explicitPause && !bgWatch.held &&
+      qualityVideoId() === id;
+  }
+  function warmPhoneReturn(id) {
+    if (song.screenOff || A.isCar || carSound() || !pageHidden() || !id) return;
+    song.warmId = id; song.warmUntil = Date.now() + PHONE_WARM_MS;
+  }
   function readyForLook() {
     var cover = window.__aayCover, id = qualityVideoId();
     if (!cover || !A.songModeActive || !id || !songWanted()) return;
-    if (cover.standby && carSound() && isSmall()) cover.standby(getVideo, function () { return carSound() && A.songModeActive && isSmall() && !isAd(); });
+    if (cover.standby && isSmall()) {
+      if (carSound()) cover.standby(getVideo, function () { return carSound() && A.songModeActive && isSmall() && !isAd(); });
+      else if (!song.screenOff && !A.isCar) {
+        if (song.warmId !== id) warmPhoneReturn(id);
+        if (phoneWarm(id)) cover.standby(getVideo, function () { return phoneWarm(id); });
+      }
+    }
     if (song.imageId === id) return;
     song.imageId = id;
     song.image = null;
@@ -3917,6 +3981,7 @@
     if (hidden === !!song.since) return;
     song.since = hidden ? Date.now() : 0;
     if (hidden) {
+      song.warmId = ''; song.warmUntil = 0;
       song.lookedAt = song.lookUntil = song.drawing = song.drawnFor = 0;
       var visual = window.__aayCover;
       if (visual && visual.endSharpLook) visual.endSharpLook();
@@ -3992,6 +4057,7 @@
         diag.audioKbps = cs.rate; diag.audioHeldBytes = cs.held; diag.audioAllBytes = cs.all;
       } catch (e) {}
       console.log('[aay] song transition: ' + JSON.stringify(diag));
+      if (small && how === 'done') warmPhoneReturn(id);
       if (small && how === 'done') later(function () {
         var nowRate = cover.soundRate(getVideo());
         // The picture may go, the sound may not: take the next size, which comes with the better sound.
@@ -4010,13 +4076,15 @@
     if (why && song.changing === changing) song.changing = null;
     return !why;
   }
-  // A jump the user makes on the page counts more than the place of the copy.
-  var touchedAt = 0;
-  ['pointerdown', 'pointerup'].forEach(function (type) {
-    window.addEventListener(type, function (e) { if (e.isTrusted !== false) touchedAt = Date.now(); }, true);
-  });
+  // A real seek wins over the cover. The player's own seeks during a quality reload
+  // must not turn off the only audio that is ready, even after a PiP/menu tap.
   window.addEventListener('seeking', function (e) {
-    if (e.target === getVideo() && Date.now() - touchedAt < 1500) stopCover('the user jumps', true);
+    var intent = seekIntent;
+    if (intent && e.target === getVideo() && e.target === intent.v &&
+        qualityVideoId() === intent.id && Date.now() - intent.at < 1500) {
+      seekIntent = null;
+      stopCover('the user jumps', true);
+    }
   }, true);
 
   /* PiP and the mini player are small windows: above 1080p both turned black
@@ -4547,7 +4615,9 @@
     } else if (!A.isBg) {
       bgSaver.since = 0;
     }
+    var waking = song.screenOff && !screenOff;
     song.screenOff = !!screenOff;
+    if (A.isBg && waking && isSmall()) warmPhoneReturn(qualityVideoId());
     applyPreferredQuality();
     refreshPageObserver();
     // Catch up with the DOM once when returning to the foreground.

@@ -753,3 +753,36 @@ test('sharp guard falls back to progressing decoded frames if compositing callba
   await p.advance(500, () => { count++; });
   assert.equal(p.box.children.length, 1);
 });
+
+test('background diagnostics report actual player and spare gain without changing either', async () => {
+  const p = page(), seen = await change(p, {gone: 3000});
+  await p.advance(2200, seen.step);
+  assert.equal(p.video.volume, 1, 'public volume remains the user setting');
+  const state = p.cover.audioState(p.video);
+  assert.equal(state.phase, 'covering');
+  assert.ok(state.playerVolume < 0.001 && state.copyVolume > 0.99);
+  p.cover.stop('pause');
+  assert.deepEqual(JSON.parse(JSON.stringify(p.cover.audioState(p.video))), {phase: 'none', playerVolume: 1, copyVolume: 0});
+});
+
+
+test('sharp return overlay fills the real player container even while the video still has old PiP dimensions', async () => {
+  const p = page();
+  p.box.matches = selector => selector.includes('.html5-video-container');
+  p.video.offsetWidth = 240; p.video.offsetHeight = 135;
+  const stillImage = {tagName:'IMG', naturalWidth:1280, naturalHeight:720};
+  p.cover.showSharpLook(() => p.video, {key:'return', minHeight:720, image:stillImage, ready:() => false}, () => true);
+  const still = p.box.children[1];
+  assert.equal(still.style.set.width,'100%');
+  assert.equal(still.style.set.height,'100%');
+  assert.equal(still.style.set.left,'0');
+  assert.equal(still.style.set['object-fit'],'contain');
+  p.video.offsetWidth = 448; p.video.offsetHeight = 252;
+  await p.advance(150);
+  assert.equal(still.style.set.width,'100%', 'no stale fixed-pixel dimensions on the return');
+  p.cover.endSharpLook();
+  const q = page();
+  q.box.matches = () => false;
+  q.cover.showSharpLook(() => q.video, {key:'other',minHeight:720,image:stillImage,ready:()=>false}, () => true);
+  assert.equal(q.box.children[1].style.set.width,'400px', 'unknown wrappers still follow their own video');
+});
