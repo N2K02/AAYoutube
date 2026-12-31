@@ -146,7 +146,7 @@ dependencies {
 // Shared theme and updater are real pinned runtime dependencies.
 dependencies {
     implementation("dev.n2k02:theme:0.1.21")
-    implementation("dev.n2k02:updater:0.1.52")
+    implementation("dev.n2k02:updater:0.1.54")
 }
 
  
@@ -190,7 +190,7 @@ val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3Run
     description = "Verify resolved Material 3 ABI and published shared-library pins in debug and release"
     doLast {
         val expected = requireNotNull(v["material3"])
-        val shared = mapOf("theme" to "0.1.21", "updater" to "0.1.52")
+        val shared = mapOf("theme" to "0.1.21", "updater" to "0.1.54")
         listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath")
             .forEach { name ->
                 val resolved = configurations.getByName(name).incoming.resolutionResult.allComponents

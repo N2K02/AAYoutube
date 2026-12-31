@@ -23,6 +23,20 @@ class PublicReleaseContract(unittest.TestCase):
             if '/test/' not in str(p):
                 self.assertNotIn('publishedSource = PublishedUpdateSource(', p.read_text(), str(p))
 
+    def test_published_updater_regression_floor_and_resolved_guard(self):
+        build = (ROOT / 'app/build.gradle.kts').read_text()
+        # Do not silently regress below the validated updater release.
+        pins = re.findall(r'implementation\("dev\.n2k02:updater:(\d+\.\d+\.\d+)"\)', build)
+        self.assertEqual(len(pins), 1)
+        self.assertGreaterEqual(tuple(map(int, pins[0].split('.'))), (0, 1, 54))
+        # The resolved guard must agree with the single declared pin and must
+        # verify compile/runtime for both Android variants, not just the source.
+        self.assertIn(f'"updater" to "{pins[0]}"', build)
+        self.assertIn('listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath")', build)
+        self.assertIn('incoming.resolutionResult.allComponents', build)
+        self.assertIn('actual.isNotEmpty() && actual.all { it.version == version }', build)
+        self.assertIn('dependsOn(verifyComposeMaterial3RuntimeAbi)', build)
+
     def test_stable_has_one_automatic_trigger(self):
         build = (ROOT / '.github/workflows/build.yml').read_text()
         events = re.search(r'(?m)^on:\n((?:[ \t].*\n)+)', build).group(1)
