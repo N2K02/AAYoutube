@@ -94,6 +94,15 @@ class SmartSongPolicyTest {
             music.delayMs < normal.delayMs)
     }
 
+    @Test fun brieflyBackgroundedMusicKeepsVideoForAtLeastTheGracePeriod() {
+        val phone = SmartSongPolicy.evaluate(signals(appVisible = false, isMusicContent = true))
+        val screenOff = SmartSongPolicy.evaluate(signals(screenOn = false, isMusicContent = true))
+        val car = SmartSongPolicy.evaluate(signals(isMusicContent = true).copy(carMusic = true))
+        assertEquals(SmartSongPolicy.PHONE_MUSIC_GRACE_MS, phone.delayMs)
+        assertTrue(screenOff.delayMs < phone.delayMs)
+        assertTrue(car.delayMs < phone.delayMs)
+    }
+
     @Test fun delayNeverBelowMinimum() {
         val d = SmartSongPolicy.evaluate(signals(screenOn = false, isMusicContent = true))
         assertTrue(d.delayMs >= SmartSongPolicy.MIN_DELAY_MS)

@@ -699,3 +699,57 @@ test('sharp guard survives an interrupted reveal and disappears on track change'
   await p.advance(100);
   assert.deepEqual([p.box.children.length, p.classes.size], [1, 0]);
 });
+
+
+test('sharp guard reveals actual HD frames immediately, not a stale low-resolution callback', async () => {
+  const p = page(); p.video.paused = false;
+  let serial = 0;
+  const callbacks = new Map();
+  p.video.requestVideoFrameCallback = fn => { callbacks.set(++serial, fn); return serial; };
+  p.video.cancelVideoFrameCallback = id => callbacks.delete(id);
+  const frame = (width, height) => {
+    const [id, fn] = callbacks.entries().next().value;
+    callbacks.delete(id); fn(p.clock.t, { width, height });
+  };
+  const look = { key: 'hd', minHeight: 720, ready: () => true, since: p.clock.t };
+  p.cover.showSharpLook(() => p.video, look, () => true);
+  const still = p.box.children[1];
+  p.video.videoHeight = 720; p.video.videoWidth = 1280;
+  frame(256, 144); frame(1280, 720);
+  assert.notEqual(still.style.set.opacity, '0', 'a single high frame after low is insufficient');
+  frame(1280, 720);
+  assert.equal(still.style.set.opacity, '0', 'do not wait for the next polling tick');
+  assert.equal(still.style.set.transition, 'opacity 100ms linear');
+  await p.advance(120);
+  assert.equal(p.box.children.length, 1);
+  assert.equal(callbacks.size, 0, 'release the callback together with the overlay');
+});
+
+test('sharp guard rejects a late frame callback when its guard has been cancelled', async () => {
+  const p = page();
+  let queued;
+  p.video.requestVideoFrameCallback = fn => { queued = fn; return 1; };
+  p.video.cancelVideoFrameCallback = () => {};
+  p.cover.showSharpLook(() => p.video, { key: 'first', minHeight: 720 }, () => true);
+  const old = queued;
+  p.cover.endSharpLook();
+  p.cover.showSharpLook(() => p.video, { key: 'second', minHeight: 720 }, () => true);
+  p.video.videoWidth = 1280; p.video.videoHeight = 720;
+  old(p.clock.t, { width: 1280, height: 720 });
+  assert.equal(p.box.children.length, 2);
+  assert.notEqual(p.box.children[1].style.set.opacity, '0');
+});
+
+test('sharp guard falls back to progressing decoded frames if compositing callbacks are culled', async () => {
+  const p = page(); p.video.paused = false;
+  let count = 0;
+  p.video.requestVideoFrameCallback = () => 1; // the opaque still can prevent compositing callbacks
+  p.video.cancelVideoFrameCallback = () => {};
+  p.video.getVideoPlaybackQuality = () => ({ totalVideoFrames: count });
+  p.cover.showSharpLook(() => p.video, { key: 'hd', minHeight: 720 }, () => true);
+  p.video.videoWidth = 1280; p.video.videoHeight = 720;
+  await p.advance(600);
+  assert.notEqual(p.box.children[1].style.set.opacity, '0', 'metadata without decoded progress cannot reveal');
+  await p.advance(500, () => { count++; });
+  assert.equal(p.box.children.length, 1);
+});

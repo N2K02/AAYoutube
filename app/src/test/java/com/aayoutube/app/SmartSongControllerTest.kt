@@ -39,7 +39,7 @@ class SmartSongControllerTest {
 
     @Test fun repeatedReportsDoNotStartTheWaitAnew() {
         signals(seen = false)
-        repeat(7) { pass(1_000); signals(seen = false) }
+        repeat((SmartSongPolicy.BACKGROUND_DELAY_MS / 1_000).toInt() - 1) { pass(1_000); signals(seen = false) }
         pass(1_000)
         assertEquals(listOf(true), told)
         signals(seen = false)
@@ -56,12 +56,12 @@ class SmartSongControllerTest {
 
     @Test fun aReturnBeforeThatChangesNothingAndIsLearned() {
         repeat(4) {
-            signals(seen = false); pass(7_000); signals(); pass(60_000)
+            signals(seen = false); pass(14_000); signals(); pass(60_000)
         }
         assertEquals(emptyList<Boolean>(), told)
         signals(seen = false)
-        pass(SmartSongPolicy.BACKGROUND_DELAY_MS + 1_000)
-        assertEquals("somebody who is always back after 7 s gets more time", emptyList<Boolean>(), told)
+        pass(SmartSongPolicy.BACKGROUND_DELAY_MS + 4_000)
+        assertEquals("somebody who is always back after 14 s gets more time", emptyList<Boolean>(), told)
         pass(2_000)
         assertEquals(listOf(true), told)
     }
@@ -98,8 +98,23 @@ class SmartSongControllerTest {
     @Test fun musicBeginsSooner() {
         song.onContentChanged("Artist - Song (Official Music Video)", "ArtistVEVO", 240_000)
         signals(seen = false)
-        pass(SmartSongPolicy.BACKGROUND_DELAY_MS / 2)
+        pass(SmartSongPolicy.PHONE_MUSIC_GRACE_MS)
         assertEquals(listOf(true), told)
+    }
+
+    @Test fun quickMusicReturnRetainsTheExistingStream() {
+        song.onContentChanged("Synthetic Music Video", "Example", 240_000)
+        signals(seen = false)
+        pass(SmartSongPolicy.PHONE_MUSIC_GRACE_MS - 1)
+        assertEquals(emptyList<Boolean>(), told)
+        signals()
+        pass(60_000)
+        assertEquals(emptyList<Boolean>(), told)
+        signals(seen = false)
+        pass(30_000)
+        assertEquals(listOf(true), told)
+        signals()
+        assertEquals(listOf(true, false), told)
     }
 
     @Test fun destroyCancelsPendingAndExits() {

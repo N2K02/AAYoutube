@@ -712,7 +712,7 @@
     if (on === A.songModeActive) return;
     A.songModeActive = on;
     console.log('[aay] smart song mode=' + on);
-    if (!on) lookedAt(false);
+    if (!on && !pageHidden()) lookedAt(false);
     songStore();
     applyPreferredQuality();
   };
@@ -2704,7 +2704,7 @@
   var pageObserver = null, pageObserved = false, hiddenTickTimer = 0;
   function pageHidden() { return (A.isBg || A.audioOnly) && !A.inPip && !A.isCar; }
   function refreshPageObserver() {
-    seenChanged();
+    if (seenChanged()) applyPreferredQuality();
     if (!pageObserver || !document.documentElement) return;
     var hidden = pageHidden();
     markUnseen(hidden && A.isBg);
@@ -3820,7 +3820,7 @@
     made: startsSmall ? urlId() : '', // the video that song mode made small, until somebody has seen it in its own quality
     before: '', lifted: '', wish: '', tries: 0, triedAt: 0, lookUntil: 0, lookedAt: 0, drawing: 0, drawnFor: 0, image: null, imageId: '' };
   /** When the picture was called for, for the log and its limit in the emulator check. */
-  function lookedAt(anew) { if (anew || Date.now() - song.lookedAt > 5000) song.lookedAt = Date.now(); }
+  function lookedAt(anew) { if (anew || !song.lookedAt) song.lookedAt = Date.now(); }
   /* The app's window has just opened: first the page is drawn, then the copies are made. On a slow device they kept
    * the window empty for up to a second (filmed on an emulator). In the car nothing is drawn yet when it is asked for. */
   function drawsFirst() {
@@ -3828,7 +3828,7 @@
     if (song.drawnFor === song.lookedAt || A.isCar || carSound() || typeof window.requestAnimationFrame !== 'function') return false;
     if (song.drawing === song.lookedAt) return true;
     var asked = song.drawing = song.lookedAt, go = function () {
-      if (song.drawnFor === asked) return;
+      if (song.lookedAt !== asked || song.drawnFor === asked) return;
       song.drawnFor = asked;
       applyPreferredQuality();
     };
@@ -3899,12 +3899,13 @@
     return wantedHeight > (now || SONG_MOST_H) ? want : '';
   }
   function sharpLookOptions(id, chosen) {
-    var preference = savedQuality(), target = qualityHeight[chosen] || 0;
-    return { key: id + ':' + chosen + ':' + preference, since: song.lookedAt, image: song.imageId === id ? song.image : null,
+    lookedAt(false);
+    var preference = savedQuality(), target = qualityHeight[chosen] || 0, asked = song.lookedAt;
+    return { key: id + ':' + chosen + ':' + preference + ':' + asked, since: asked, image: song.imageId === id ? song.image : null,
       minHeight: target, ready: function () {
         return !isSmall() && (qualityHeight[qualityNow(ytPlayer())] || 0) >= target;
       }, same: function () {
-        return qualityVideoId() === id && !isAd() && !notLookedAt() && songModeOn() &&
+        return qualityVideoId() === id && song.lookedAt === asked && !isAd() && !notLookedAt() && songModeOn() &&
           savedQuality() === preference && (qualityHeight[availableQuality(ytPlayer(), desiredQuality())] || 0) >= target;
       } };
   }
@@ -3915,10 +3916,14 @@
     var hidden = pageHidden();
     if (hidden === !!song.since) return;
     song.since = hidden ? Date.now() : 0;
-    if (!hidden) lookedAt(false);
+    if (hidden) {
+      song.lookedAt = song.lookUntil = song.drawing = song.drawnFor = 0;
+      var visual = window.__aayCover;
+      if (visual && visual.endSharpLook) visual.endSharpLook();
+    } else lookedAt(false);
     if (!hidden && song.stored && !song.made) song.made = qualityVideoId(); // it began small, and was asked nothing yet
     songStore();
-    if (!hidden) applyPreferredQuality();
+    return !hidden;
   }
   // YouTube reads the quality of its next video from here, so that one starts small, or big again, by itself.
   function songStore() {
@@ -3955,8 +3960,13 @@
       return true;
     }
     if (!small && !(cover.showSharpLook && qualityHeight[chosen] > SONG_MOST_H) && drawsFirst()) return true;
-    var transitionStart = Date.now();
-    var why = cover.start(getVideo, function () { applyPreferredQuality(true); }, function (how, heard) {
+    var transitionStart = Date.now(), changing = { small: small, cancelled: false };
+    song.changing = changing;
+    var why = cover.start(getVideo, function () {
+      // A delayed callback from a disappeared mode must not make a needless stream change.
+      if (song.changing === changing && !changing.cancelled && id === qualityVideoId() && small === songWanted()) applyPreferredQuality(true);
+    }, function (how, heard) {
+      if (song.changing === changing) song.changing = null;
       var transitionMs = Date.now() - transitionStart;
       if (how === 'covering') {
         song.fails++;
@@ -3966,11 +3976,11 @@
           if (qualityState.reset) qualityState.reset.seconds = heard;
         }
       }
-      if (how === 'loading') { song.retryAt = Date.now() + SONG_RETRY_MS; song.retryBackAt = Date.now() + SONG_RETRY_BACK_MS; }
+      if (how === 'loading' && !changing.cancelled) { song.retryAt = Date.now() + SONG_RETRY_MS; song.retryBackAt = Date.now() + SONG_RETRY_BACK_MS; }
       schedReport(0);
       // Diagnostics: resolution, bitrate, decoded frames, transition duration, fallback reason.
       // No personal media details (no title, channel or URL).
-      var diag = { from: actual || '?', to: chosen, outcome: how, durationMs: transitionMs, audioKbpsBefore: sound, fails: song.fails, floor: songFloor };
+      var diag = { from: actual || '?', to: chosen, outcome: how, cancelledBeforeChange: changing.cancelled, durationMs: transitionMs, audioKbpsBefore: sound, fails: song.fails, floor: songFloor };
       try {
         var vNow = getVideo();
         if (vNow) {
@@ -3997,6 +4007,7 @@
       small ? null : sharpLookOptions(id, chosen));
     if (!why || why !== song.why) console.log('[aay] smart song mode ' + (small ? 'begins' : 'ends') + ': ' + (why || actual + ' to ' + chosen));
     song.why = why;
+    if (why && song.changing === changing) song.changing = null;
     return !why;
   }
   // A jump the user makes on the page counts more than the place of the copy.
@@ -4238,12 +4249,20 @@
   }
   function applyPreferredQuality(now) {
     if (BROWSE) return;
+    // Capture the visible edge before calculating pictureOwed or creating a visual guard.
+    // Native visibility messages can arrive before the DOM observer runs.
+    seenChanged();
     var p = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
     if (!p) return;
     // Preserve the already buffered stream while the renderer is detached. Only a video that was
     // asked nothing yet gets the limit of Auto, as it loads.
     var small = songWanted(), qualityId = qualityVideoId(), owed = pictureOwed(p, qualityId);
     var visual = window.__aayCover;
+    if (song.changing && visual && visual.loading && song.changing.small !== small) {
+      // The original player still owns the sound. No need to fade to a copy or reload.
+      song.changing.cancelled = true;
+      visual.stop('visibility reversed before quality change', true);
+    }
     if (song.imageId && song.imageId !== qualityId) { song.image = null; song.imageId = ''; }
     if (small) {
       if (visual && visual.endSharpLook) visual.endSharpLook();

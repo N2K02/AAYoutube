@@ -3990,7 +3990,7 @@ test('Smart Song Mode: the log of a change says nothing about the video', () => 
   console.log = x => lines.push(String(x));
   try { leave(p); cover.end(); p.flush(); } finally { console.log = log; }
   const line = lines.find(l => l.includes('song transition: '));
-  assert.deepEqual(Object.keys(JSON.parse(line.split('song transition: ')[1])).filter(k => !['from', 'to', 'outcome', 'durationMs', 'audioKbpsBefore',
+  assert.deepEqual(Object.keys(JSON.parse(line.split('song transition: ')[1])).filter(k => !['from', 'to', 'outcome', 'cancelledBeforeChange', 'durationMs', 'audioKbpsBefore',
     'fails', 'floor', 'decodedFrames', 'droppedFrames', 'resolution', 'audioKbps', 'audioHeldBytes', 'audioAllBytes'].includes(k)), []);
 });
 
@@ -4436,4 +4436,52 @@ test('Smart Song restoration continues beyond an intermediate 360p tier and chec
   assert.equal(looks.at(-1).minHeight, 720);
   p.video.videoHeight = 720; p.video.videoWidth = 1280;
   assert.equal(looks.at(-1).ready(), true);
+});
+
+
+test('Smart Song: return aborts an uncommitted downgrade and ignores its late callback', () => {
+  const cover = fakeCover();
+  cover.slow = true; cover.loading = true;
+  const { p } = songPage({ cover });
+  leave(p);
+  assert.equal(cover.starts, 1);
+  const late = cover.go;
+  const calls = p.qualityCalls.length;
+  comeBack(p);
+  assert.equal(cover.busy, false);
+  assert.equal(cover.stops.length, 1);
+  late();
+  assert.equal(p.qualityCalls.length, calls, 'no reload from the obsolete callback');
+  // Even if the page has since become hidden again, the old callback cannot commit.
+  leave(p);
+  assert.equal(cover.starts, 2);
+  late();
+  assert.equal(p.qualityCalls.length, calls);
+  cover.go();
+  assert.deepEqual(p.qualityCalls.at(-1), TINY);
+});
+
+test('Smart Song: the sharp guard records the real visible edge after a long absence and rapid repeats', () => {
+  const cover = fakeCover(), looks = [];
+  cover.showSharpLook = (player, look) => looks.push(look);
+  cover.endSharpLook = () => {};
+  const { p } = songPage({ cover });
+  leave(p); p.player.setCurrentQuality('tiny');
+  p.video.videoHeight = 144; p.video.videoWidth = 256;
+  cover.end(); p.flush();
+  p.advance(60_000);
+  cover.why = 'little loaded';
+  comeBack(p);
+  const first = looks.at(-1);
+  assert.ok(first && first.since > 0);
+  p.advance(31_000); // retries during one absence must keep the original return time
+  p.window.__aay.applyQuality();
+  assert.equal(looks.at(-1).since, first.since);
+  leave(p, false, 1000);
+  assert.equal(first.same(), false);
+  p.advance(1000);
+  comeBack(p);
+  assert.equal(looks.at(-1).since, first.since + 33_000);
+  assert.notEqual(looks.at(-1).key, first.key);
+  assert.equal(first.same(), false, 'an old return cannot reveal the newest one');
 });
