@@ -146,8 +146,8 @@ dependencies {
 // Shared theme and updater are real pinned runtime dependencies.
 dependencies {
     implementation("dev.n2k02:theme:0.1.21")
-    implementation("dev.n2k02:updater:0.1.0-exp-15094e780544")
-    implementation("dev.n2k02:networkcore:0.1.0-exp-306c8ac99a78")
+    implementation("dev.n2k02:updater:0.1.0-exp-a75ac468a5bf")
+    implementation("dev.n2k02:networkcore:0.1.0-exp-0da0bf8b156e")
 }
 
  
@@ -169,7 +169,7 @@ val verifySharedUpdaterVersion = tasks.register("verifySharedUpdaterVersion") {
             val version = dependency.version ?: error("dev.n2k02:updater must have a pinned version >= 0.1.19")
             // Only the independently verified immutable experimental artifact is exempt;
             // verifyUpdaterArtifact still checks its SHA and all resolved classpaths.
-            if (version == "0.1.0-exp-15094e780544") return@forEach
+            if (version == "0.1.0-exp-a75ac468a5bf") return@forEach
             check(Regex("""\d+(?:\.\d+){2,}""").matches(version)) { "Updater must be a pinned numeric release or the exact verified experiment." }
             val segments = version.split('.').map { it.toIntOrNull() }
             check(segments.size >= 3 && segments.all { it != null }) {
@@ -196,7 +196,7 @@ val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3Run
     description = "Verify resolved Material 3 ABI and published shared-library pins in debug and release"
     doLast {
         val expected = requireNotNull(v["material3"])
-        val shared = mapOf("theme" to "0.1.21", "updater" to "0.1.0-exp-15094e780544")
+        val shared = mapOf("theme" to "0.1.21", "updater" to "0.1.0-exp-a75ac468a5bf")
         listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath")
             .forEach { name ->
                 val resolved = configurations.getByName(name).incoming.resolutionResult.allComponents
@@ -263,8 +263,8 @@ androidComponents.onVariants { variant ->
 }
 
 // Set these only from the exact independently verified shared ARNE package.
-val networkCoreVersion = "0.1.0-exp-306c8ac99a78"
-val networkCoreChecksum = "5602c689cbf88cfffab153274d7d4db8236122c77d8dc05c938eb7be9691d381"
+val networkCoreVersion = "0.1.0-exp-0da0bf8b156e"
+val networkCoreChecksum = "274d5549e4918b3be87618b368bcd51a68c9b189e5e4a87ead7b5eaf1c52bcb7"
 val verifyNetworkCoreArtifact = tasks.register("verifyNetworkCoreArtifact") {
     group = "verification"
     doLast {
@@ -288,7 +288,7 @@ val verifyNetworkCoreArtifact = tasks.register("verifyNetworkCoreArtifact") {
 tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach { dependsOn(verifyNetworkCoreArtifact) }
 
 // Verified exact immutable Maven artifact; no dynamic or general experimental version exception.
-val verifiedUpdaterVersion = "0.1.0-exp-15094e780544"
+val verifiedUpdaterVersion = "0.1.0-exp-a75ac468a5bf"
 val verifiedUpdaterChecksum = "f3377ae899420df89815a68bd5febd8afcdb9c44ee3825d44e728d3f9254cbb1"
 val verifyUpdaterArtifact = tasks.register("verifyUpdaterArtifact") {
     group = "verification"
