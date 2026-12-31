@@ -149,7 +149,8 @@ internal object SmartSongPolicy {
         }
 
         // Adaptive: if user typically returns quickly, wait a bit longer
-        if (signals.averageReturnMs in 1..QUICK_RETURN_MS) {
+        val phoneBackground = signals.screenOn && !signals.appVisible && !signals.carMusic
+        if (phoneBackground && signals.averageReturnMs in 1..QUICK_RETURN_MS) {
             // Somebody who is back that soon is spared the change; for longer absences waiting saves nothing
             val adaptiveDelay = signals.averageReturnMs * 1.5
             if (adaptiveDelay > delay) {
@@ -157,7 +158,6 @@ internal object SmartSongPolicy {
             }
         }
 
-        val phoneBackground = signals.screenOn && !signals.appVisible && !signals.carMusic
         // A long learned delay must not postpone the background audio handover for tens of seconds.
         return if (phoneBackground) delay.toLong().coerceIn(PHONE_MUSIC_GRACE_MS, BACKGROUND_DELAY_MS)
         else delay.toLong().coerceAtLeast(MIN_DELAY_MS)
@@ -165,58 +165,28 @@ internal object SmartSongPolicy {
 
     // ---------------------------------------------------------------- content detection
 
-    /** Keywords that suggest music content (case-insensitive matching). */
-    private val MUSIC_KEYWORDS = listOf(
-        "official music video", "official video", "official audio",
-        "music video", "lyric video", "lyrics", "audio",
-        "ft.", "feat.", "prod.",
-        "remix", "acoustic", "live performance",
-        "visualizer", "visualiser",
+    /** Strong explicit metadata, not a general word such as "sound" or "official". */
+    private val STRONG_MUSIC_TITLES = listOf(
+        "official music video", "music video", "lyric video", "official audio",
     )
+    private val MUSIC_MARKERS = Regex("""(?i)\b(?:lyrics|remix|acoustic|live performance|visuali[sz]er|feat\.|ft\.|prod\.)""")
+    private val STRONG_MUSIC_CHANNELS = listOf("vevo", "records", "music")
 
-    /** Channel name patterns that suggest music content. */
-    private val MUSIC_CHANNEL_PATTERNS = listOf(
-        "vevo", "records", "music", "entertainment",
-        "official", "audio", "sound",
-    )
-
-    /**
-     * Heuristic: does this look like music content based on title and channel?
-     * Not perfect, but good enough to accelerate the switch for obvious cases.
-     */
+    /** Conservative acceleration only; uncertain content still follows ordinary
+     * background behavior. No access to the actual media is needed. */
     fun isMusicContent(title: String?, channel: String?, durationMs: Long): Boolean {
-        if (title.isNullOrBlank()) return false
-
+        if (title.isNullOrBlank() || durationMs in 1..29_999 || durationMs < 0) return false
         val t = title.lowercase()
         val c = channel?.lowercase().orEmpty()
-
-        // Short content (< 30s) is probably not music
-        if (durationMs in 1..29_999) return false
-
-        // Very long content (> 15 min) is less likely to be a single song
-        // but could be a mix/album — still treat as music if keywords match
-        val longContent = durationMs > 900_000
-
-        // Title keyword match
-        val titleMatch = MUSIC_KEYWORDS.any { t.contains(it) }
-
-        // Channel name match
-        val channelMatch = MUSIC_CHANNEL_PATTERNS.any { c.contains(it) }
-
-        // Duration in typical song range (2-8 minutes)
-        val typicalSongDuration = durationMs in 120_000..480_000
-
-        // Strong signal: title says music
-        if (titleMatch) return true
-
-        // Medium signal: music channel + typical duration
-        if (channelMatch && typicalSongDuration) return true
-
-        // Weak signal: typical duration alone is not enough (could be any short video)
-        // But music channel + any non-long duration is enough
-        if (channelMatch && !longContent) return true
-
-        return false
+        val explicitTitle = STRONG_MUSIC_TITLES.any { t.contains(it) }
+        if (explicitTitle) return true
+        // Unknown duration is insufficient for generic metadata.
+        if (durationMs == 0L) return false
+        val strongChannel = STRONG_MUSIC_CHANNELS.any { c.contains(it) }
+        val typicalDuration = durationMs in 120_000..480_000
+        if (MUSIC_MARKERS.containsMatchIn(t) && (typicalDuration || strongChannel)) return true
+        // Preserve known music channels for normal length songs, not documentaries.
+        return strongChannel && durationMs in 30_000..900_000
     }
 
     // ---------------------------------------------------------------- return-time learning
