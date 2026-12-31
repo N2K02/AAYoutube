@@ -1,5 +1,12 @@
 import java.net.URL
 import java.security.MessageDigest
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.tasks.Internal
+import org.gradle.api.tasks.LocalState
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.TaskAction
+import org.gradle.process.ExecOperations
+import javax.inject.Inject
 
 plugins {
     id("com.android.application")
@@ -26,7 +33,6 @@ android {
     namespace = "com.aayoutube.app"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
     ndkVersion = "28.2.13676358"
-    sourceSets.getByName("main").jniLibs.srcDir(layout.buildDirectory.dir("generated/rustTimedText/jniLibs"))
     // Authenticated CI builds the host library from the same Rust and JNI
     // sources, then exercises it against Kotlin in the test JVM.
     testOptions.unitTests.all {
@@ -210,30 +216,42 @@ tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
     dependsOn(verifyComposeMaterial3RuntimeAbi)
 }
 
-// Compile all Android ABIs into build/ (never check in a native binary).
-// Missing toolchain is a build failure, not a silently Kotlin-only APK.
-val rustTextRoot = rootProject.file("native/timed-text")
-val rustJniDir = layout.buildDirectory.dir("generated/rustTimedText/jniLibs")
-val rustTargetDir = layout.buildDirectory.dir("rustTimedTextTarget")
-val androidSdkDir = androidComponents.sdkComponents.sdkDirectory
-val buildRustTimedText = tasks.register<Exec>("buildRustTimedText") {
-    group = "build"
-    description = "Build pinned Rust timed text for the existing four Android ABIs"
-    inputs.files(fileTree(rustTextRoot) {
-        include("src/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "bridge.c", "build.py")
-    })
-    outputs.dir(rustJniDir)
-    // Gradle has a separate task output directory; no device/host binaries
-    // can be mistaken for the packaged Android libraries.
-    workingDir(rootProject.projectDir)
-    doFirst {
+// Compile all Android ABIs into each variant's generated source directory.
+// AGP 9+ disallows Provider values in AndroidSourceSet: the Variant API wires
+// the typed task output directly to native packaging (and Studio's generated
+// read-only source view). Separate Cargo targets avoid cross-variant races.
+abstract class BuildRustTimedTextTask : DefaultTask() {
+    @get:Internal abstract val sourceRoot: DirectoryProperty
+    @get:Internal abstract val sdkRoot: DirectoryProperty
+    @get:LocalState abstract val cargoTarget: DirectoryProperty
+    @get:OutputDirectory abstract val jniOutput: DirectoryProperty
+    @get:Inject abstract val execOperations: ExecOperations
+
+    @TaskAction
+    fun compileNative() {
         val python = if (System.getProperty("os.name").startsWith("Windows")) "python" else "python3"
-        commandLine(python, rustTextRoot.resolve("build.py").absolutePath,
-            "--android-sdk", androidSdkDir.get().asFile.absolutePath,
-            "--output", rustJniDir.get().asFile.absolutePath,
-            "--target-dir", rustTargetDir.get().asFile.absolutePath)
+        execOperations.exec {
+            commandLine(python, sourceRoot.file("build.py").get().asFile.absolutePath,
+                "--android-sdk", sdkRoot.get().asFile.absolutePath,
+                "--output", jniOutput.get().asFile.absolutePath,
+                "--target-dir", cargoTarget.get().asFile.absolutePath)
+        }.assertNormalExitValue()
     }
 }
-tasks.matching { it.name == "preBuild" || it.name.matches(Regex("merge.*JniLibFolders")) }.configureEach {
-    dependsOn(buildRustTimedText)
+val rustTextRoot = rootProject.layout.projectDirectory.dir("native/timed-text")
+val sdkDir = androidComponents.sdkComponents.sdkDirectory
+androidComponents.onVariants { variant ->
+    val variantName = variant.name
+    val task = tasks.register<BuildRustTimedTextTask>("build${variantName.replaceFirstChar { it.uppercaseChar() }}RustTimedText") {
+        group = "build"
+        description = "Build pinned Rust timed text for ${variantName}'s four Android ABIs"
+        sourceRoot.set(rustTextRoot)
+        sdkRoot.set(sdkDir)
+        cargoTarget.set(layout.buildDirectory.dir("rustTimedTextTarget/${variantName}"))
+        jniOutput.set(layout.buildDirectory.dir("generated/rustTimedText/${variantName}/jniLibs"))
+        inputs.files(fileTree(rustTextRoot) {
+            include("src/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "bridge.c", "build.py")
+        })
+    }
+    requireNotNull(variant.sources.jniLibs).addGeneratedSourceDirectory(task, BuildRustTimedTextTask::jniOutput)
 }
