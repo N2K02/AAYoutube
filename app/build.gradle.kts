@@ -14,12 +14,12 @@ val appVersionCode = appVersion.split(".").let { (major, minor) -> major.toInt()
 
 // Library versions in one place: used for the dependencies and shown on the Info page.
 val v = mapOf(
-    "material3" to "1.6.0-alpha01",
-    "mediaCompat" to "1.7.1",
+    "material3" to "1.6.0-alpha03",
+    "mediaCompat" to "1.8.0",
     "appCompat" to "1.8.0",
     "webkit" to "1.18.0",
-    "activityCompose" to "1.11.0",
-    "coroutines" to "1.10.2",
+    "activityCompose" to "1.13.1",
+    "coroutines" to "1.11.0",
 )
 
 android {
@@ -107,7 +107,7 @@ dependencies {
     // Jetifier rewrites old android.support.v4.app.FragmentManager references.
     implementation("androidx.appcompat:appcompat:${v["appCompat"]}")
     // AABrowser-style second car entry, correctly declared as MEDIA (API 8).
-    implementation("androidx.car.app:app:1.8.0-rc01")
+    implementation("androidx.car.app:app:1.8.0")
     // Material 3 Expressive (MaterialExpressiveTheme, expressive shapes/motion/components)
     implementation("androidx.compose.material3:material3:${v["material3"]}")
     implementation("androidx.compose.material:material-icons-extended:1.7.8")
@@ -126,10 +126,10 @@ dependencies {
     testImplementation("org.json:json:20240303")
 }
 
- // Opt-in compile-only shared library evaluation; no production runtime cutover.
+// Shared theme and updater are real pinned runtime dependencies.
 dependencies {
-    implementation("dev.n2k02:theme:0.1.20")
-        implementation("dev.n2k02:updater:0.1.49")
+    implementation("dev.n2k02:theme:0.1.21")
+    implementation("dev.n2k02:updater:0.1.52")
 }
 
  
@@ -170,17 +170,28 @@ tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
 // Both shipping and debug variants must use the intentional Expressive ABI pin.
 val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3RuntimeAbi") {
     group = "verification"
-    description = "Verify resolved Material 3 compile/runtime versions for debug and release"
+    description = "Verify resolved Material 3 ABI and published shared-library pins in debug and release"
     doLast {
         val expected = requireNotNull(v["material3"])
+        val shared = mapOf("theme" to "0.1.21", "updater" to "0.1.52")
         listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath")
             .forEach { name ->
-                val versions = configurations.getByName(name).incoming.resolutionResult.allComponents
+                val resolved = configurations.getByName(name).incoming.resolutionResult.allComponents
                     .mapNotNull { it.moduleVersion }
-                    .filter { it.group == "androidx.compose.material3" && it.name == "material3" }
-                    .map { it.version }.distinct()
-                check(versions == listOf(expected)) { "$name resolved Material 3 $versions instead of $expected" }
-                println("$name Material 3=$expected")
+                val material = resolved.filter {
+                    it.group == "androidx.compose.material3" && it.name in setOf("material3", "material3-android")
+                }
+                check(material.isNotEmpty() && material.all { it.version == expected }) {
+                    "$name resolved Material 3 $material instead of $expected"
+                }
+                logger.lifecycle("$name Material 3=$expected")
+                shared.forEach { (artifact, version) ->
+                    val actual = resolved.filter { it.group == "dev.n2k02" && it.name == artifact }
+                    check(actual.isNotEmpty() && actual.all { it.version == version }) {
+                        "$name resolves dev.n2k02:$artifact $actual, expected $version"
+                    }
+                    logger.lifecycle("$name resolved dev.n2k02:$artifact:$version")
+                }
             }
     }
 }

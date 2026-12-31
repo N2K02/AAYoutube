@@ -55,7 +55,7 @@ jobs:
           chmod +x gradlew
           # Only in this throwaway build: something that takes the video away as Android Auto does.
           { [ "$SOUND" != pip-car ] && [ "$SOUND" != map ]; } || cp -r .github/emulator-app app/src/release
-          ./gradlew --no-daemon assembleRelease -PuseN2K02Libraries=true
+          ./gradlew --no-daemon --refresh-dependencies assembleRelease -PuseN2K02Libraries=true
           keytool -genkeypair -keystore "$RUNNER_TEMP/check.p12" -storetype PKCS12 -storepass android -alias check \
             -keyalg RSA -keysize 2048 -validity 30 -dname "CN=Emulator check"
           BT=$(ls -d "$SDK"/build-tools/* | sort -V | tail -1)
