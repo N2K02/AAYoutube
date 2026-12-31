@@ -2930,7 +2930,7 @@ test('a touch always brings the page back', () => {
 });
 
 test('the picture is dropped only for a playing, unseen video after a real tap', () => {
-  const p = playerPage();
+  const p = playerPage({ cfg: { smartSongMode: false } });
   const a = p.window.__aay;
   p.flush();
   p.video.paused = false;
@@ -2956,7 +2956,7 @@ test('the picture is dropped only for a playing, unseen video after a real tap',
 });
 
 test('the browser\'s own pause while hiding the picture is answered once, a user pause never', () => {
-  const p = playerPage();
+  const p = playerPage({ cfg: { smartSongMode: false } });
   const a = p.window.__aay;
   p.flush();
   p.navigator.userActivation = { isActive: true };
@@ -2984,6 +2984,7 @@ test('the browser\'s own pause while hiding the picture is answered once, a user
 
 function hiding(p) {
   const a = p.window.__aay;
+  a.config({ smartSongMode: false }); // legacy decoder-stop behavior, without Smart Song's continuity guarantee
   p.flush();
   a.audioMode(false, true); // sound in the background, as after the screen went off
   a.setBg(true);
@@ -3264,7 +3265,7 @@ test('YouTube believing in a pause in the background is put right, without a loo
 });
 
 test('a stream that just started is hidden only when the browser can stop its decoder', () => {
-  const p = playerPage();
+  const p = playerPage({ cfg: { smartSongMode: false } });
   const a = p.window.__aay;
   p.flush();
   a.setBg(true);
@@ -3480,7 +3481,7 @@ test('the page meter names what works on a hidden page and stays out of the way 
 });
 
 test('a video the browser goes on decoding is not hidden a second time', () => {
-  const p = playerPage({ quality: true });
+  const p = playerPage({ quality: true, cfg: { smartSongMode: false } });
   const a = p.window.__aay;
   p.flush();
   a.setBg(true); a.audioMode(false, true);
@@ -3792,16 +3793,16 @@ test('Smart Song Mode: with the screen off it begins before the page is hidden f
   p.advance(200);
   assert.equal(cover.wait(), false, 'the browser is done with its pause');
   cover.end(); p.flush();
-  assert.equal(p.window.__aay.unseenReady(), 'ok', 'one try for each stream');
+  assert.match(p.window.__aay.unseenReady(), /^a gap would be heard/, 'one covered try for each stream');
   assert.equal(cover.starts, 2);
 });
 
-test('Smart Song Mode: a page that cannot do it is hidden as before', () => {
+test('Smart Song Mode: a page without a safe audio cover keeps its picture decoder', () => {
   for (const cover of [null, fakeCover('no copy')]) {
     const { p } = songPage({ cover });
     leave(p, true);
     p.advance(9000);
-    assert.equal(p.window.__aay.unseenReady(), 'ok');
+    assert.match(p.window.__aay.unseenReady(), /^a gap would be heard/);
   }
 });
 
@@ -4221,7 +4222,7 @@ test('behind another app the page is hidden from the browser only while a copy o
   assert.equal(ready(), 'ok');
   cover.end(); p.flush();
   assert.match(ready(), /^a gap would be heard/, 'one try for each stream');
-  assert.equal(p.window.__aay.unseenReady(), 'ok', 'with the screen off it is worth the gap');
+  assert.match(p.window.__aay.unseenReady(), /^a gap would be heard/, 'screen off also preserves continuity');
   for (const why of ['no copy', 'little loaded']) {
     const no = away({ cover: fakeCover(why) }); no.p.advance(30000);
     assert.match(no.p.window.__aay.unseenReady(true), /^a gap would be heard/, why);
@@ -4363,4 +4364,76 @@ test('the page says whether its video is to be seen, for the still picture in th
   assert.equal(seen[1], 0);
   p.video.paused = true;
   assert.equal(p.window.__aay.shows()[1], 1);
+});
+
+
+test('Smart Song Mode: if the audio cover ends between readiness and the hide tap, never hide', () => {
+  const { p, cover } = songPage();
+  leave(p, true); p.player.setCurrentQuality('tiny'); cover.end(); p.flush(); p.advance(9000);
+  assert.equal(p.window.__aay.unseenReady(), 'covering');
+  cover.at = 30; assert.equal(p.window.__aay.unseenReady(), 'ok');
+  cover.end(); p.flush();
+  p.navigator.userActivation = { isActive: true };
+  assert.equal(p.window.__aay.unseenGo(), 'sound not covered');
+});
+
+test('Smart Song Mode: return shows a quality guard before the audio copy is ready', () => {
+  const cover = fakeCover();
+  const looks = [];
+  cover.showSharpLook = (player, look, same) => { looks.push({player, look, same}); };
+  cover.endSharpLook = () => {};
+  const { p } = songPage({ cover });
+  leave(p); p.player.setCurrentQuality('tiny'); p.video.videoHeight = 144; p.video.videoWidth = 256; cover.end(); p.flush();
+  cover.why = 'little loaded';
+  comeBack(p);
+  assert.ok(looks.length > 0, 'display protection must not wait for buffered audio');
+  assert.equal(looks.at(-1).look.minHeight, 720);
+  assert.equal(looks.at(-1).look.ready(), false);
+  assert.deepEqual(p.qualityCalls.at(-1), TINY, 'keep playing sound without forcing an uncovered reload');
+  leave(p);
+  assert.equal(looks.at(-1).same(), false, 'hide again cancels the visual guard');
+});
+
+test('PiP surface pause recovers in the fast window without changing position', () => {
+  for (const entry of ['leaving', 'pip']) {
+    const p = playerPage({ quality: true });
+    p.flush();
+    p.video.currentTime = 41;
+    if (entry === 'leaving') p.window.__aay.leaving();
+    else p.window.__aay.pip(true);
+    p.video.paused = true; p.video.trigger('pause');
+    p.advance(300); p.flush();
+    assert.equal(p.video.paused, false, entry);
+    assert.equal(p.video.currentTime, 41);
+  }
+});
+
+test('PiP fast recovery never overrides explicit pause or competing audio', () => {
+  for (const stop of ['pause', 'focus']) {
+    const other = { active: false };
+    const p = playerPage({ otherMedia: other });
+    p.flush(); p.window.__aay.leaving(); p.window.__aay.pip(true);
+    p.video.paused = true; p.video.trigger('pause');
+    if (stop === 'pause') p.window.__aay.cmd('pause'); else other.active = true;
+    p.advance(900); p.flush();
+    assert.equal(p.video.paused, true, stop);
+  }
+});
+
+test('Smart Song restoration continues beyond an intermediate 360p tier and checks actual decoded dimensions', () => {
+  const cover = fakeCover(), looks = [];
+  cover.showSharpLook = (player, look) => looks.push(look);
+  cover.endSharpLook = () => {};
+  const { p } = songPage({ cover, cfg: { preferredQuality: 'hd720' } });
+  leave(p); p.player.setCurrentQuality('tiny'); p.video.videoHeight = 144; p.video.videoWidth = 256;
+  cover.end(); p.flush(); comeBack(p);
+  p.player.setCurrentQuality('medium'); p.video.videoHeight = 360; p.video.videoWidth = 640;
+  cover.end(); p.flush(); p.window.__aay.applyQuality();
+  assert.ok(looks.length > 0);
+  assert.equal(looks.at(-1).ready(), false);
+  p.player.setCurrentQuality('hd720');
+  p.window.__aay.applyQuality();
+  assert.equal(looks.at(-1).minHeight, 720);
+  p.video.videoHeight = 720; p.video.videoWidth = 1280;
+  assert.equal(looks.at(-1).ready(), true);
 });

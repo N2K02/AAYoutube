@@ -580,19 +580,20 @@
   A.unseenUseless = function () { useless = qualityVideoId(); };
 
   // These answer 'ok' or, in a few words for the log, why not.
-  // [someoneHears]: the screen is on, for another app. Then the sound must be covered, or nothing is hidden.
+  // [someoneHears]: the screen is on, for another app. Smart Song also requires cover with the screen off.
   A.unseenReady = function (someoneHears) {
+    var mustCover = !!someoneHears || songModeOn();
     var v = getVideo();
-    var no = !A.isBg || !unseen ? 'seen' : !hiding.on && songPending(v, someoneHears) ? 'song mode comes first' : !v ? 'no video' : v.ended ? 'ended' :
+    var no = !A.isBg || !unseen ? 'seen' : !hiding.on && songPending(v, mustCover) ? 'song mode comes first' : !v ? 'no video' : v.ended ? 'ended' :
       v.paused ? 'paused' : v.readyState < 3 ? 'loading' : isAd() ? 'ad' : streamJustStarted(v) ? 'just started' :
       useless && useless === qualityVideoId() ? 'decoded anyway' : '';
     if (no) return no;
-    if (someoneHears && !hiding.on) {
+    if (mustCover && !hiding.on) {
       var cover = window.__aayCover, not = !cover || !songModeOn() || song.fails >= 2 ? 'no copy' : hiding.src === v.currentSrc ? 'tried' : cover.ready(v);
       if (not) return 'a gap would be heard (' + not + ')';
     }
     if (hidingCovered(v)) return 'covering';
-    if (someoneHears && !coveredAt()) return 'a gap would be heard';
+    if (mustCover && !coveredAt()) return 'a gap would be heard';
     unseenTapUntil = Date.now() + 1000;
     return 'ok';
   };
@@ -612,10 +613,11 @@
     return hiding.on;
   }
   A.unseenGo = function () {
-    hiding.wentAt = Date.now();
     var v = getVideo();
     if (!A.isBg || !v || v.paused) return 'not playing';
     if (!(navigator.userActivation && navigator.userActivation.isActive)) return 'tap not counted';
+    if (songModeOn() && !coveredAt()) return 'sound not covered'; // the copy may have ended since unseenReady
+    hiding.wentAt = Date.now();
     unseenSince = Date.now();
     unseenPlayUntil = unseenQuietUntil = unseenSince + 2000;
     unseenFrom = { src: v.currentSrc, at: v.currentTime };
@@ -657,7 +659,22 @@
     return !!(phoneReturn && Date.now() < phoneReturn.until &&
       phoneReturn.id === qualityVideoId() && phoneReturn.video === getVideo() && !A.isBg);
   }
-  function fastLayoutRecovery() { return Date.now() < modeTransitUntil || phoneReturnActive(); }
+  var pipRecovery = null;
+  function pipRecoveryActive() {
+    return !!(pipRecovery && Date.now() < pipRecovery.until && pipRecovery.video === getVideo() &&
+      pipRecovery.id === qualityVideoId() && !PAUSED && !bgWatch.explicitPause && !bgWatch.held);
+  }
+  function armPipRecovery() {
+    var v = getVideo(), id = qualityVideoId();
+    if (BROWSE || !songModeOn() || !v || !id || v.ended || isAd() || PAUSED || bgWatch.explicitPause || bgWatch.held ||
+        Date.now() <= userPauseEligibleUntil || v.paused && !bgWatch.wanted) return;
+    var mine = pipRecovery = { video: v, id: id, until: Date.now() + 2500 };
+    A.transit(2500);
+    [150, 450, 900].forEach(function (ms) { later(function () {
+      if (pipRecovery === mine && pipRecoveryActive() && v.paused) backgroundWatchdog();
+    }, ms); });
+  }
+  function fastLayoutRecovery() { return Date.now() < modeTransitUntil || phoneReturnActive() || pipRecoveryActive(); }
   function startPhoneReturn() {
     var v = getVideo(), id = qualityVideoId();
     if (BROWSE || A.inPip || A.isCar || !A.backgroundAudioMode ||
@@ -3405,6 +3422,7 @@
   A.leaving = function () {
     if (BROWSE) return;
     clearTimeout(leaveTimer);
+    armPipRecovery();
     document.documentElement.classList.add('aay-leaving');
     leaveTimer = later(stayed, 2500); // or it was given up
   };
@@ -3733,6 +3751,7 @@
 
   A.pip = function (on) {
     if (A.inPip === !!on) return; // avoid redundant WebView/codec resize requests
+    if (on || A.inPip) armPipRecovery();
     A.inPip = !!on;
     smallLayout();
     stayed();
@@ -3818,20 +3837,29 @@
     return true;
   }
   function notLookedAt() { return pageHidden() && Date.now() >= song.lookUntil; }
-  /* In the car's music mode the picture may be called for at any moment, and should be there at once. So a copy of the
-   * sound already runs next to the player, unheard, and the video's own still picture is loaded: it is shown, sharp,
-   * until the new stream has its first picture. */
+  /* Prepare one sharp placeholder in every unseen mode. Only car music prewarms a second audio decoder. */
   function readyForLook() {
     var cover = window.__aayCover, id = qualityVideoId();
-    if (!cover || !cover.standby || !carSound() || !A.songModeActive || !id || !isSmall()) return;
-    cover.standby(getVideo, function () { return carSound() && A.songModeActive && isSmall() && !isAd(); });
+    if (!cover || !A.songModeActive || !id || !songWanted()) return;
+    if (cover.standby && carSound() && isSmall()) cover.standby(getVideo, function () { return carSound() && A.songModeActive && isSmall() && !isAd(); });
     if (song.imageId === id) return;
     song.imageId = id;
     song.image = null;
+    // One bounded, local still from the actual video, if a good frame is already available.
+    var v = getVideo();
+    if (v && v.readyState >= 2 && v.videoHeight > SONG_MOST_H && v.videoWidth && document.createElement) {
+      try {
+        var frame = document.createElement('canvas'), scale = Math.min(1, 1280 / Math.max(v.videoWidth, v.videoHeight));
+        frame.width = Math.round(v.videoWidth * scale); frame.height = Math.round(v.videoHeight * scale);
+        frame.getContext('2d', { alpha: false }).drawImage(v, 0, 0, frame.width, frame.height);
+        song.image = frame;
+      } catch (e) {}
+    }
+    if (song.image || typeof Image !== 'function') return;
     var names = ['hq720', 'hqdefault'];
     (function load() {
       var image = new Image(), name = names.shift();
-      image.onload = function () { if (song.imageId !== id) return; if (image.naturalWidth > 120) song.image = image; else if (names.length) load(); };
+      image.onload = function () { if (song.imageId !== id) return; if (image.naturalWidth > 256 && image.naturalHeight > 144) { song.image = image; applyPreferredQuality(); } else if (names.length) load(); };
       image.onerror = function () { if (song.imageId === id && names.length) load(); };
       image.src = 'https://i.ytimg.com/vi/' + id + '/' + name + '.jpg';
     })();
@@ -3850,7 +3878,7 @@
     if (!p || !id || notLookedAt() || songWanted()) return '';
     // The smallest was asked for last: that is what comes, whatever is still there.
     var asked = isSmall(), now = asked ? 0 : qualityHeight[qualityNow(p)] || 0, auto = savedQuality() === 'auto', made = song.made === id;
-    if (now > SONG_MOST_H) { if (made) song.made = ''; return ''; }
+    if (now > SONG_MOST_H && !made) return '';
     if (!now && !asked || auto && !made) return '';
     var want = desiredQuality();
     if (auto) {
@@ -3858,7 +3886,27 @@
       if (want === 'auto' || qualityHeight[usual] < qualityHeight[want]) want = usual;
     }
     want = availableQuality(p, want);
-    return qualityHeight[want] > (now || SONG_MOST_H) ? want : '';
+    var wantedHeight = qualityHeight[want] || 0;
+    if (made && now >= wantedHeight && wantedHeight > SONG_MOST_H) {
+      var v = getVideo();
+      if (v && v.readyState >= 2 && (v.videoHeight >= wantedHeight || v.videoWidth >= Math.ceil(wantedHeight * 16 / 9))) {
+        song.made = '';
+        song.image = null; song.imageId = ''; // next time capture this track at its new position
+        return '';
+      }
+      return want; // the player label may have changed before the first good frame
+    }
+    return wantedHeight > (now || SONG_MOST_H) ? want : '';
+  }
+  function sharpLookOptions(id, chosen) {
+    var preference = savedQuality(), target = qualityHeight[chosen] || 0;
+    return { key: id + ':' + chosen + ':' + preference, since: song.lookedAt, image: song.imageId === id ? song.image : null,
+      minHeight: target, ready: function () {
+        return !isSmall() && (qualityHeight[qualityNow(ytPlayer())] || 0) >= target;
+      }, same: function () {
+        return qualityVideoId() === id && !isAd() && !notLookedAt() && songModeOn() &&
+          savedQuality() === preference && (qualityHeight[availableQuality(ytPlayer(), desiredQuality())] || 0) >= target;
+      } };
   }
   function stopCover(why, stay) { if (window.__aayCover && window.__aayCover.busy) window.__aayCover.stop(why, stay); }
   // The page is often seen again a moment before the app says so.
@@ -3906,7 +3954,7 @@
       song.made = id;
       return true;
     }
-    if (!small && drawsFirst()) return true;
+    if (!small && !(cover.showSharpLook && qualityHeight[chosen] > SONG_MOST_H) && drawsFirst()) return true;
     var transitionStart = Date.now();
     var why = cover.start(getVideo, function () { applyPreferredQuality(true); }, function (how, heard) {
       var transitionMs = Date.now() - transitionStart;
@@ -3946,7 +3994,7 @@
       }, 3000);
       later(function () { applyPreferredQuality(); }, 300); // somebody may have looked meanwhile
     }, function () { return qualityVideoId() === id && !isAd(); }, null, small ? 0 : SONG_BACK_S,
-      small ? null : { since: song.lookedAt, image: (A.isCar || carSound()) && song.imageId === id ? song.image : null });
+      small ? null : sharpLookOptions(id, chosen));
     if (!why || why !== song.why) console.log('[aay] smart song mode ' + (small ? 'begins' : 'ends') + ': ' + (why || actual + ' to ' + chosen));
     song.why = why;
     return !why;
@@ -4195,7 +4243,16 @@
     // Preserve the already buffered stream while the renderer is detached. Only a video that was
     // asked nothing yet gets the limit of Auto, as it loads.
     var small = songWanted(), qualityId = qualityVideoId(), owed = pictureOwed(p, qualityId);
-    if (small) readyForLook();
+    var visual = window.__aayCover;
+    if (song.imageId && song.imageId !== qualityId) { song.image = null; song.imageId = ''; }
+    if (small) {
+      if (visual && visual.endSharpLook) visual.endSharpLook();
+      readyForLook();
+    }
+    if (owed && visual && visual.showSharpLook && qualityHeight[owed] > SONG_MOST_H) {
+      var look = sharpLookOptions(qualityId, owed);
+      visual.showSharpLook(getVideo, look, look.same);
+    }
     if (carSound() && !small && !owed && (savedQuality() !== 'auto' || qualityApply.last.indexOf(qualityVideoId() + ':') === 0)) return;
     var chosen = owed || availableQuality(p, desiredQuality());
     // Each video uses its highest available tier at or below the saved
@@ -4479,3 +4536,4 @@
   };
 
 })();
+

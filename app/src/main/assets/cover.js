@@ -451,20 +451,21 @@
    * long. Once the player's new picture is where the sound is, this one fades away. Drawn on a canvas: another video in
    * the page would be taken for the player's by YouTube and by aay.js. */
   var SOFT_MS = 400, STILL_MS = 10000, LATE_S = 0.35, THERE_S = 0.15, IMAGE_MS = 6000, SLOW_MS = 1500, LEAST_FPS = 8;
-  function Picture(player, film, image, clock, same, reloaded) {
+  function Picture(player, film, image, clock, same, reloaded, minHeight) {
     var units = film ? film.playable() : [];
     this.player = player;
     this.image = image;
     this.clock = clock;
     this.same = same;
     this.reloaded = reloaded; // the player has the new stream
+    this.minHeight = minHeight || 0; // Smart Song return: never show the intentionally small stream
     this.canvas = document.createElement('canvas');
     if (units.length) this.units = units;
   }
   /** A second video to decode would delay the page's own while a window opens: only when it is needed soon. */
   Picture.prototype.prepare = function () {
     var p = this, units = this.units;
-    if (!units || this.image) return;
+    if (!units || this.image || this.minHeight) return;
     this.units = null;
     var copy = document.createElement('video');
     copy.muted = true;
@@ -503,7 +504,42 @@
     this.styled = this.styled || {};
     for (var name in style) if (this.styled[name] !== style[name]) k.style.setProperty(name, this.styled[name] = style[name], 'important');
   };
+  // Independent of audio handover: a stream can be audible before it has a decoded good picture.
+  Picture.prototype.highReady = function () {
+    var v = this.player(), h = this.minHeight;
+    return !!(v && (!this.qualityReady || this.qualityReady()) && !v.seeking && v.readyState >= (v.paused ? 2 : 3) &&
+      (v.videoHeight >= h || v.videoWidth >= Math.ceil(h * 16 / 9)));
+  };
+  Picture.prototype.paintSharp = function (i) {
+    if (!i || this.paintedImage === i) return;
+    var width = i.naturalWidth || i.width, originalHeight = i.naturalHeight || i.height;
+    if (!(width > 256 && originalHeight > 144)) return;
+    var height = i.tagName === 'CANVAS' ? originalHeight : Math.min(originalHeight, Math.round(width * 9 / 16));
+    if (this.paint(i, width, height, (originalHeight - height) >> 1)) this.paintedImage = i;
+  };
+  Picture.prototype.showSharp = function () {
+    var p = this, near = 0, ticks = 0;
+    if (this.shown) return;
+    this.canvas.width = 960; this.canvas.height = 540;
+    this.canvas.className = 'aay-still';
+    guarded(function () { p.paintSharp(p.image); });
+    guarded(function () { p.place(); });
+    calmly(true);
+    this.shown = Date.now();
+    this.timer = setInterval(function () {
+      if (!p.same()) return p.end();
+      guarded(function () { p.paintSharp(p.image); if (++ticks % 4 === 0) p.place(); });
+      if (p.highReady()) {
+        if (++near >= 2) p.leave();
+      } else {
+        near = 0;
+        // Never fade toward a small frame if the network drops during the reveal.
+        if (p.fades) p.resetFade();
+      }
+    }, 100);
+  };
   Picture.prototype.show = function () {
+    if (this.minHeight) return this.showSharp();
     var p = this, i = this.image, near = 0, looks = 0, drawn = 0;
     if (this.shown) return;
     if (i) {
@@ -545,24 +581,32 @@
   };
   /** The player has the word again. Its picture may still be a moment away. */
   Picture.prototype.leave = function () {
-    if (this.leaving) return;
+    if (this.leaving || this.minHeight && !this.highReady()) return;
     this.leaving = Date.now();
     if (!this.shown || !this.same()) return this.end();
     this.fade();
   };
+  Picture.prototype.resetFade = function () {
+    clearTimeout(this.fadeTimer);
+    this.fades = false; this.leaving = 0;
+    this.canvas.style.setProperty('transition', 'none', 'important');
+    this.canvas.style.setProperty('opacity', '1', 'important');
+  };
   Picture.prototype.fade = function () {
     var p = this, v = this.player();
-    if (this.fades || v && (v.readyState < 2 || v.seeking) && Date.now() - this.leaving < STILL_MS) return;
+    if (this.fades || this.minHeight && !this.highReady() || v && (v.readyState < 2 || v.seeking) && Date.now() - this.leaving < STILL_MS) return;
     this.fades = true;
     log('the new picture shows ' + ((Date.now() - (this.since || this.shown)) / 1000).toFixed(1) + ' s after it was called for');
     this.canvas.style.setProperty('transition', 'opacity ' + SOFT_MS + 'ms linear', 'important');
     this.canvas.style.setProperty('opacity', '0', 'important');
-    setTimeout(function () { p.end(); }, SOFT_MS + 50);
+    this.fadeTimer = setTimeout(function () { if (p.minHeight && !p.highReady()) p.resetFade(); else p.end(); }, SOFT_MS + 50);
   };
   Picture.prototype.end = function () {
     if (this.shown) log('the picture in front stayed for ' + ((Date.now() - this.shown) / 1000).toFixed(1) + ' s' + (this.moves ? ' and moved' : ''));
     this.shown = 0;
     clearInterval(this.timer);
+    clearTimeout(this.fadeTimer);
+    if (sharpLook === this) sharpLook = null;
     var k = this.canvas, copy = this.copy;
     this.copy = this.image = this.units = null;
     if (k.parentNode) k.parentNode.removeChild(k);
@@ -573,6 +617,24 @@
 
   var READY_MS = 9000, NEED_S = 18, LONGEST_MS = 25000;
   var c = null; // the change that is going on
+  var sharpLook = null;
+  function endSharpLook() { if (sharpLook) sharpLook.end(); }
+  function showSharpLook(player, seen, same) {
+    if (!seen || !seen.minHeight || !player() || !same()) return;
+    if (sharpLook && sharpLook.key === seen.key && sharpLook.minHeight === seen.minHeight) {
+      if (seen.image) sharpLook.image = seen.image;
+      sharpLook.same = same; sharpLook.qualityReady = seen.ready;
+      return;
+    }
+    endSharpLook();
+    var picture = new Picture(player, null, seen.image, function () { return player().currentTime; }, same, function () { return true; }, seen.minHeight);
+    picture.key = seen.key;
+    picture.qualityReady = seen.ready;
+    picture.since = seen.since;
+    if (picture.highReady()) return;
+    sharpLook = picture;
+    guarded(function () { picture.show(); });
+  }
 
   function ahead(v, buffered) {
     for (var i = 0; i < buffered.length; i++)
@@ -595,7 +657,7 @@
   /** No loading sign while the player loads behind the picture, and while it finds its place after that. */
   function calmly(on) {
     var list = document.documentElement.classList;
-    if (on) list.add('aay-changing'); else if (!c || !c.picture) list.remove('aay-changing');
+    if (on) list.add('aay-changing'); else if ((!c || !c.picture) && !sharpLook) list.remove('aay-changing');
   }
 
   /* ---------- ready ahead of time ----------
@@ -801,7 +863,10 @@
      *  [same] says whether it is still the same video. Where the stream stays and something else interrupts the
      *  player, [wait] is true until that is over. [seen]: somebody looks, so the picture is carried over too:
      *  { since: when they began to, image: a sharp picture to show meanwhile, or null }. */
+    showSharpLook: showSharpLook,
+    endSharpLook: endSharpLook,
     start: function (player, change, done, same, wait, need, seen) {
+      if (seen && seen.minHeight) guarded(function () { showSharpLook(player, seen, seen.same || same || function () { return true; }); });
       var v = player(), why = this.ready(v, need);
       if (why) return why;
       var tape = tapeOf(v), had = spare && spare.met && spare.v === v && spare.src === v.currentSrc && !spare.audio.paused ? spare : null;
@@ -810,7 +875,7 @@
       c = { player: player, first: v, change: change, done: done || function () {}, same: same || function () { return true; }, wait: wait, audio: audio, phase: 'loading',
         began: performance.now(), since: performance.now(), speed: rate.get.call(v), lined: !!had };
       var mine = c;
-      if (seen) guarded(function () {
+      if (seen && !seen.minHeight) guarded(function () {
         mine.picture = new Picture(player, films.get(v.currentSrc), seen.image, function () { return audio.currentTime; }, mine.same, function () { return mine.reloaded; });
         mine.picture.since = seen.since;
         if (seen.image) mine.picture.show();
@@ -859,3 +924,4 @@
     Splitter: Splitter, Tape: Tape, Meeting: Meeting
   };
 })();
+

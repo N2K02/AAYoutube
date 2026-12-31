@@ -214,7 +214,7 @@ async function change(p, { gone = 900, late = 0, paused = false, looks = false, 
     p.video.src = p.video.currentSrc = 'blob:new';
     p.emit('loadstart', p.video);
     seen.back = p.clock.t + gone; seen.at = at - late;
-  }, (how, heard) => { seen.how = how; seen.heard = heard; }, p.same, null, 0, looks && { since: 0, image: looks.image || null });
+  }, (how, heard) => { seen.how = how; seen.heard = heard; }, p.same, null, 0, looks && { since: 0, image: looks.image || null, minHeight: looks.minHeight || 0 });
   assert.equal(why, '');
   seen.step = () => {
     if (seen.back && p.clock.t >= seen.back) { seen.back = 0; p.video.currentTime = seen.at; p.video.readyState = 4; }
@@ -646,4 +646,56 @@ test('a device too slow for a second small video keeps the last picture and drop
   await p.advance(9000, seen.step);
   assert.equal(seen.how, 'done');
   assert.equal(p.box.children.length, 1);
+});
+
+
+// Smart Song return: decoded HD, not merely a ready low-resolution stream, must gate reveal.
+test('song return never reveals the 144p picture even after audio is handed back', async () => {
+  const p = page();
+  const { fed } = await waiting(p);
+  p.film(fed.source, 60);
+  const sharp = { tagName: 'IMG', naturalWidth: 1280, naturalHeight: 720 };
+  const seen = await change(p, { fed: true, looks: { image: sharp, minHeight: 720 }, gone: 700 });
+  await p.advance(9000, seen.step);
+  assert.equal(seen.how, 'done', 'the audio handover must not wait for HD');
+  const still = p.box.children[1];
+  assert.ok(still && still.style.set.opacity !== '0', 'the sharp placeholder remains until HD is actually decoded');
+  assert.equal(still.height, 720, 'never draw the 144p copy');
+  p.video.videoWidth = 1280;
+  p.video.videoHeight = 720;
+  await p.advance(1500, seen.step);
+  assert.equal(p.box.children.length, 1, 'now reveal HD');
+  evenly(seen);
+});
+
+test('slow song return keeps sharp image instead of low resolution film after timeout', async () => {
+  const p = page();
+  const { fed } = await waiting(p);
+  p.film(fed.source, 60);
+  const seen = await change(p, { fed: true, looks: { image: { tagName: 'IMG', naturalWidth: 1280, naturalHeight: 720 }, minHeight: 720 }, gone: 9000 });
+  await p.advance(8000, seen.step);
+  assert.equal(p.drawn.filter(d => d[1] === 'copy').length, 0, 'do not switch back to 144p while HD is loading');
+  const still = p.box.children[1];
+  assert.ok(still && still.height === 720);
+});
+
+test('sharp guard survives an interrupted reveal and disappears on track change', async () => {
+  const p = page();
+  let same = true, ready = false;
+  const look = { key: 'one:720', image: { tagName: 'IMG', naturalWidth: 1280, naturalHeight: 720 },
+    minHeight: 720, ready: () => ready };
+  p.cover.showSharpLook(() => p.video, look, () => same);
+  assert.equal(p.box.children.length, 2, 'guard immediately, without audio cache');
+  ready = true;
+  await p.advance(300);
+  assert.notEqual(p.box.children[1].style.set.opacity, '0', 'a reported HD tier alone is insufficient');
+  p.video.videoHeight = 720; p.video.videoWidth = 1280;
+  await p.advance(250);
+  assert.equal(p.box.children[1].style.set.opacity, '0');
+  p.video.videoHeight = 144; p.video.videoWidth = 256;
+  await p.advance(100);
+  assert.equal(p.box.children[1].style.set.opacity, '1', 'a drop during the fade restores the sharp frame');
+  same = false;
+  await p.advance(100);
+  assert.deepEqual([p.box.children.length, p.classes.size], [1, 0]);
 });
