@@ -1574,6 +1574,18 @@
       'object-fit:' + fit + '!important}';
   }
   var CSS_VFIT = vfitCss('aay-vfill', 'cover') + vfitCss('aay-vstretch', 'fill');
+  // Mobile search history and suggestions sometimes inherit Chromium's blue
+  // visited/unvisited link colour instead of YouTube's foreground. Scope to
+  // the search box and its suggestion rows; don't recolour video descriptions
+  // or links elsewhere. Follow the page's own text colour in light mode.
+  var SEARCH_TEXT = ':is(ytm-searchbox,ytm-search-box,ytm-searchbox-renderer,ytm-search-box-renderer,' +
+    'ytm-searchbox-suggestions,ytm-search-suggestions,ytm-search-suggestion,ytm-search-suggestion-renderer,' +
+    'ytm-searchbox-suggestion,ytm-searchbox-suggestion-renderer,#search-suggestions,.search-suggestions,' +
+    '.searchbox-suggestions,.searchbox-dropdown,.searchbox-suggestion,.search-suggest,.search-suggest-item)';
+  var SEARCH_CONTENT = ' :is(a,button,span,div,yt-formatted-string,ytm-formatted-string,input)';
+  var SEARCH_LIGHT_TEXT = 'var(--yt-spec-text-primary,var(--yt-primary-text-color,CanvasText))';
+  var CSS_SEARCH_TEXT = SEARCH_TEXT + ',' + SEARCH_TEXT + SEARCH_CONTENT + '{color:' + SEARCH_LIGHT_TEXT + '!important;}' +
+    'html[dark]:not([dark="false"]) ' + SEARCH_TEXT + ',html[dark]:not([dark="false"]) ' + SEARCH_TEXT + SEARCH_CONTENT + '{color:#fff!important;}';
   function applyVideoFit() {
     var root = document.documentElement;
     if (!root) return;
@@ -1581,7 +1593,7 @@
     root.classList.toggle('aay-vstretch', CFG.videoFit === 'stretch');
   }
   function applyCss() {
-    var css = CSS_PIP + CSS_CAR + CSS_CAR_GUARD + CSS_UNMUTE + CSS_VFIT + CSS_EFFECTS + CSS_UNSEEN +
+    var css = CSS_PIP + CSS_CAR + CSS_CAR_GUARD + CSS_UNMUTE + CSS_VFIT + CSS_EFFECTS + CSS_UNSEEN + CSS_SEARCH_TEXT +
       // CSS geometry, not data: SVG URLs (which may be blocked by the page's CSP).
       'html.aay-center-transport .aay-center-relative {position:relative!important;}' +
       'html.aay-center-transport .aay-center-control > * {visibility:hidden!important;}' +

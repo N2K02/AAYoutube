@@ -4533,3 +4533,16 @@ test('Smart Song: phone standby audio is bounded, screen-off does not prewarm, a
   p.window.__aay.cmd('pause');
   assert.equal(cares.at(-1)(), false, 'explicit pause ends standby');
 });
+
+
+test('search suggestions and history links use the readable page colour, white in dark theme, without affecting all links', () => {
+  for (const browse of [false,true]) {
+    const css = playerPage({browse}).styleElements.map(x => x.textContent || '').join('');
+    assert.match(css, /:is\(ytm-searchbox,ytm-search-box,/);
+    assert.ok(css.includes('ytm-search-suggestion-renderer'));
+    assert.ok(css.includes('.searchbox-dropdown'));
+    assert.ok(css.includes(' :is(a,button,span,div,yt-formatted-string,ytm-formatted-string,input){color:var(--yt-spec-text-primary,var(--yt-primary-text-color,CanvasText))!important;}'));
+    assert.match(css, /html\[dark\]:not\(\[dark="false"\]\) :is\(ytm-searchbox[^{}]*:is\(a,button[^{}]*\{color:#fff!important;\}/);
+    assert.doesNotMatch(css, /(?:^|})a(?:\s*|:link|:visited)\{color:#fff!important;/);
+  }
+});
