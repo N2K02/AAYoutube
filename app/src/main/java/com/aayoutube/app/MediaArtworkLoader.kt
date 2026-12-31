@@ -4,11 +4,12 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Handler
 import android.os.Looper
-import java.io.ByteArrayOutputStream
-import java.net.HttpURLConnection
+import dev.n2k02.networkcore.ArneHttp
+import dev.n2k02.networkcore.ArneHttpDiagnostics
 import java.net.URI
-import java.net.URL
-import java.util.concurrent.Executors
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /** Bounded, asynchronous MediaCompat artwork loader owned by PlaybackService. */
 internal class MediaArtworkLoader(
@@ -17,44 +18,36 @@ internal class MediaArtworkLoader(
     private val onChanged: () -> Unit,
 ) {
     private val main = Handler(Looper.getMainLooper())
-    private val worker = Executors.newSingleThreadExecutor { task ->
-        Thread(task, "aay-artwork").apply { isDaemon = true }
-    }
+    private val worker = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
+        ArrayBlockingQueue(1), { task -> Thread(task, "aay-artwork").apply { isDaemon = true } },
+        ThreadPoolExecutor.DiscardOldestPolicy())
+    private val http = ArneHttp()
+    private var active: ArneHttp.Cancellation? = null
     private var selected = ""
     private var bitmap: Bitmap? = null
-    private var generation = 0
-    private var closed = false
+    @Volatile private var generation = 0
+    @Volatile private var closed = false
 
     fun request(url: String) {
         if (closed || selected == url) return
         selected = url
         bitmap = null
         val version = ++generation
-        if (url.isBlank()) return
+        active?.cancelAsync()
+        active = null
+        val request = arneRequest(url) ?: return
+        val cancel = ArneHttp.Cancellation()
+        active = cancel
         worker.execute {
             val decoded = runCatching {
-                val conn = URL(url).openConnection() as HttpURLConnection
-                conn.connectTimeout = 4_000
-                conn.readTimeout = 4_000
-                try {
-                    if (conn.responseCode !in 200..299) return@runCatching null
-                    val output = ByteArrayOutputStream()
-                    conn.inputStream.use { input ->
-                        val chunk = ByteArray(8_192)
-                        while (output.size() <= 768_000) {
-                            val length = input.read(chunk)
-                            if (length <= 0) break
-                            output.write(chunk, 0, length)
-                        }
-                    }
-                    if (output.size() > 768_000) null else {
-                        val bytes = output.toByteArray()
-                        val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                        if (width > 0) BitmapFactory.decodeByteArray(bytes, 0, bytes.size, size)
-                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size,
-                            BitmapFactory.Options().apply { inSampleSize = sampleFor(size.outWidth, width) })
-                    }
-                } finally { conn.disconnect() }
+                val result = http.execute(request, cancel,
+                    { !closed && generation == version }, ArneHttpDiagnostics.sink())
+                if (!result.successful() || closed || generation != version) return@runCatching null
+                val bytes = result.body()
+                val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                if (width > 0) BitmapFactory.decodeByteArray(bytes, 0, bytes.size, size)
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size,
+                    BitmapFactory.Options().apply { inSampleSize = sampleFor(size.outWidth, width) })
             }.getOrNull()
             main.post {
                 if (!closed && generation == version && selected == url && decoded != null) {
@@ -71,11 +64,22 @@ internal class MediaArtworkLoader(
         generation++
         selected = ""
         bitmap = null
+        active?.cancelAsync()
+        active = null
         worker.shutdownNow()
     }
 
     companion object {
         private val trusted = listOf("ytimg.com", "ggpht.com", "googleusercontent.com")
+        private val arneHosts = ArneHttp.Hosts(emptyList(), trusted)
+        private val arneLimits = ArneHttp.Limits(0, 768_000, 0, 4_000, 4_000, 8_000, 3)
+
+        /** Requests are validated again on every redirect by shared ARNE. */
+        internal fun arneRequest(url: String): ArneHttp.Request? =
+            allowedUrl(url).takeIf { it.isNotBlank() }?.let {
+                ArneHttp.Request.get(it, arneHosts, ArneHttp.Operation.ARTWORK,
+                    emptyMap(), arneLimits)
+            }
         fun sampleFor(pictureWidth: Int, wanted: Int): Int {
             if (wanted <= 0) return 2
             var sample = 1
@@ -95,7 +99,7 @@ internal class MediaArtworkLoader(
         fun allowedUrl(input: String): String = try {
             val uri = URI(input)
             val host = uri.host?.lowercase().orEmpty()
-            if (uri.scheme == "https" && uri.userInfo == null && uri.port in listOf(-1, 443) &&
+            if (input.length <= 8192 && uri.scheme == "https" && uri.userInfo == null && uri.port in listOf(-1, 443) && uri.rawFragment == null &&
                 trusted.any { host == it || host.endsWith(".$it") }) input else ""
         } catch (_: Exception) { "" }
     }
