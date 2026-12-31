@@ -35,10 +35,24 @@ jobs:
                   versions.append(match.group(1))
           if not versions:
               raise SystemExit("::error::Missing pinned dev.n2k02:updater dependency")
+          verified = "0.1.0-exp-15094e780544"
+          def allowed(version):
+              return version == verified or (
+                  re.fullmatch(r"\d+(?:\.\d+){2,}", version) is not None
+                  and tuple(map(int, version.split("."))) >= (0, 1, 19)
+              )
+
+          assert allowed("0.1.19") and allowed("0.2.0") and allowed(verified)
+          for bad in ("0.1.18", "0.1.0", "0.1.0-exp-15094e780545", "0.1.+", "latest.release", ""):
+              assert not allowed(bad)
           for version in versions:
-              if not re.fullmatch(r"\d+(?:\.\d+){2,}", version):
-                  raise SystemExit(f"::error::Updater version '{version}' must be a pinned numeric release")
-              if tuple(map(int, version.split("."))) < (0, 1, 19):
-                  raise SystemExit(f"::error::Outdated n2k02updater {version}: minimum is 0.1.19")
-          print("Updater dependency passes minimum 0.1.19, with Android build gate wired.")
+              if not allowed(version):
+                  raise SystemExit(f"::error::Updater version '{version}' must be pinned >=0.1.19 or the exact approved experiment")
+              if version == verified:
+                  required = ("f3377ae899420df89815a68bd5febd8afcdb9c44ee3825d44e728d3f9254cbb1", "0.1.0-exp-306c8ac99a78", "5602c689cbf88cfffab153274d7d4db8236122c77d8dc05c938eb7be9691d381",
+                              'dependsOn(verifyUpdaterArtifact, verifyNetworkCoreArtifact)',
+                              'requested.version == networkCoreVersion')
+                  if not all(marker in source for marker in required):
+                      raise SystemExit("::error::Verified experiment requires exact updater and NetworkCore digest/resolution gates")
+          print("Updater dependency passes stable minimum or exact verified immutable experiment, with Android build gates wired.")
           PY
