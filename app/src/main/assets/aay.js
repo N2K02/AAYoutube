@@ -1596,7 +1596,8 @@
   // search view closes or reuses a row in a different theme.
   var SEARCH_FIELD = 'input[type="search"],input[name="search_query"],input[placeholder*="Search YouTube" i],' +
     'input[aria-label*="Search YouTube" i],[role="searchbox"]';
-  var searchPainted = new Map();
+  var searchPainted = new Map(), searchScopes = new Set();
+  var searchOpen = false, searchProbeUntil = 0, searchFramePending = false;
   function onScreen(el) {
     if (!el || !el.getBoundingClientRect) return false;
     var b = el.getBoundingClientRect(), st = getComputedStyle(el);
@@ -1623,7 +1624,10 @@
     if (A.isBg || A.audioOnly || A.inPip) return;
     var fields = Array.from(document.querySelectorAll(SEARCH_FIELD));
     var field = fields.find(onScreen), painted = new Map();
+    searchOpen = !!field;
+    searchScopes.clear();
     if (field) {
+      searchScopes.add(field.parentElement || field);
       var actions = Array.from(document.querySelectorAll('a,button,[role="button"],yt-formatted-string,span')).slice(0, 500);
       var rows = new Set(), windowWidth = window.innerWidth || innerWidth || 0;
       actions.forEach(function (remove) {
@@ -1640,6 +1644,7 @@
         }
       });
       rows.forEach(function (row) {
+        searchScopes.add(row.parentElement || row);
         var colour = searchRowColor(row);
         [row].concat(Array.from(row.querySelectorAll('a,button,span,div,yt-formatted-string,ytm-formatted-string'))).forEach(function (node) {
           if (!node.style || !node.style.setProperty || !node.style.getPropertyValue) return;
@@ -1656,10 +1661,41 @@
       if (!painted.has(node)) { restoreSearchPaint(node, old); searchPainted.delete(node); }
     });
   }
-  var searchRepairTimer = 0;
-  function scheduleSearchRepair() {
-    if (searchRepairTimer) return;
-    searchRepairTimer = later(function () { searchRepairTimer = 0; repairSearchContrast(); }, 250);
+  // A search tap can populate its field and history asynchronously. Repair at
+  // the next paint instead of waiting for the low-frequency visual watchdog,
+  // and handle arriving rows in the mutation microtask before they are painted.
+  // Keep the early probe bounded; afterward observe only the active search
+  // scopes, not ordinary playback/feed mutations.
+  function scheduleSearchRepair(event) {
+    if (A.isBg || A.audioOnly || A.inPip) return;
+    if (event) searchProbeUntil = Date.now() + 3500;
+    if (searchFramePending) return;
+    searchFramePending = true;
+    var run = function () {
+      searchFramePending = false;
+      try { repairSearchContrast(); } catch (e) {}
+    };
+    if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(run);
+    else later(run, 0);
+  }
+  function searchMutationRepair(records) {
+    if (A.isBg || A.audioOnly || A.inPip || !records || !records.length) return;
+    var probing = Date.now() < searchProbeUntil;
+    var related = searchOpen && records.some(function (record) {
+      var target = record.target;
+      if (!target) return false;
+      for (var scope of searchScopes) {
+        if (target === scope || (scope.contains && scope.contains(target)) ||
+            (target.contains && target.contains(scope))) return true;
+      }
+      return false;
+    });
+    // During initial opening the search field and the list may be siblings
+    // inserted at different times. The bounded probe covers those arrivals.
+    // Inline color changes do not generate childList records.
+    if (probing || related) {
+      try { repairSearchContrast(); } catch (e) {}
+    }
   }
   A.refreshSearchContrast = repairSearchContrast;
   // Close only a transient menu/sheet, through the page's own close control or
@@ -2888,6 +2924,7 @@
       if (hiddenTickTimer) { clearInterval(hiddenTickTimer); hiddenTickTimer = 0; }
       pageObserver.observe(document.documentElement, { childList: true, subtree: true });
       pageObserved = true;
+      if (searchOpen || searchPainted.size || Date.now() < searchProbeUntil) scheduleSearchRepair();
     }
   }
   A.pageObserved = function () { return pageObserved; };
@@ -2905,6 +2942,7 @@
   whenRoot(function () {
     pageObserver = new MutationObserver(function (records) {
       perf.mutations += records ? records.length : 1;
+      searchMutationRepair(records);
       schedTick();
     });
     pageObserver.observe(document.documentElement, { childList: true, subtree: true });

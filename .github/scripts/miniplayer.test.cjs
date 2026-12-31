@@ -23,6 +23,7 @@ function playerPage(options = {}) {
   const qualityStorage = new Map();
   const perfReports = [];
   const observers = [];
+  const frames = [];
   const localStorage = {
     getItem(key) { return qualityStorage.get(key) || null; },
     setItem(key, value) { qualityStorage.set(key, String(value)); },
@@ -146,6 +147,7 @@ function playerPage(options = {}) {
     },
     dispatchEvent(event) { if (event && event.type === 'resize') resizeEvents++; },
   };
+  if (options.searchFrames) window.requestAnimationFrame = fn => { frames.push(fn); return frames.length; };
   window.top = window;
   window.self = window;
   const location = {
@@ -164,7 +166,7 @@ function playerPage(options = {}) {
     history: { pushState() {}, replaceState() {} },
     Document: Doc, HTMLMediaElement: Media, MediaSession: class {}, Image: options.Image,
     MutationObserver: class {
-      constructor() { this.active = false; observers.push(this); }
+      constructor(fn) { this.active = false; this.fn = fn; observers.push(this); }
       observe(target) { this.active = true; this.target = target; }
       disconnect() { this.active = false; }
     },
@@ -188,6 +190,8 @@ function playerPage(options = {}) {
     domNodes: dom ? dom.nodes : null,
     MediaSource: FakeMediaSource,
     observers,
+    mutate(records) { for (const o of observers) if (o.active && o.target === document.documentElement) o.fn(records); },
+    runFrame() { for (const fn of frames.splice(0)) fn(); },
     window, navigator, video, seekBar, document, location, classNames, styleElements, stateReports, accountReports, lyricReports, requests, qualityCalls, selectedQualities, selectedSpeeds, qualityStorage, perfReports,
     runIntervals() { for (const fn of intervals) if (fn) fn(); },
     advance(ms) { clock.t += ms; },
@@ -4548,7 +4552,7 @@ test('search suggestions and history links use the readable page colour, white i
 });
 
 
-test('search history experiment with plain row elements repairs only its history text, restores old color when closed', () => {
+test('search history is repaired at the first paint or asynchronous insertion, scoped and restored when closed', () => {
   const style = () => { const values = new Map(); return {
     setProperty: (k,v,p='') => values.set(k,[v,p]), getPropertyValue: k => values.get(k)?.[0] || '',
     getPropertyPriority:k=>values.get(k)?.[1]||'', removeProperty:k=>values.delete(k)
@@ -4560,19 +4564,41 @@ test('search history experiment with plain row elements repairs only its history
   const unrelated = {textContent:'A link outside history',style:style(),getBoundingClientRect:()=>box(300,50)};
   const row = {style:style(),children:[query,remove],getBoundingClientRect:()=>box(320,40),querySelectorAll:()=>[query,remove]};
   query.parentElement=remove.parentElement=row; query.style.setProperty('color','#278fff');
-  let theme = 'rgb(32,32,32)', open=true;
-  const p=playerPage({computedStyle:el=>el===row?{backgroundColor:theme}:{}});
+  let theme = 'rgb(32,32,32)', open=false, rowsVisible=false, actionScans=0;
+  const p=playerPage({searchFrames:true,computedStyle:el=>el===row?{backgroundColor:theme}:{}});
   const old=p.document.querySelectorAll.bind(p.document);
-  p.document.querySelectorAll=selector=>selector.includes('input[type="search"]')?(open?[field]:[]):selector.startsWith('a,button,[role="button"]')?[remove,unrelated]:old(selector);
-  p.window.__aay.refreshSearchContrast();
-  assert.equal(query.style.getPropertyValue('color'),'#ffffff');
+  p.document.querySelectorAll=selector=>{
+    if(selector.includes('input[type="search"]')) return open?[field]:[];
+    if(selector.startsWith('a,button,[role="button"]')) {actionScans++;return rowsVisible?[remove,unrelated]:[];}
+    return old(selector);
+  };
+  p.emit('click',{target:{tagName:'BUTTON'}});
+  open=true;
+  p.runFrame(); // field appears before the first paint; rows not yet present
+  assert.equal(query.style.getPropertyValue('color'),'#278fff');
+  p.advance(1200); rowsVisible=true;
+  p.mutate([{target:row,addedNodes:[row]}]); // async history arrives; no watchdog/timer
+  assert.equal(query.style.getPropertyValue('color'),'#ffffff','history is repaired in its mutation callback, before a later timer');
   assert.equal(remove.style.getPropertyValue('color'),'#ffffff');
   assert.equal(unrelated.style.getPropertyValue('color'),'');
-  theme='rgb(250,250,250)';p.window.__aay.refreshSearchContrast();
+  p.advance(3501);
+  const scans=actionScans;
+  p.mutate([{target:unrelated,addedNodes:[unrelated]}]);
+  assert.equal(actionScans,scans,'unrelated page mutations do not scan history once the opening probe has expired');
+  theme='rgb(250,250,250)';p.mutate([{target:row,addedNodes:[]}]);
   assert.equal(query.style.getPropertyValue('color'),'#161616','white is not forced on a light row');
-  open=false;p.window.__aay.refreshSearchContrast();
+  open=false;p.emit('click',{target:{tagName:'BUTTON'}});p.runFrame();
   assert.equal(query.style.getPropertyValue('color'),'#278fff');
   assert.equal(remove.style.getPropertyValue('color'),'');
+  theme='rgb(32,32,32)';
+  p.emit('click',{target:{tagName:'BUTTON'}});
+  open=true; rowsVisible=true;
+  p.runFrame();
+  assert.equal(query.style.getPropertyValue('color'),'#ffffff','synchronously mounted history is already white at its first frame');
+  p.window.__aay.setBg(true,true);
+  const hiddenScans=actionScans;
+  p.mutate([{target:row,addedNodes:[row]}]);
+  assert.equal(actionScans,hiddenScans,'hidden page must not run visual repair');
 });
 
 test('YouTube transient menu closes through its own scrim before PiP, not a confirmation form', () => {
