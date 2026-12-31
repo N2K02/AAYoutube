@@ -1657,6 +1657,12 @@ object WebHost {
         w.loadUrl(home())
     }
 
+    fun dismissPageMenu(done: (Boolean) -> Unit) {
+        val w = web
+        if (w == null || !isSafePageUrl(w.url.orEmpty()) || sessionClearing) done(false)
+        else w.dismissTransientMenu(done)
+    }
+
     fun goBack(): Boolean {
         val w = web ?: return false
         if (w.canGoBack()) {

@@ -1581,11 +1581,123 @@
   var SEARCH_TEXT = ':is(ytm-searchbox,ytm-search-box,ytm-searchbox-renderer,ytm-search-box-renderer,' +
     'ytm-searchbox-suggestions,ytm-search-suggestions,ytm-search-suggestion,ytm-search-suggestion-renderer,' +
     'ytm-searchbox-suggestion,ytm-searchbox-suggestion-renderer,#search-suggestions,.search-suggestions,' +
-    '.searchbox-suggestions,.searchbox-dropdown,.searchbox-suggestion,.search-suggest,.search-suggest-item)';
+    '.searchbox-suggestions,.searchbox-dropdown,.searchbox-suggestion,.search-suggest,.search-suggest-item,' +
+    'ytm-search-history,ytm-search-history-renderer,ytm-search-history-item-renderer,.search-history,.search-history-item,' +
+    '[class*="search-suggest" i],[class*="search-history" i],.aay-search-history-row)';
   var SEARCH_CONTENT = ' :is(a,button,span,div,yt-formatted-string,ytm-formatted-string,input)';
   var SEARCH_LIGHT_TEXT = 'var(--yt-spec-text-primary,var(--yt-primary-text-color,CanvasText))';
   var CSS_SEARCH_TEXT = SEARCH_TEXT + ',' + SEARCH_TEXT + SEARCH_CONTENT + '{color:' + SEARCH_LIGHT_TEXT + '!important;}' +
     'html[dark]:not([dark="false"]) ' + SEARCH_TEXT + ',html[dark]:not([dark="false"]) ' + SEARCH_TEXT + SEARCH_CONTENT + '{color:#fff!important;}';
+
+  // Mobile layout experiments may use plain links/divs (no ytm-searchbox tag).
+  // Only while the YouTube search field is visible, identify actual history rows
+  // by their Remove action, geometry and sibling content. Never read/log search
+  // queries or recolour unrelated links. Restore the prior inline style when the
+  // search view closes or reuses a row in a different theme.
+  var SEARCH_FIELD = 'input[type="search"],input[name="search_query"],input[placeholder*="Search YouTube" i],' +
+    'input[aria-label*="Search YouTube" i],[role="searchbox"]';
+  var searchPainted = new Map();
+  function onScreen(el) {
+    if (!el || !el.getBoundingClientRect) return false;
+    var b = el.getBoundingClientRect(), st = getComputedStyle(el);
+    return b.width > 0 && b.height > 0 && st.display !== 'none' && st.visibility !== 'hidden';
+  }
+  function searchRowColor(el) {
+    // Use the nearest opaque surface, not the OS preference when YouTube
+    // has an explicit opposite theme.
+    for (var up = 0, n = el; n && up < 8; n = n.parentElement, up++) {
+      var rgb = /rgba?\(\s*(\d+(?:\.\d+)?)[, ]+\s*(\d+(?:\.\d+)?)[, ]+\s*(\d+(?:\.\d+)?)(?:[, /]+\s*([\d.]+))?\s*\)/.exec(getComputedStyle(n).backgroundColor || '');
+      if (rgb && (rgb[4] === undefined || Number(rgb[4]) >= 0.85)) {
+        var brightness = 0.2126 * Number(rgb[1]) + 0.7152 * Number(rgb[2]) + 0.0722 * Number(rgb[3]);
+        return brightness < 128 ? '#ffffff' : '#161616';
+      }
+    }
+    return 'var(--yt-spec-text-primary,var(--yt-primary-text-color,CanvasText))';
+  }
+  function restoreSearchPaint(el, old) {
+    if (!el || !el.style) return;
+    if (old.value) el.style.setProperty('color', old.value, old.priority);
+    else el.style.removeProperty('color');
+  }
+  function repairSearchContrast() {
+    if (A.isBg || A.audioOnly || A.inPip) return;
+    var fields = Array.from(document.querySelectorAll(SEARCH_FIELD));
+    var field = fields.find(onScreen), painted = new Map();
+    if (field) {
+      var actions = Array.from(document.querySelectorAll('a,button,[role="button"],yt-formatted-string,span')).slice(0, 500);
+      var rows = new Set(), windowWidth = window.innerWidth || innerWidth || 0;
+      actions.forEach(function (remove) {
+        // Match only the action caption, never the row's query text.
+        var label = (remove.getAttribute && remove.getAttribute('aria-label') || '').trim();
+        if (!/^remove$/i.test(label) && !/^remove$/i.test((remove.textContent || '').trim())) return;
+        if (!onScreen(remove)) return;
+        for (var row = remove.parentElement, i = 0; row && i < 4; row = row.parentElement, i++) {
+          if (!row.getBoundingClientRect || !row.querySelectorAll) break;
+          var b = row.getBoundingClientRect();
+          if (b.width < windowWidth * 0.55 || b.height < 16 || b.height > 120) continue;
+          if (row.children && row.children.length < 2 && row.querySelectorAll('a,button,[role="button"]').length < 2) continue;
+          rows.add(row); break;
+        }
+      });
+      rows.forEach(function (row) {
+        var colour = searchRowColor(row);
+        [row].concat(Array.from(row.querySelectorAll('a,button,span,div,yt-formatted-string,ytm-formatted-string'))).forEach(function (node) {
+          if (!node.style || !node.style.setProperty || !node.style.getPropertyValue) return;
+          painted.set(node, colour);
+          if (!searchPainted.has(node)) searchPainted.set(node, {
+            value: node.style.getPropertyValue('color'), priority: node.style.getPropertyPriority('color')
+          });
+          if (node.style.getPropertyValue('color') !== colour || node.style.getPropertyPriority('color') !== 'important')
+            node.style.setProperty('color', colour, 'important');
+        });
+      });
+    }
+    searchPainted.forEach(function (old, node) {
+      if (!painted.has(node)) { restoreSearchPaint(node, old); searchPainted.delete(node); }
+    });
+  }
+  var searchRepairTimer = 0;
+  function scheduleSearchRepair() {
+    if (searchRepairTimer) return;
+    searchRepairTimer = later(function () { searchRepairTimer = 0; repairSearchContrast(); }, 250);
+  }
+  A.refreshSearchContrast = repairSearchContrast;
+  // Close only a transient menu/sheet, through the page's own close control or
+  // scrim. Never delete a DOM dialog or blindly dismiss an account/consent form.
+  var TRANSIENT_MENU = 'ytm-menu-popup-renderer,ytm-bottom-sheet-renderer,ytm-bottom-sheet-layout,bottom-sheet-container,#bottom-sheet,.bottom-sheet-layout,.ytp-settings-menu';
+  var MENU_ITEM = 'ytm-menu-item,ytm-menu-service-item-renderer,ytm-sheet-item,ytm-list-item-renderer,yt-list-item,[role="menuitem"],button,[role="button"],a';
+  var MENU_CLOSE = 'button[aria-label="Close" i],button[aria-label="Dismiss" i],[role="button"][aria-label="Close" i],[aria-label="Close menu" i]';
+  var MENU_SCRIM = 'ytw-scrim,ytm-scrim,.bottom-sheet-scrim,.bottom-sheet-backdrop,.scrim,[class*="scrim" i]';
+  A.dismissTransientMenu = function () {
+    var sheets = Array.from(document.querySelectorAll(TRANSIENT_MENU)).filter(function (sheet) {
+      return onScreen(sheet) && sheet.querySelector && !!sheet.querySelector(MENU_ITEM) &&
+        !sheet.querySelector('input,textarea,[contenteditable],ytm-confirm-dialog-renderer,yt-confirm-dialog-renderer,[role="alertdialog"]');
+    });
+    for (var i = sheets.length - 1; i >= 0; i--) {
+      var sheet = sheets[i], close = Array.from(sheet.querySelectorAll(MENU_CLOSE)).find(onScreen);
+      if (close && close.click) { close.click(); console.log('[aay] transient menu dismissed with close'); return true; }
+      for (var parent = sheet, up = 0; parent && up < 3; parent = parent.parentElement, up++) {
+        if (!parent.querySelectorAll) continue;
+        var scrim = Array.from(parent.querySelectorAll(MENU_SCRIM)).find(function (el) {
+          return onScreen(el) && el !== sheet && !(el.contains && el.contains(sheet));
+        });
+        if (scrim && scrim.click) { scrim.click(); console.log('[aay] transient menu dismissed with scrim'); return true; }
+      }
+      // Fall back to an Escape event only if the actual menu reacts immediately.
+      // The native Back action can still run if the page does not handle it.
+      if (typeof KeyboardEvent === 'function' && document.dispatchEvent) {
+        document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',code:'Escape',bubbles:true,cancelable:true}));
+        if (!onScreen(sheet)) return true;
+      }
+    }
+    return false;
+  };
+  function closeMenuForTransition() {
+    try { A.dismissTransientMenu(); } catch (e) {}
+  }
+  ['focusin','input','click'].forEach(function (event) {
+    document.addEventListener(event, scheduleSearchRepair, true);
+  });
   function applyVideoFit() {
     var root = document.documentElement;
     if (!root) return;
@@ -2735,6 +2847,7 @@
       if (Date.now() - lastNonCriticalDomAt >= 8000 * workScale()) {
         lastNonCriticalDomAt = Date.now();
         dialogs();
+        repairSearchContrast();
         rydApply();
         openFirstResult();
         landPlaylist();
@@ -3481,6 +3594,7 @@
   var leaveTimer = 0;
   A.leaving = function () {
     if (BROWSE) return;
+    closeMenuForTransition();
     clearTimeout(leaveTimer);
     armPipRecovery();
     document.documentElement.classList.add('aay-leaving');
@@ -3704,16 +3818,27 @@
   // around a small picture). Tell it the size changed a few times while the window grows back,
   // and if the picture still does not fill the player, stretch it ourselves.
   var layoutRevision = 0;
+  // Native WebView resizes already emit their own events. A synthetic event is
+  // useful once for each changed target geometry; repeating it on identical
+  // dimensions can make YouTube relayout/pause hundreds of times.
+  var resizes = { revision: -1, width: 0, height: 0, player: null };
+  function resizeOnce(revision, p, full) {
+    var w = window.innerWidth || innerWidth, h = window.innerHeight || innerHeight;
+    if (resizes.revision === revision && resizes.width === w && resizes.height === h && resizes.player === p) return false;
+    resizes = { revision: revision, width: w, height: h, player: p };
+    try { if (p && p.setInternalSize) p.setInternalSize(); } catch (e) {}
+    if (full) try { if (p && p.setSize) p.setSize(); } catch (e) {}
+    window.dispatchEvent(new Event('resize'));
+    return true;
+  }
   function fixLayout() {
     var revision = ++layoutRevision;
     [150, 500, 1000, 2000].forEach(function (ms) {
       later(function () {
         // A later mini/PiP transition supersedes this delayed fullscreen resize.
         if (revision !== layoutRevision || A.isMini || A.inPip) return;
-        window.dispatchEvent(new Event('resize'));
         var p = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
-        try { if (p && p.setInternalSize) p.setInternalSize(); } catch (e) {}
-        try { if (p && p.setSize) p.setSize(); } catch (e) {}
+        resizeOnce(revision, p, true);
         var v = getVideo();
         if (ms === 2000 && v && p) {
           var vr = v.getBoundingClientRect(), pr = p.getBoundingClientRect();
@@ -3745,8 +3870,7 @@
       [0, 150, 450].forEach(function (ms) { later(function () {
         if (revision !== layoutRevision) return;
         var p = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
-        try { if (p && p.setInternalSize) p.setInternalSize(); } catch (e) {}
-        window.dispatchEvent(new Event('resize'));
+        resizeOnce(revision, p, false);
         var v = getVideo();
         if (ms === 450 && v && !smallFits(v)) { refitAt = 0; refitSmall(v); }
         if (ms === 450 && v) syncPlayerState(); // no forced compositor-layer change
@@ -3771,6 +3895,7 @@
   var miniExpandSerial = 0;
   A.mini = function (on) {
     if (A.isMini === !!on) return; // duplicate native state is not a new Surface transition
+    if (on) closeMenuForTransition();
     var leavingMini = A.isMini && !on;
     var v = leavingMini ? getVideo() : null;
     var resume = !!(v && !v.paused && !v.ended && !PAUSED &&
@@ -3811,6 +3936,7 @@
 
   A.pip = function (on) {
     if (A.inPip === !!on) return; // avoid redundant WebView/codec resize requests
+    if (on) closeMenuForTransition();
     if (on || A.inPip) armPipRecovery();
     A.inPip = !!on;
     smallLayout();
@@ -4622,6 +4748,7 @@
     }
     if (A.isBg) phoneReturn = null;
     if (A.isBg && !wasBg) {
+      closeMenuForTransition();
       bgSaver.since = Date.now();
       bgSaver.screenOff = !!screenOff;
     } else if (!A.isBg) {

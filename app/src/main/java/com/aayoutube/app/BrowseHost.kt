@@ -80,6 +80,12 @@ open class BrowseSession(private val onSelected: () -> Unit = {}) {
         if (mine) wrapper?.setBaseContext(app)
     }
 
+    fun dismissPageMenu(done: (Boolean) -> Unit) {
+        val w = web
+        if (w == null || !WebHost.isSafePageUrl(w.url.orEmpty()) || WebHost.sessionClearing) done(false)
+        else w.dismissTransientMenu(done)
+    }
+
     fun canGoBack(): Boolean = web?.canGoBack() == true
     fun isAt(url: String): Boolean = BrowseNavigation.sameDestination(web?.url, url)
 

@@ -461,7 +461,7 @@ fun AppRoot(activity: MainActivity) {
             PlayerNavigationPolicy.Home.OpenHome -> WebHost.openUrl(WebHost.home())
         }
     }
-    val goBack: () -> Unit = {
+    val performBack: () -> Unit = {
         if ((projectedToCar || audioRetained) && !onCar && tab == Tab.Watch.ordinal) {
             if (!PhoneMirror.exitFullscreen(activity)) when (ProjectedPhoneNav.back(BrowseHost.phoneMode.value, BrowseHost.phone.canGoBack())) {
                 ProjectedPhoneNav.Back.Minimize ->
@@ -495,6 +495,29 @@ fun AppRoot(activity: MainActivity) {
                 else WebHost.enterMini()
             PlayerNavigationPolicy.Back.PageBack ->
                 if (!WebHost.goBack() && !WebHost.carDisplay) activity.moveTaskToBack(true)
+        }
+    }
+    // YouTube's overflow/settings sheet does not create a WebView history entry.
+    // Give it first chance to close before Back minimises a playing video.
+    var menuBackPending by remember { mutableStateOf(false) }
+    val goBack: () -> Unit = {
+        if (!menuBackPending) {
+            if (tab != Tab.Watch.ordinal || fullscreen != null || WebHost.landscapeFill.value || onCar) {
+                performBack()
+            } else {
+                menuBackPending = true
+                val handled: (Boolean) -> Unit = { dismissed ->
+                    menuBackPending = false
+                    if (!dismissed && tab == Tab.Watch.ordinal) performBack()
+                }
+                if ((projectedToCar || audioRetained) && BrowseHost.phoneMode.value != WebHost.PlayerMode.FULL)
+                    BrowseHost.phone.dismissPageMenu(handled)
+                else if (projectedToCar || audioRetained)
+                    handled(false)
+                else if (WebHost.mode.value == WebHost.PlayerMode.FULL)
+                    WebHost.dismissPageMenu(handled)
+                else BrowseHost.dismissPageMenu(handled)
+            }
         }
     }
     BackHandler(enabled = true) { goBack() }

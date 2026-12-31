@@ -175,7 +175,7 @@ function playerPage(options = {}) {
       return Promise.resolve({ ok: true, json: () => Promise.resolve(/skipSegments/.test(url) && options.segments || []) });
     },
     innerWidth: options.size ? options.size[0] : 320, innerHeight: options.size ? options.size[1] : 180,
-    getComputedStyle() { return { visibility: 'visible', direction: 'ltr' }; },
+    getComputedStyle(el) { return Object.assign({ visibility: 'visible', direction: 'ltr' }, options.computedStyle ? options.computedStyle(el) : {}); },
     Event: class { constructor(type) { this.type = type; } },
     setTimeout(fn) { timers.push(fn); return timers.length; },
     setInterval(fn) { intervals.push(fn); return intervals.length; },
@@ -4545,4 +4545,60 @@ test('search suggestions and history links use the readable page colour, white i
     assert.match(css, /html\[dark\]:not\(\[dark="false"\]\) :is\(ytm-searchbox[^{}]*:is\(a,button[^{}]*\{color:#fff!important;\}/);
     assert.doesNotMatch(css, /(?:^|})a(?:\s*|:link|:visited)\{color:#fff!important;/);
   }
+});
+
+
+test('search history experiment with plain row elements repairs only its history text, restores old color when closed', () => {
+  const style = () => { const values = new Map(); return {
+    setProperty: (k,v,p='') => values.set(k,[v,p]), getPropertyValue: k => values.get(k)?.[0] || '',
+    getPropertyPriority:k=>values.get(k)?.[1]||'', removeProperty:k=>values.delete(k)
+  }; };
+  const box = (width,height) => ({width,height,left:0,top:0});
+  const field = {getBoundingClientRect:()=>box(300,40)};
+  const query = {textContent:'Synthetic search',style:style(),getBoundingClientRect:()=>box(220,38)};
+  const remove = {textContent:'Remove',style:style(),getBoundingClientRect:()=>box(60,38)};
+  const unrelated = {textContent:'A link outside history',style:style(),getBoundingClientRect:()=>box(300,50)};
+  const row = {style:style(),children:[query,remove],getBoundingClientRect:()=>box(320,40),querySelectorAll:()=>[query,remove]};
+  query.parentElement=remove.parentElement=row; query.style.setProperty('color','#278fff');
+  let theme = 'rgb(32,32,32)', open=true;
+  const p=playerPage({computedStyle:el=>el===row?{backgroundColor:theme}:{}});
+  const old=p.document.querySelectorAll.bind(p.document);
+  p.document.querySelectorAll=selector=>selector.includes('input[type="search"]')?(open?[field]:[]):selector.startsWith('a,button,[role="button"]')?[remove,unrelated]:old(selector);
+  p.window.__aay.refreshSearchContrast();
+  assert.equal(query.style.getPropertyValue('color'),'#ffffff');
+  assert.equal(remove.style.getPropertyValue('color'),'#ffffff');
+  assert.equal(unrelated.style.getPropertyValue('color'),'');
+  theme='rgb(250,250,250)';p.window.__aay.refreshSearchContrast();
+  assert.equal(query.style.getPropertyValue('color'),'#161616','white is not forced on a light row');
+  open=false;p.window.__aay.refreshSearchContrast();
+  assert.equal(query.style.getPropertyValue('color'),'#278fff');
+  assert.equal(remove.style.getPropertyValue('color'),'');
+});
+
+test('YouTube transient menu closes through its own scrim before PiP, not a confirmation form', () => {
+  let dismissed=0, visible=true, form=false;
+  const close={click(){dismissed++;visible=false;},getBoundingClientRect:()=>({width:300,height:300})};
+  const sheet={getBoundingClientRect:()=>({width:320,height:visible?200:0}),querySelector:s=>s.startsWith('input')?(form?{}:null):{},
+    querySelectorAll:s=>s.includes('bottom-sheet-scrim')?[close]:[]};
+  const p=playerPage({quality:true});
+  const old=p.document.querySelectorAll.bind(p.document);
+  p.document.querySelectorAll=s=>s.startsWith('ytm-menu-popup-renderer')?[sheet]:old(s);
+  assert.equal(p.window.__aay.dismissTransientMenu(),true);
+  assert.equal(dismissed,1);
+  visible=true;form=true;
+  assert.equal(p.window.__aay.dismissTransientMenu(),false,'confirmation/form does not auto-close');
+  form=false;
+  p.window.__aay.pip(true);
+  assert.equal(dismissed,2,'old visible menu closes before entering PiP');
+});
+
+test('mini layout coalesces repeated equal synthetic viewport resizes', () => {
+  const p=playerPage({quality:true});p.flush();
+  let calls=0;p.player.setInternalSize=()=>{calls++;};
+  p.window.__aay.mini(true);
+  p.flush();
+  assert.equal(calls,1,'identical dimensions do not trigger repeated YouTube layout');
+  p.resizeTo(448,252);
+  p.window.__aay.mini(false);p.flush();
+  assert.equal(calls,2,'full-size transition still updates actual geometry');
 });

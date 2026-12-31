@@ -164,3 +164,26 @@ val verifySharedUpdaterVersion = tasks.register("verifySharedUpdaterVersion") {
 tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
     dependsOn(verifySharedUpdaterVersion)
 }
+
+
+// Check the resolved Material 3 runtime rather than only the declared dependency.
+// Both shipping and debug variants must use the intentional Expressive ABI pin.
+val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3RuntimeAbi") {
+    group = "verification"
+    description = "Verify resolved Material 3 compile/runtime versions for debug and release"
+    doLast {
+        val expected = requireNotNull(v["material3"])
+        listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath")
+            .forEach { name ->
+                val versions = configurations.getByName(name).incoming.resolutionResult.allComponents
+                    .mapNotNull { it.moduleVersion }
+                    .filter { it.group == "androidx.compose.material3" && it.name == "material3" }
+                    .map { it.version }.distinct()
+                check(versions == listOf(expected)) { "$name resolved Material 3 $versions instead of $expected" }
+                println("$name Material 3=$expected")
+            }
+    }
+}
+tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
+    dependsOn(verifyComposeMaterial3RuntimeAbi)
+}
