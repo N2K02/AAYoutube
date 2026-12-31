@@ -11,6 +11,7 @@ import sys
 import time
 from emulator import OUT, CheckFailed, adb, alive, become_root, focused, install, shell, wait_for
 from emulator_check import launch_times, pss_kb
+from profile_rust_memory import capture_pid, package_metadata
 
 PACKAGE = "com.aayoutube.app"
 
@@ -77,14 +78,21 @@ def sample(apk, label, index):
     for pid, name, _ in after:
         memory[f"{name}:{pid}"] = pss_kb(shell(f"dumpsys meminfo {pid}", check=False))
     total = sum(memory.values()) if same and memory and all(v is not None for v in memory.values()) else None
+    abi = shell("getprop ro.product.cpu.abi").strip()
+    profiles = [capture_pid(pid, name, apk, abi, f"{label}-{index+1}", detailed=True)
+                for pid, name, _ in after]
     result = {"launch_ms": launch, "pss_kb": total, "app_process_pss_kb": memory,
-              "app_cpu_ticks": cpu, "sample_seconds": elapsed}
+              "app_cpu_ticks": cpu, "sample_seconds": elapsed,
+              "package": package_metadata(), "process_profiles": profiles}
     print(f"RUST-APP-BASELINE {label} {index+1} {result}", flush=True)
     return result
 
 
 def main():
     stable, candidate = sys.argv[1:3]
+    isolation = sys.argv[3:5]
+    if len(isolation) not in (0, 2):
+        raise CheckFailed("expected both memory isolation controls or neither")
     become_root()
     # Offline idle makes the comparison independent of transient web content.
     old_airplane = shell("settings get global airplane_mode_on").strip()
@@ -98,10 +106,20 @@ def main():
                 "scenario": "same version metadata, alternating clean installs; one warmup, cold process start, 10s settle, 10s CPU sample; owned process PSS and CPU only",
                 "stable_bytes": os.path.getsize(stable),
                 "candidate_bytes": os.path.getsize(candidate)}
+        info["scope"] = "Synthetic offline diagnostics only; exact stable and full candidate"
         info["stable"] = []
         info["candidate"] = []
+        controls = (("stable", stable), ("candidate", candidate))
+        if isolation:
+            stable_resigned, native_omitted = isolation
+            info["scope"] += "; optional stable re-signed and candidate Rust-only omitted controls"
+            info["stable-resigned"] = []
+            info["native-omitted"] = []
+            controls = (controls[0], ("stable-resigned", stable_resigned),
+                        ("native-omitted", native_omitted), controls[-1])
+        # Keep 3 true stable/candidate pairs, 2 for each optional isolation control.
         for index in range(3):
-            order = (("stable", stable), ("candidate", candidate))
+            order = controls if index < 2 else (controls[0], controls[-1])
             if index % 2:
                 order = tuple(reversed(order))
             for label, apk in order:

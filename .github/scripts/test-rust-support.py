@@ -2,6 +2,10 @@
 import struct
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
+from profile_rust_memory import parse_native_maps, rust_zip_span
+from verify_profile_controls import verify
 from verify_timed_text_apk import load_alignments
 from measure_rust_baseline import parse_cpu_stat
 
@@ -28,6 +32,32 @@ class RustSupportTest(unittest.TestCase):
     def test_lean_link_rejects_undefined_symbols(self):
         script = (Path(__file__).resolve().parents[2] / "native/timed-text/build.py").read_text()
         self.assertEqual(2, script.count("--no-undefined"))
+    def test_native_maps_require_named_library_or_executable_zip_span(self):
+        # Other base.apk mappings or non-executable header mapping are not
+        # evidence that our native library was actually loaded.
+        span = (0x1000, 0x5000)
+        self.assertFalse(parse_native_maps("700-800 r-xp 00009000 00:00 7 /app/base.apk", span))
+        self.assertFalse(parse_native_maps("700-800 r--p 00001000 00:00 7 /app/base.apk", span))
+        self.assertTrue(parse_native_maps("700-800 r-xp 00003000 00:00 7 /app/base.apk", span))
+        self.assertTrue(parse_native_maps("700-800 r-xp 00000000 00:00 7 /app/lib/libaay_timed_text.so", None))
+        self.assertIsNone(parse_native_maps("permission denied", span))
+    def test_control_payload_and_native_span_contract(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            files=[root / (n+".apk") for n in ("stable","resigned","candidate","omitted")]
+            for i, f in enumerate(files):
+                with ZipFile(f,"w") as z:
+                    z.writestr("classes.dex", b"made-up-dex")
+                    z.writestr("META-INF/CERT.RSA", bytes([i]))
+                    if i == 2:
+                        for abi in ("x86_64","x86","arm64-v8a","armeabi-v7a"):
+                            z.writestr(f"lib/{abi}/libaay_timed_text.so", b"fake-elf")
+            verify(*files)
+            span=rust_zip_span(files[2],"x86_64")
+            self.assertEqual(len(b"fake-elf"), span[1]-span[0])
+            self.assertIsNone(rust_zip_span(files[3],"x86_64"))
+            with ZipFile(files[3],"a") as z: z.writestr("unexpected",b"bad")
+            with self.assertRaises(ValueError): verify(*files)
     def test_cpu_stat_with_weird_comm(self):
         rest = ["S"] + [str(i) for i in range(4, 25)]
         self.assertEqual((29,22), parse_cpu_stat("123 (fake process ) name) " + " ".join(rest)))

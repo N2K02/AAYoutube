@@ -26,6 +26,10 @@ on:
         description: 'true leaves out the lyrics and watches for 15 s only; small looks at the small window'
         required: false
         default: 'false'
+      rust_profile:
+        description: 'true adds disposable same-source/no-native and same-signer PSS controls'
+        required: false
+        default: 'false'
 permissions:
   contents: read
 concurrency:
@@ -87,6 +91,24 @@ jobs:
           BT=$(ls -d "$SDK"/build-tools/* | sort -V | tail -1)
           "$BT/apksigner" sign --ks "$RUNNER_TEMP/check.p12" --ks-pass pass:android \
             --out "$RUNNER_TEMP/app.apk" app/build/outputs/apk/release/app-release-unsigned.apk
+      - name: Prepare disposable memory-isolation controls
+        if: github.event.inputs.power == '' && (github.event.pull_request.head.ref == 'experimental-rust-timed-text' || github.event.inputs.rust_profile == 'true')
+        run: |
+          BT=$(ls -d "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/* | sort -V | tail -1)
+          # The same throwaway key for both controls and candidate. Neither
+          # control replaces the real signed public baseline or is published.
+          "$BT/apksigner" sign --ks "$RUNNER_TEMP/check.p12" --ks-pass pass:android \
+            --out "$RUNNER_TEMP/stable-resigned.apk" "$RUNNER_TEMP/rust-baseline.apk"
+          cp app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/native-omitted-unaligned.apk"
+          zip -d "$RUNNER_TEMP/native-omitted-unaligned.apk" 'lib/*/libaay_timed_text.so'
+          "$BT/zipalign" -f -P 16 4 "$RUNNER_TEMP/native-omitted-unaligned.apk" "$RUNNER_TEMP/native-omitted-aligned.apk"
+          "$BT/apksigner" sign --ks "$RUNNER_TEMP/check.p12" --ks-pass pass:android \
+            --out "$RUNNER_TEMP/native-omitted.apk" "$RUNNER_TEMP/native-omitted-aligned.apk"
+          for APK in "$RUNNER_TEMP/stable-resigned.apk" "$RUNNER_TEMP/native-omitted.apk" "$RUNNER_TEMP/app.apk"; do
+            "$BT/apksigner" verify --print-certs "$APK" | grep -E 'Signer.*(DN|SHA-256 digest)'
+            "$BT/aapt2" dump badging "$APK" | sed -n '1p'
+          done
+          python3 .github/scripts/verify_profile_controls.py "$RUNNER_TEMP/rust-baseline.apk" "$RUNNER_TEMP/stable-resigned.apk" "$RUNNER_TEMP/app.apk" "$RUNNER_TEMP/native-omitted.apk"
       - name: Start the emulator
         env:
           POWER: ${{ github.event.inputs.power }}
@@ -133,7 +155,14 @@ jobs:
             python3 .github/scripts/test-reliability-contract.py
             python3 .github/scripts/test-rust-support.py
             python3 .github/scripts/verify_timed_text_apk.py "$RUNNER_TEMP/app.apk" --baseline "$RUNNER_TEMP/rust-baseline.apk"
-            python3 .github/scripts/measure_rust_baseline.py "$RUNNER_TEMP/rust-baseline.apk" "$RUNNER_TEMP/app.apk"
+            if [ -f "$RUNNER_TEMP/native-omitted.apk" ]; then
+              python3 .github/scripts/measure_rust_baseline.py "$RUNNER_TEMP/rust-baseline.apk" "$RUNNER_TEMP/app.apk" "$RUNNER_TEMP/stable-resigned.apk" "$RUNNER_TEMP/native-omitted.apk"
+              # Verify actual same-source missing-library fallback separately.
+              # Store screenshots/logs separately so full runtime evidence stays.
+              CHECK_OUT="$RUNNER_TEMP/emulator-out/fallback-control" python3 .github/scripts/emulator_check.py "$RUNNER_TEMP/native-omitted.apk" --fallback-only
+            else
+              python3 .github/scripts/measure_rust_baseline.py "$RUNNER_TEMP/rust-baseline.apk" "$RUNNER_TEMP/app.apk"
+            fi
             python3 .github/scripts/emulator_check.py "$RUNNER_TEMP/app.apk"
             exit
           fi

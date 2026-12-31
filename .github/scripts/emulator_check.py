@@ -14,6 +14,8 @@ import re
 from emulator import (OUT, CheckFailed, alive, back, become_root, focused, install, launch, nodes, ok, run, screenshot, see, shell, tap,
                       texts, wait_for)
 
+from profile_rust_memory import snapshot_after_about
+
 PACKAGE = "com.aayoutube.app"
 PREFS = f"/data/data/{PACKAGE}/shared_prefs/aay_features.xml"
 
@@ -80,9 +82,23 @@ def pages():
             # About is deliberately the first load point for this diagnostic.
             find("Rust (verified)")
             ok("bundled Rust timed-text JNI parsed a synthetic fixture")
+            snapshot_after_about(sys.argv[1], "candidate-after-about")
         screenshot(f"4-{number}-{row.lower().replace(' ', '-')}")
         back()
         see("Make watching your own")
+
+
+def control_fallback():
+    """Same-source Rust-omitted throwaway APK retains actual Kotlin fallback."""
+    settings()
+    tap("About")
+    see("Under the hood")
+    find("Kotlin fallback")
+    ok("Rust-omitted control APK uses Kotlin fallback")
+    snapshot_after_about(sys.argv[1], "native-omitted-after-about")
+    back()
+    see("Make watching your own")
+    back()
 
 
 def quality():
@@ -225,4 +241,7 @@ def quit_app():
 
 
 if __name__ == "__main__":
-    run(PACKAGE, [starts, pages, quality, comes_back, large_text, baseline, quit_app], final_stops_app=True)
+    if "--fallback-only" in sys.argv:
+        run(PACKAGE, [starts, control_fallback, quit_app], final_stops_app=True)
+    else:
+        run(PACKAGE, [starts, pages, quality, comes_back, large_text, baseline, quit_app], final_stops_app=True)
