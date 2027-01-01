@@ -9,3 +9,5 @@ Version is pinned in gecko/gecko-version.txt. Run python3 .github/scripts/gecko_
 CI enables the Gecko module with `-PgeckoOnly=true` and checks that the committed pin is still the newest stable release. The standard module is not built into the migration APK. Local build: `./gradlew -PgeckoOnly=true :gecko:testDebugUnitTest :gecko:assembleRelease`.
 
 The candidate uses Mozilla's matching `geckoview-arm64-v8a` artifact, avoiding downloads for unused ABIs. CI checks both stable and ARM64 publication metadata, refusing inconsistent versions or downgrades. Debug JVM tests run alongside the R8 release compile; lint targets the Gecko module.
+
+Phone PiP is opt-in: manual during playback, optional automatic entry. It retains the visible Gecko session (whole browser surface), not a second renderer. Video-only cropping remains pending. Screen-off/onStop marks Gecko inactive. Paused media controls stay for up to five minutes without an active foreground service, subject to Android process lifetime. Stop removes them immediately. Headphone disconnect requests pause. Generic browser frame counts cannot certify decoder suspension. Physical testing remains required.

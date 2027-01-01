@@ -1,6 +1,13 @@
 package com.aayoutube.app
 import android.app.*
 import android.content.Intent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.IntentFilter
+import android.media.AudioManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.media.MediaMetadata
@@ -16,8 +23,21 @@ class GeckoPlaybackService : Service() {
         private const val ID=703
     }
     private lateinit var controls: MediaSession
+    private val handler=Handler(Looper.getMainLooper())
+    private var foreground=false
+    private var receiverRegistered=false
+    private val idle=Runnable { if(!GeckoHost.playing) finishPlayback() }
+    private val noisy=object:BroadcastReceiver(){
+        override fun onReceive(context:Context?,intent:Intent?){
+            if(intent?.action==AudioManager.ACTION_AUDIO_BECOMING_NOISY && GeckoHost.playing) GeckoHost.pause()
+        }
+    }
     override fun onCreate() {
         super.onCreate(); instance=this
+        val filter=IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+        if(Build.VERSION.SDK_INT>=33) registerReceiver(noisy,filter,Context.RECEIVER_NOT_EXPORTED)
+        else registerReceiver(noisy,filter)
+        receiverRegistered=true
         getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(CHANNEL,"AAYouTube playback",NotificationManager.IMPORTANCE_LOW))
         controls=MediaSession(this,"AAYouTube").apply {
             setCallback(object : MediaSession.Callback() {
@@ -32,7 +52,7 @@ class GeckoPlaybackService : Service() {
     }
     override fun onStartCommand(intent: Intent?,flags: Int,startId: Int): Int {
         when(intent?.action) { "play"->GeckoHost.play(); "pause"->GeckoHost.pause(); "next"->GeckoHost.next(); "previous"->GeckoHost.previous(); "stop"->{GeckoHost.stopPlayback();return START_NOT_STICKY} }
-        refresh(); return START_NOT_STICKY
+        refresh(requireForeground=intent?.action==null); return START_NOT_STICKY
     }
     private fun action(name:String,request:Int)=PendingIntent.getService(this,request,Intent(this,GeckoPlaybackService::class.java).setAction(name),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     internal fun refreshState() {
@@ -48,7 +68,7 @@ class GeckoPlaybackService : Service() {
         controls.setPlaybackState(PlaybackState.Builder().setActions(actions)
             .setState(if(playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,GeckoHost.positionMs,if(playing) GeckoHost.speed else 0f).build())
     }
-    internal fun refresh() {
+    internal fun refresh(requireForeground:Boolean=false) {
         if(!::controls.isInitialized) return
         refreshState()
         val playing=GeckoHost.playing
@@ -64,11 +84,32 @@ class GeckoPlaybackService : Service() {
         val count=2 + (if(previous) 1 else 0) + (if(next) 1 else 0)
         val compact=IntArray(minOf(3,count)) { it }
         val notification=builder.setStyle(Notification.MediaStyle().setMediaSession(controls.sessionToken).setShowActionsInCompactView(*compact)).build()
-        // Meet startForegroundService's deadline even if playback paused before service startup.
-        startForeground(ID,notification)
-        if(!playing) finishPlayback()
+        handler.removeCallbacks(idle)
+        try {
+            if(playing || requireForeground){startForeground(ID,notification);foreground=true}
+            if(!playing){
+                if(foreground){stopForeground(STOP_FOREGROUND_DETACH);foreground=false}
+                getSystemService(NotificationManager::class.java).notify(ID,notification)
+                handler.postDelayed(idle,GeckoPolicy.PAUSED_CONTROLS_MS)
+            }
+        } catch(_:RuntimeException){GeckoHost.pause();finishPlayback()}
     }
-    internal fun finishPlayback() { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() }
-    override fun onBind(intent: Intent?): IBinder?=null
-    override fun onDestroy() { if(instance===this) instance=null; if(::controls.isInitialized){ controls.isActive=false; controls.release() }; super.onDestroy() }
+    internal fun finishPlayback(){
+        handler.removeCallbacks(idle)
+        stopForeground(STOP_FOREGROUND_REMOVE);foreground=false
+        getSystemService(NotificationManager::class.java).cancel(ID)
+        stopSelf()
+    }
+    override fun onTaskRemoved(rootIntent:Intent?){
+        if(!GeckoHost.playing) GeckoHost.quit()
+        super.onTaskRemoved(rootIntent)
+    }
+    override fun onBind(intent:Intent?):IBinder?=null
+    override fun onDestroy(){
+        handler.removeCallbacks(idle)
+        if(receiverRegistered){unregisterReceiver(noisy);receiverRegistered=false}
+        if(instance===this){instance=null;if(GeckoHost.playing) GeckoHost.pause();getSystemService(NotificationManager::class.java).cancel(ID)}
+        if(::controls.isInitialized){controls.isActive=false;controls.release()}
+        super.onDestroy()
+    }
 }

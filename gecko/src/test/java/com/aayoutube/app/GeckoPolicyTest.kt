@@ -15,7 +15,16 @@ class GeckoPolicyTest {
         assertEquals(1000L,GeckoPolicy.seek(2000,1000)!!)
         assertEquals(2000L,GeckoPolicy.seek(2000,-1)!!)
     }
+    @Test fun pipEligibility(){
+        assertTrue(GeckoPolicy.canEnterPip(true,true,false,false,true))
+        assertFalse(GeckoPolicy.canEnterPip(false,true,false,false,true))
+        assertFalse(GeckoPolicy.canEnterPip(true,false,false,false,true))
+        assertFalse(GeckoPolicy.canEnterPip(true,true,true,false,true))
+        assertFalse(GeckoPolicy.canEnterPip(true,true,false,true,true))
+        assertFalse(GeckoPolicy.canEnterPip(true,true,false,false,false))
+    }
     @Test fun proof(){
+        assertEquals("zero-browser-frames-unverified",GeckoPolicy.evidence(30000,30000,0,1.0,true,false))
         assertEquals("zero-frames-observed",GeckoPolicy.evidence(30000,30000,0,1.0,true))
         assertEquals("frames-observed",GeckoPolicy.evidence(30000,30000,900,1.0,true))
         assertEquals("clock-stalled",GeckoPolicy.evidence(30000,0,0,1.0,true))

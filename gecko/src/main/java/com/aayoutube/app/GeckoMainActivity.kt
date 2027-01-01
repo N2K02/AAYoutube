@@ -1,5 +1,10 @@
 package com.aayoutube.app
 import android.content.Intent
+import android.app.PictureInPictureParams
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.os.Build
+import android.util.Rational
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -16,16 +21,38 @@ import org.mozilla.geckoview.GeckoView
 
 class GeckoMainActivity : ComponentActivity() {
     private var view: GeckoView?=null
-    private var started=false
+    private var started by mutableStateOf(false)
+    private var pip by mutableStateOf(false)
+    private var autoPip by mutableStateOf(false)
+    private val prefs by lazy { getSharedPreferences("gecko_settings", MODE_PRIVATE) }
+    private val pipSupported get() = packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+    private fun eligiblePip() = GeckoPolicy.canEnterPip(pipSupported, started, settings, pip, GeckoHost.playing)
+    private fun pipParams(auto: Boolean): PictureInPictureParams {
+        val builder = PictureInPictureParams.Builder().setAspectRatio(Rational(16,9))
+        if (Build.VERSION.SDK_INT >= 31) builder.setAutoEnterEnabled(auto)
+        return builder.build()
+    }
+    private fun updatePip() {
+        if (pipSupported && Build.VERSION.SDK_INT >= 31)
+            runCatching { setPictureInPictureParams(pipParams(autoPip && eligiblePip())) }
+    }
+    private fun enterPip() {
+        if (eligiblePip()) runCatching { enterPictureInPictureMode(pipParams(false)) }
+    }
     private var settings by mutableStateOf(false)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        autoPip=prefs.getBoolean("auto_pip",false)
+        pip=isInPictureInPictureMode
+        settings=savedInstanceState?.getBoolean("settings")==true && !pip
         val browser=GeckoView(this).also { it.setSession(GeckoHost.ensure(this)) }
-        view=browser; handle(intent)
+        view=browser; if(savedInstanceState==null) handle(intent)
         setContent { AAYoutubeTheme {
-            BackHandler { if(settings) changeSettings(false) else GeckoHost.back() }
+            LaunchedEffect(started,settings,pip,autoPip,GeckoHost.playing) { updatePip() }
+            BackHandler(enabled=!pip) { if(settings) changeSettings(false) else GeckoHost.back() }
             Surface(Modifier.fillMaxSize()) {
-                Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+                Column(if(pip) Modifier.fillMaxSize() else Modifier.fillMaxSize().safeDrawingPadding()) {
+                    if(!pip) {
                     Row(Modifier.fillMaxWidth().padding(12.dp),horizontalArrangement=Arrangement.SpaceBetween) {
                         Text(if(settings) "Settings" else "Home",style=MaterialTheme.typography.titleLarge)
                         Text("AAYouTube",style=MaterialTheme.typography.titleLarge)
@@ -33,11 +60,20 @@ class GeckoMainActivity : ComponentActivity() {
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly) {
                         TextButton(onClick={changeSettings(false);GeckoHost.home()}) { Text("Home") }
                         TextButton(onClick={changeSettings(!settings)}) { Text("Settings") }
+                        if(pipSupported && !settings) TextButton(onClick={enterPip()},enabled=eligiblePip()) { Text("PiP") }
                         TextButton(onClick={GeckoHost.quit();finishAndRemoveTask()}) { Text("Quit") }
                     }
-                    if(settings) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                    }
+                    if(settings && !pip) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                         Text("Gecko engine",style=MaterialTheme.typography.titleMedium)
                         Text(GeckoHost.status); Text("ARM64 · Background video suspension requested")
+                        if(pipSupported) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Automatic picture-in-picture")
+                                Text("Off keeps hidden playback eligible for audio-only mode.",style=MaterialTheme.typography.bodySmall)
+                            }
+                            Switch(checked=autoPip,onCheckedChange={autoPip=it;prefs.edit().putBoolean("auto_pip",it).apply();updatePip()})
+                        }
                         Text("Decoder evidence: ${GeckoHost.evidence}")
                         Text("Logs",style=MaterialTheme.typography.titleMedium);Text(GeckoHost.logs,style=MaterialTheme.typography.bodySmall)
                     } else AndroidView(factory={browser},modifier=Modifier.fillMaxSize())
@@ -45,13 +81,22 @@ class GeckoMainActivity : ComponentActivity() {
             }
         } }
     }
-    private fun changeSettings(open:Boolean) {settings=open;GeckoHost.visibility(started,!open)}
+    private fun changeSettings(open:Boolean) {settings=open;syncVisibility()}
+    private fun syncVisibility(){GeckoHost.visibility(started,pip||!settings);updatePip()}
     private fun handle(intent:Intent?) {
         val url=when(intent?.action) {Intent.ACTION_VIEW->intent.dataString;Intent.ACTION_SEND->intent.getStringExtra(Intent.EXTRA_TEXT);else->null}
-        if(url!=null) GeckoHost.open(url.trim())
+        if(url!=null) { changeSettings(false); GeckoHost.open(url.trim()) }
     }
     override fun onNewIntent(intent:Intent) {super.onNewIntent(intent);setIntent(intent);handle(intent)}
-    override fun onStart(){super.onStart();started=true;GeckoHost.visibility(true,!settings)}
+    override fun onStart(){super.onStart();started=true;pip=isInPictureInPictureMode;syncVisibility()}
     override fun onStop(){started=false;GeckoHost.visibility(false,false);super.onStop()}
+    override fun onUserLeaveHint(){super.onUserLeaveHint();if(Build.VERSION.SDK_INT<31 && autoPip) enterPip()}
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode:Boolean,newConfig:Configuration){
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode,newConfig)
+        pip=isInPictureInPictureMode
+        if(pip) settings=false
+        syncVisibility()
+    }
+    override fun onSaveInstanceState(outState:Bundle){outState.putBoolean("settings",settings);super.onSaveInstanceState(outState)}
     override fun onDestroy(){view?.releaseSession();view=null;super.onDestroy()}
 }

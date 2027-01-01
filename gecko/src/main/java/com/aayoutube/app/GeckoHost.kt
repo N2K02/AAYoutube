@@ -101,7 +101,7 @@ internal object GeckoHost {
                         val d=message as? JSONObject ?: return null
                         val kind=d.optString("kind").takeIf { it=="gecko-decoded" || it=="browser-total" } ?: return null
                         val elapsed=d.optLong("elapsedMs",-1); val advance=d.optLong("advanceMs",-1); val frames=d.optLong("frames",-1)
-                        evidence=GeckoPolicy.evidence(elapsed,advance,frames,d.optDouble("rate"),d.optBoolean("same"))
+                        evidence=GeckoPolicy.evidence(elapsed,advance,frames,d.optDouble("rate"),d.optBoolean("same"),kind=="gecko-decoded")
                         log("counter=$kind hidden=${d.optBoolean("hidden")} elapsedMs=${elapsed.coerceIn(-1,120000)} clockProgressMs=${advance.coerceIn(-1,600000)} frames=${frames.coerceIn(-1,600000)} evidence=$evidence")
                         return null
                     }
@@ -132,7 +132,7 @@ internal object GeckoHost {
     fun next() { if(supports(MediaSession.Feature.NEXT_TRACK)) media?.nextTrack() }
     fun previous() { if(supports(MediaSession.Feature.PREVIOUS_TRACK)) media?.previousTrack() }
     fun seek(ms: Long) { if(supports(MediaSession.Feature.SEEK_TO)) GeckoPolicy.seek(ms,durationMs)?.let { media?.seekTo(it / 1000.0,false) } }
-    fun stopPlayback() { media?.stop(); updatePlaying(false) }
+    fun stopPlayback() { media?.stop(); updatePlaying(false); GeckoPlaybackService.instance?.finishPlayback() }
     fun quit() {
         generation++; ready=false; media?.stop(); media=null; resetMediaState(); playing=false
         GeckoPlaybackService.instance?.finishPlayback()
