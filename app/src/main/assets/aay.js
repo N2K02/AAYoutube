@@ -657,24 +657,30 @@
   var useless = '';
   A.unseenUseless = function () { useless = qualityVideoId(); };
 
-  // No extra hide/tap/recovery cycle in single-stream background quality mode.
-  // Keep the legacy screen-off mechanism only when the new quality mode is disabled.
+  // Prefer independent track selection. If WebView cannot expose/select a track,
+  // try its existing visibility-based decoder suspension on the same media element.
+  // This is a bounded attempt; Chromium may still decode, so measure rather than assume.
   A.unseenReady = function (someoneHears) {
     var v = getVideo();
     var no = !A.isBg || !unseen ? 'seen' : !v ? 'no video' : v.ended ? 'ended' :
       v.paused ? 'paused' : v.readyState < 3 ? 'loading' : isAd() ? 'ad' : streamJustStarted(v) ? 'just started' :
       useless && useless === qualityVideoId() ? 'decoded anyway' : '';
     if (no) return no;
-    if (songModeOn()) return 'single stream';
-    if (someoneHears) return 'a gap would be heard';
+    if (A.inPip || A.isCar || A.isMini || BROWSE || CFG.backgroundPlay === false) return 'seen';
+    if (PAUSED || bgWatch.explicitPause || bgWatch.held || v.seeking || v.error || v.muted || v.volume === 0) return 'not healthy';
+    if (songModeOn()) {
+      if (!isFinite(v.duration)) return 'live';
+      if (songWanted()) applyPreferredQuality();
+      if (decodeSession || decodeCheck) return 'independent track pending or active';
+    } else if (someoneHears) return 'a gap would be heard';
     unseenTapUntil = Date.now() + 1000;
     return 'ok';
   };
   A.unseenGo = function () {
     var v = getVideo();
-    if (!A.isBg || !v || v.paused) return 'not playing';
+    if (!A.isBg || A.inPip || A.isCar || A.isMini || BROWSE || CFG.backgroundPlay === false || !v || v.paused || v.ended || v.seeking || v.readyState < 3 || PAUSED || bgWatch.explicitPause || bgWatch.held || isAd()) return 'not playing';
+    if (decodeSession || decodeCheck) return 'not playing';
     if (!(navigator.userActivation && navigator.userActivation.isActive)) return 'tap not counted';
-    if (songModeOn()) return 'single stream';
     unseenSince = Date.now();
     unseenPlayUntil = unseenQuietUntil = unseenSince + 2000;
     unseenFrom = { src: v.currentSrc, at: v.currentTime };
@@ -4313,7 +4319,7 @@
   }
   function syncVideoTrack(v, id, want) {
     var d = decodeSession;
-    var eligible = !!(want && A.isBg && !A.inPip && !A.isCar && !A.isMini && v && id &&
+    var eligible = !!(want && A.isBg && !realHidden() && !A.inPip && !A.isCar && !A.isMini && v && id &&
       /^\/(watch|live\/)/.test(location.pathname) && isFinite(v.duration) && !isAd());
     if (!eligible) {
       cancelDecodeCheck();

@@ -63,7 +63,7 @@ class BackgroundAudioDefaultTest {
         assertTrue(screens.contains("Low background video quality"))
         assertFalse(screens.contains("The unseen video is not decoded"))
         val host = src("java/com/aayoutube/app/WebHost.kt")
-        assertTrue(host.contains("!Features.current.smartSongMode && UnseenVideoPolicy.mayHide(shown, inPip.value, carDisplay || carProjectionActive(), Features.current.backgroundPlay)"))
+        assertTrue(host.contains("UnseenVideoPolicy.mayHide(shown, inPip.value, carDisplay || carProjectionActive(), Features.current.backgroundPlay)"))
         assertFalse(host.contains("asset(\"cover.js\")"))
         assertTrue(src("java/com/aayoutube/app/Features.kt").contains("RetiredSettings.clean(prefs)"))
         assertFalse(src("assets/aay.js").contains("CFG.lowQuality"))

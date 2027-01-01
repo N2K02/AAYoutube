@@ -26,10 +26,13 @@ class SmartSongModeContractTest {
         assertTrue(host.contains("backgroundQualityActive()"))
     }
 
-    @Test fun visibilityAppliesQualityDirectlyWithoutAnotherDecoderHideCycle() {
+    @Test fun visibilityAllowsMeasuredDecoderFallbackAndPreservesQuality() {
         val host = src("java/com/aayoutube/app/WebHost.kt")
         val js = src("assets/aay.js")
-        assertTrue(host.contains("!Features.current.smartSongMode && UnseenVideoPolicy.mayHide"))
+        assertFalse(host.contains("!Features.current.smartSongMode && UnseenVideoPolicy.mayHide"))
+        assertTrue(host.contains("UnseenVideoPolicy.mayHide(shown, inPip.value, carDisplay || carProjectionActive(), Features.current.backgroundPlay)"))
+        assertTrue(js.contains("if (decodeSession || decodeCheck) return 'independent track pending or active'"))
+        assertFalse(js.contains("if (songModeOn()) return 'single stream'"))
         assertTrue(host.contains("__aay.setBg("))
         val bg = js.substringAfter("A.setBg = function").substringBefore("\n  };")
         assertTrue(bg.contains("applyPreferredQuality();"))

@@ -4517,3 +4517,18 @@ test('track restore setter failure is bounded and does not replace the media sou
   assert.equal(attempts,3);
   assert.equal(p.qualityCalls.length,count);
 });
+
+
+test('default song mode allows Chromium decoder fallback without exposed tracks', () => {
+  const p = playerPage({ quality: true, cfg: { smartSongMode: true } });
+  const a = p.window.__aay;
+  p.flush();
+  p.video.paused = false;
+  p.video.readyState = 4;
+  p.navigator.userActivation = { isActive: true };
+  a.setBg(true);
+  assert.equal(a.unseenReady(true), 'ok', 'screen-on background is eligible for one measured fallback');
+  assert.equal(a.unseenGo(), 'ok');
+  a.setBg(false);
+  assert.equal(a.unseenReady(true), 'seen');
+});
