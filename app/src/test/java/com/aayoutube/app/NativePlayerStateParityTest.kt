@@ -32,6 +32,23 @@ class NativePlayerStateParityTest {
         assertTrue(StateReportParser.verified())
     }
 
+    @Test fun unexpectedFocusPauseDoesNotBecomeExplicitUserPause(){
+        val sequence=listOf(
+            """{"id":"fixture","playing":true,"userPaused":false,"pos":164,"dur":168}""",
+            """{"id":"fixture","playing":false,"userPaused":false,"pos":164,"dur":168,"qualityReloadMs":0}""",
+            """{"id":"fixture","playing":true,"userPaused":false,"pos":165,"dur":168}""",
+            """{"id":"fixture","playing":false,"userPaused":true,"pos":165,"dur":168}"""
+        )
+        for((index,raw) in sequence.withIndex()){
+            val managed=StateReportParser.managed(raw)!!
+            assertEquals(index==3,managed.report.userPaused)
+            assertEquals(index==0||index==2,managed.report.playing)
+            assertEquals(managed,StateReportParser.decode(raw))
+            if(System.getProperty("aay.requireNativeTimedText")=="true")
+                assertEquals(managed,StateReportParser.native(raw))
+        }
+    }
+
     @Test fun unsupportedAndMalformedInputsRetainManagedBehavior(){
         val cases=listOf("""{"playing":"true"}""","""{"id":null}""","""{"title":"\u0041"}""",
             """{"pos":1e2}""","""{"pos":-0}""","""{"queue":[1,{"id":"x"}]}""",

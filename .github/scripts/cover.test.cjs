@@ -663,7 +663,8 @@ test('song return never reveals the 144p picture even after audio is handed back
   assert.equal(still.height, 720, 'never draw the 144p copy');
   p.video.videoWidth = 1280;
   p.video.videoHeight = 720;
-  await p.advance(1500, seen.step);
+  let frames = 0; p.video.getVideoPlaybackQuality = () => ({totalVideoFrames: frames});
+  await p.advance(1500, () => { frames++; seen.step(); });
   assert.equal(p.box.children.length, 1, 'now reveal HD');
   evenly(seen);
 });
@@ -690,7 +691,8 @@ test('sharp guard survives an interrupted reveal and disappears on track change'
   await p.advance(300);
   assert.notEqual(p.box.children[1].style.set.opacity, '0', 'a reported HD tier alone is insufficient');
   p.video.videoHeight = 720; p.video.videoWidth = 1280;
-  await p.advance(250);
+  let frames = 0; p.video.getVideoPlaybackQuality = () => ({totalVideoFrames: frames});
+  await p.advance(350, () => { frames++; });
   assert.equal(p.box.children[1].style.set.opacity, '0');
   p.video.videoHeight = 144; p.video.videoWidth = 256;
   await p.advance(100);
@@ -785,4 +787,45 @@ test('sharp return overlay fills the real player container even while the video 
   q.box.matches = () => false;
   q.cover.showSharpLook(() => q.video, {key:'other',minHeight:720,image:stillImage,ready:()=>false}, () => true);
   assert.equal(q.box.children[1].style.set.width,'400px', 'unknown wrappers still follow their own video');
+});
+
+test('a stale high label/dimensions at return never skip the guard before real fresh source frames', async () => {
+  const p = page(); p.video.paused = false;
+  p.video.videoWidth = 1280; p.video.videoHeight = 720; p.video.currentSrc = 'old';
+  let serial = 0, ready = 0; const callbacks = new Map();
+  p.video.requestVideoFrameCallback = fn => { callbacks.set(++serial, fn); return serial; };
+  p.video.cancelVideoFrameCallback = id => callbacks.delete(id);
+  p.cover.showSharpLook(() => p.video, {key:'return', minHeight:720, ready:()=>true, onReady:()=>ready++}, () => true);
+  assert.equal(p.box.children.length,2,'stale high metadata must not expose a tiny replacement');
+  const old = callbacks.values().next().value;
+  p.video.currentSrc = 'new'; p.video.videoWidth = 256; p.video.videoHeight = 144;
+  old(p.clock.t,{width:1280,height:720});
+  await p.advance(150);
+  assert.equal(ready,0);
+  assert.notEqual(p.box.children[1].style.set.opacity,'0');
+  // A portrait intermediate tier is not a true 720p frame.
+  p.video.videoWidth=480;p.video.videoHeight=854;
+  function frame(w,h){const [id,fn]=callbacks.entries().next().value;callbacks.delete(id);fn(p.clock.t,{width:w,height:h});}
+  frame(480,854);frame(480,854);
+  assert.notEqual(p.box.children[1].style.set.opacity,'0');
+  p.video.videoWidth=720;p.video.videoHeight=1280;
+  frame(720,1280);frame(720,1280);
+  assert.equal(p.box.children[1].style.set.opacity,'0');
+  await p.advance(120);
+  assert.equal(ready,1);
+  assert.equal(p.box.children.length,1);
+});
+
+
+test('paused return with stale HD dimensions stays covered until a fresh decoded frame', async () => {
+  const p=page(); p.video.paused=true;
+  p.video.videoWidth=1280; p.video.videoHeight=720;
+  let fresh, serial=0; p.video.requestVideoFrameCallback=fn=>{fresh=fn;return ++serial;};
+  p.video.cancelVideoFrameCallback=()=>{};
+  p.cover.showSharpLook(()=>p.video,{key:'paused', minHeight:720, ready:()=>true},()=>true);
+  await p.advance(1000);
+  assert.equal(p.box.children.length,2);
+  fresh(p.clock.t,{width:1280,height:720});
+  await p.advance(120);
+  assert.equal(p.box.children.length,1);
 });

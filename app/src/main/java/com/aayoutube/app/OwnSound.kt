@@ -1,39 +1,83 @@
 package com.aayoutube.app
 
-/**
- * Whose sound does Android mean by "music is active"? Chromium keeps its output running, silently, for ten seconds after
- * our player has stopped. That was taken for another app: a change from Video to Music in the car stood still until the
- * user pressed Play, and the next video was not asked for after an end (both on Dec 30, 2026).
- *
- * Android gives every output a number of its own, but doesn't say whose it is. So the numbers that go along with our
- * playing are kept. Another app's output comes as our player stops, so what has just begun is not ours yet.
- */
+/** Android can retain a silent output after Chromium pauses. The public
+ * playback configurations are device-wide and their caller identity may be
+ * anonymized. Track short-lived observations, not a claim of UID ownership.
+ * Main-thread reports and Javascript bridge queries can arrive concurrently. */
 internal class OwnSound {
     private val since = HashMap<String, Long>()
     private var playedAt = 0L
+    private var observedAt = 0L
+    private var stoppedAt = 0L
+    private var single: String? = null
+    private var singleSince = 0L
+    private var samples = 0
 
-    /** [outputs]: what sounds now, looked at while our own player plays, every second or so. */
-    fun playing(outputs: Set<String>, nowMs: Long) {
+    /** The stricter spontaneous-pause evidence requires one continuously
+     * observed, numbered output, never concurrent or anonymous players. */
+    @Synchronized fun playing(outputs: Set<String>, nowMs: Long) {
         playedAt = nowMs
-        since.keys.retainAll(outputs)
-        outputs.forEach { since.putIfAbsent(it, nowMs) }
+        observedAt = nowMs
+        stoppedAt = 0L
+        val valid = outputs.size in 1..MAX_OUTPUTS && outputs.all(::numbered)
+        if (!valid) since.clear()
+        else {
+            since.keys.retainAll(outputs)
+            outputs.forEach { since.putIfAbsent(it, nowMs) }
+        }
+        val next = if (valid) outputs.singleOrNull() else null
+        if (next == null || next != single || nowMs < singleSince) {
+            single = next
+            singleSince = nowMs
+            samples = if (next == null) 0 else 1
+        } else samples = (samples + 1).coerceAtMost(3)
     }
 
-    /** Our player has just stopped. The last look at it can be a while ago: a page behind others reports seldom. */
-    fun stopped(nowMs: Long) { if (since.isNotEmpty()) playedAt = nowMs }
+    /** A repeated paused report is not a fresh stop or a fresh observation. */
+    @Synchronized fun stopped(nowMs: Long) {
+        if (stoppedAt == 0L && since.isNotEmpty()) {
+            stoppedAt = nowMs
+            playedAt = nowMs // deliberate handoff/end can have sparse reports
+        }
+    }
 
-    /** Only our own output is left, and soon it stops too. False when in doubt: then another app has the sound. */
-    fun onlyOurs(outputs: Set<String>, nowMs: Long): Boolean =
-        outputs.isNotEmpty() && playedAt != 0L && nowMs - playedAt <= TAIL_MS &&
+    @Synchronized fun clear() {
+        since.clear()
+        playedAt = 0L; observedAt = 0L; stoppedAt = 0L
+        single = null; singleSince = 0L; samples = 0
+    }
+
+    /** Existing deliberate handoff/end path, with anonymous outputs rejected. */
+    @Synchronized fun onlyOurs(outputs: Set<String>, nowMs: Long): Boolean =
+        outputs.isNotEmpty() && outputs.all(::numbered) && playedAt != 0L &&
+            nowMs - playedAt in 0..TAIL_MS &&
             outputs.all { since[it]?.let { from -> playedAt - from >= SETTLED_MS } == true }
 
-    companion object {
-        /** Chromium's ten seconds, and some time for the report of the stop. */
-        const val TAIL_MS = 13_000L
-        /** Another app that takes the sound stops our player much sooner than this. */
-        const val SETTLED_MS = 2_500L
+    private fun settled(nowMs: Long): Boolean =
+        single != null && samples >= 2 && observedAt - singleSince >= SETTLED_MS &&
+            stoppedAt != 0L && stoppedAt - observedAt in 0..MAX_OBSERVATION_AGE_MS &&
+            nowMs - stoppedAt in 0..TAIL_MS
 
-        /** Android's number of an output. [text] is its description, as the number has no call of its own. */
-        fun key(text: String): String? = Regex("piid:(\\d+)").find(text)?.groupValues?.get(1)
+    /** A possible tail is evidence to WAIT for normal focus return, not
+     * permission to acquire focus or a verified identity. */
+    @Synchronized fun possibleTail(outputs: Set<String>, nowMs: Long): Boolean =
+        settled(nowMs) && outputs.singleOrNull() == single
+
+    /** Quiet after a well-observed stop still gets a bounded transient-focus
+     * grace; calling this never resets the stop time. */
+    @Synchronized fun quietGrace(nowMs: Long): Boolean =
+        settled(nowMs) && nowMs - stoppedAt < OtherMediaHoldPolicy.FOCUS_GRACE_MS
+
+    companion object {
+        const val TAIL_MS = 13_000L
+        const val SETTLED_MS = 2_500L
+        private const val MAX_OUTPUTS = 16
+        private const val MAX_OBSERVATION_AGE_MS = 15_000L
+        private val idPattern = Regex("piid:(\\d+)")
+        private fun numbered(s: String): Boolean = s.toIntOrNull()?.let { it > 0 } == true
+
+        /** Best-effort platform diagnostic identifier, unavailable on some
+         * versions. Never accept a missing, negative or duplicate value. */
+        fun key(text: String): String? = idPattern.find(text)?.groupValues?.get(1)?.takeIf(::numbered)
     }
 }

@@ -1123,9 +1123,11 @@ object WebHost {
 
     /** Set while the app itself resumes playback (recovery), so it is not taken for the user's Play. */
     private var automaticPlay = false
-    private fun autoPlay() {
+    private var recoveringPlay = false
+    private fun autoPlay(recovery: Boolean = false) {
         automaticPlay = true
-        try { cmd("play") } finally { automaticPlay = false }
+        recoveringPlay = recovery
+        try { cmd("play") } finally { automaticPlay = false; recoveringPlay = false }
     }
 
     /** Player buttons for the car screen: play, pause, next, prev. */
@@ -1151,7 +1153,9 @@ object WebHost {
         val userPlay = name == "play" && !automaticPlay
         if (userPlay && otherMediaHeldSince != 0L) endOtherMediaHold("user pressed Play")
         if (name == "play" && !snapshot.value.playing) unseenVideo.beforePlay()
-        js(if (userPlay) "window.__aay&&window.__aay.cmd('play','user')" else "window.__aay&&window.__aay.cmd('$name')")
+        js(if (userPlay) "window.__aay&&window.__aay.cmd('play','user')"
+            else if (name == "play" && recoveringPlay) "window.__aay&&window.__aay.cmd('play','recovery')"
+            else "window.__aay&&window.__aay.cmd('$name')")
         if (name == "pause") {
             // The new player can be seconds ahead of the one that was heard.
             if (heardMs != null) cmd("seek", (heardMs / 1000.0).toString())
@@ -2331,6 +2335,9 @@ object WebHost {
         main.removeCallbacks(droppedResumeJudge)
         endOtherMediaHold(reason)
         unregisterOtherMediaWatch() // idempotent: also clears a stray timed wake lock
+        ownSound.clear()
+        ownSoundAt = 0L
+        lastRecoveryAudioDecision = null
     }
 
     // Device heat: above SEVERE the page caps quality at 1080p until it cools.
@@ -2419,10 +2426,26 @@ object WebHost {
             main.postDelayed(droppedResume, qualityDelay)
             return@Runnable
         }
-        val active = otherMediaActive()
+        val decision = recoveryAudioDecision()
         othersHeard = false
-        AppLog.add("FOCUS", "Native recovery decision: external audio or residual output=$active")
-        if (active) startOtherMediaHold("native resume") else if (mayResumeAgain()) autoPlay()
+        if (lastRecoveryAudioDecision != decision) {
+            lastRecoveryAudioDecision = decision
+            AppLog.add("FOCUS", "Native recovery audio decision: " + when (decision) {
+                OtherMediaHoldPolicy.AudioDecision.CLEAR -> "quiet or deliberate own handoff"
+                OtherMediaHoldPolicy.AudioDecision.DEFER -> "possible output tail or transient focus grace; waiting without a hold"
+                OtherMediaHoldPolicy.AudioDecision.HOLD -> "external or unverified active output / call"
+            })
+        }
+        when (decision) {
+            OtherMediaHoldPolicy.AudioDecision.HOLD -> startOtherMediaHold("native resume")
+            OtherMediaHoldPolicy.AudioDecision.DEFER -> deferRecoveryJudge()
+            OtherMediaHoldPolicy.AudioDecision.CLEAR -> if (mayResumeAgain()) autoPlay(recovery = true)
+        }
+    }
+
+    private fun deferRecoveryJudge() {
+        main.removeCallbacks(droppedResumeJudge)
+        main.postDelayed(droppedResumeJudge, OtherMediaHoldPolicy.DEFER_POLL_MS)
     }
 
     // ------------------------------------------------- other app's media (audio focus)
@@ -2431,29 +2454,48 @@ object WebHost {
     private var otherMediaCallbackPending = false
     private var otherMediaQuietFromCallback = false
 
-    /**
-     * [ownStop]: our player stopped for a reason of our own, a change between Video and Music or the end of a video. Then
-     * what is left of its sound is no other app. After any other stop it counts as one, because another app may have
-     * taken the sound already and still be loading its own: it needs that time.
-     */
-    internal fun otherMediaActive(ownStop: Boolean = modeHandoffStartedAt != 0L): Boolean = !handover.active && runCatching {
-        val am = app.getSystemService(android.media.AudioManager::class.java)
-        OtherMediaHoldPolicy.othersActive(am.isMusicActive && !(ownStop && ownSound.onlyOurs(outputs(am), SystemClock.elapsedRealtime())), am.mode)
-    }.getOrDefault(false)
+    /** Deliberate handoffs retain their existing tail handling. Unexpected
+     * pauses distinguish possible residual output from unknown/external
+     * sound: let Chromium's focus gain resume naturally without declaring a
+     * hold, and never acquire focus solely because a tail looks familiar. */
+    internal fun otherMediaActive(ownStop: Boolean = modeHandoffStartedAt != 0L): Boolean =
+        recoveryAudioDecision(ownStop) == OtherMediaHoldPolicy.AudioDecision.HOLD
+
+    internal fun recoveryAudioDecision(ownStop: Boolean = modeHandoffStartedAt != 0L): OtherMediaHoldPolicy.AudioDecision =
+        runCatching {
+            val am = app.getSystemService(android.media.AudioManager::class.java)
+            val mode = am.mode
+            if (handover.active && mode <= 0) return@runCatching OtherMediaHoldPolicy.AudioDecision.CLEAR
+            val music = am.isMusicActive
+            val now = SystemClock.elapsedRealtime()
+            val output = if (music) runCatching { outputs(am) }.getOrDefault(emptySet()) else emptySet()
+            OtherMediaHoldPolicy.recoveryAudio(music, mode, ownStop,
+                ownStop && ownSound.onlyOurs(output, now), music && ownSound.possibleTail(output, now),
+                ownSound.quietGrace(now) && !(visibilityChangedAt != 0L && now - visibilityChangedAt in 0..2_500L))
+        }.getOrDefault(OtherMediaHoldPolicy.AudioDecision.HOLD)
 
     private val ownSound = OwnSound()
     private var ownSoundAt = 0L
+    private var lastRecoveryAudioDecision: OtherMediaHoldPolicy.AudioDecision? = null
 
-    /** The players that sound now, by Android's own numbers. One without a number is nobody's we know. */
-    private fun outputs(am: android.media.AudioManager): Set<String> =
-        am.activePlaybackConfigurations.mapTo(HashSet()) { OwnSound.key(it.toString()) ?: "?" }
+    /** Best-effort numbered playback configurations, not platform UID
+     * identity. Duplicate or missing numbers make a sample ambiguous. */
+    private fun outputs(am: android.media.AudioManager): Set<String> {
+        val configs = am.activePlaybackConfigurations
+        val identifiers = configs.mapTo(HashSet()) { OwnSound.key(it.toString()) ?: "?" }
+        if (identifiers.size != configs.size) identifiers.add("?")
+        return identifiers
+    }
 
-    /** Our player is heard: these outputs belong to it. */
     private fun noteOwnSound() {
         val now = SystemClock.elapsedRealtime()
         if (now - ownSoundAt < 1_000L) return
         ownSoundAt = now
-        runCatching { ownSound.playing(outputs(app.getSystemService(android.media.AudioManager::class.java)), now) }
+        val observed = runCatching {
+            val am = app.getSystemService(android.media.AudioManager::class.java)
+            if (am.mode == android.media.AudioManager.MODE_NORMAL && am.isMusicActive) outputs(am) else emptySet()
+        }.getOrDefault(emptySet())
+        ownSound.playing(observed, now)
     }
 
     // ---------------------------------------------------------------- connection loss
@@ -2504,7 +2546,7 @@ object WebHost {
         otherMediaQuietFromCallback = false
         main.removeCallbacks(droppedResume)
         main.removeCallbacks(droppedResumeJudge)
-        AppLog.add("FOCUS", "Another app is playing media; paused until it stops ($reason)")
+        AppLog.add("FOCUS", "External or unverified active audio; waiting for quiet ($reason)")
         js("window.__aay&&window.__aay.mediaHold&&window.__aay.mediaHold(true)")
         registerOtherMediaWatch()
         main.removeCallbacks(otherMediaPoll)
@@ -2582,7 +2624,7 @@ object WebHost {
             if (otherMediaHeldSince == 0L) return
             if (!playbackWanted) { endOtherMediaHold("playback no longer wanted", giveUp = true); return }
             val now = SystemClock.elapsedRealtime()
-            val active = otherMediaActive()
+            val active = recoveryAudioDecision() != OtherMediaHoldPolicy.AudioDecision.CLEAR
             if (active) otherMediaQuietFromCallback = false
             else if (otherMediaCallbackPending) otherMediaQuietFromCallback = true
             otherMediaCallbackPending = false
@@ -2595,7 +2637,7 @@ object WebHost {
                     OtherMediaHoldPolicy.pollDelay(active, otherMediaQuietSince, now, otherMediaQuietFromCallback))
                 OtherMediaHoldPolicy.Step.RESUME -> {
                     endOtherMediaHold("other media stopped")
-                    if (keepRecovering()) autoPlay()
+                    if (keepRecovering()) autoPlay(recovery = true)
                 }
                 OtherMediaHoldPolicy.Step.GIVE_UP -> {
                     endOtherMediaHold("hold expired", giveUp = true)
@@ -2661,6 +2703,7 @@ object WebHost {
         if (nextVideo.active) playbackWanted = true
         else if (incoming.ended || incoming.id.isBlank()) playbackWanted = false
         if (incoming.playing || incoming.buffering || incoming.id != previous.id || !playbackWanted) {
+            lastRecoveryAudioDecision = null
             // A decision for an older video or playback state is obsolete.
             main.removeCallbacks(droppedResume)
             main.removeCallbacks(droppedResumeJudge)
@@ -2690,7 +2733,9 @@ object WebHost {
         // The video may have been paused or loading when it could have been hidden: try again as it plays.
         if (!s.playing && !s.buffering && previous.playing) unseenVideo.onPaused { snapshot.value.let { !it.playing && !it.buffering } }
         if (s.playing) unseenVideo.refresh()
-        else if (unexpectedlySilent()) unseenVideo.onSilence { unexpectedlySilent() && !otherMediaActive() }
+        else if (unexpectedlySilent()) unseenVideo.onSilence {
+            unexpectedlySilent() && recoveryAudioDecision() == OtherMediaHoldPolicy.AudioDecision.CLEAR
+        }
         PhoneMirror.onEngineState(previous, s)
         if (s.playing) unexpectedPauseRecoveryUntil = 0L
         send(Msg.STATE, s.toBundle())
@@ -3040,6 +3085,15 @@ class WebBridge(private val generation: Int, private val bridgeToken: String) {
         val active = WebHost.otherMediaActive()
         if (active) WebHost.postOtherMediaHold(generation)
         return active
+    }
+
+    /** CLEAR=0, DEFER=1 (no ownership assertion or hard hold), HOLD=2. */
+    @JavascriptInterface
+    fun otherMediaRecoveryState(token: String?): Int {
+        if (!authorized(token)) return 2
+        val decision = WebHost.recoveryAudioDecision()
+        if (decision == OtherMediaHoldPolicy.AudioDecision.HOLD) WebHost.postOtherMediaHold(generation)
+        return decision.ordinal
     }
 
     /** Swipe down on the playing video. */

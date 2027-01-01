@@ -16,6 +16,7 @@ object Versions {
     private val WIDEVINE = UUID(-0x121074568629b532L, -0x5c37d8232ae2de13L)
 
     fun collect(context: Context): List<Group> {
+        if (OtherMediaHoldPolicy.verifySynthetic()) android.util.Log.i("AAY-RECOVERY", "RECOVERY_AUDIO_DECISION_SYNTHETIC_OK")
         val pm = context.packageManager
         val webPkg = runCatching { WebViewCompat.getCurrentWebViewPackage(context) }.getOrNull()
         val chrome = runCatching {

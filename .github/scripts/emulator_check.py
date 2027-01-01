@@ -200,6 +200,8 @@ def pages():
             # About is deliberately the first load point for this diagnostic.
             find("Rust (verified)")
             ok("bundled Rust timed-text JNI parsed a synthetic fixture")
+            wait_for("actual minified recovery decision parity",
+                     lambda: "RECOVERY_AUDIO_DECISION_SYNTHETIC_OK" in shell("logcat -d -s AAY-RECOVERY:I", check=False), 15)
             snapshot_after_about(sys.argv[1], "candidate-after-about")
         screenshot(f"4-{number}-{row.lower().replace(' ', '-')}")
         back()

@@ -4628,3 +4628,49 @@ test('mini layout coalesces repeated equal synthetic viewport resizes', () => {
   p.window.__aay.mini(false);p.flush();
   assert.equal(calls,2,'full-size transition still updates actual geometry');
 });
+
+test('a possible audio tail defers a PiP interruption without hard hold, until genuine quiet', () => {
+  const p=playerPage({quality:true});
+  let state=1, holds=0;
+  p.window.AAYNative.otherMediaRecoveryState=()=>state;
+  p.window.AAYNative.otherMediaHold=()=>{holds++;return true;};
+  p.flush();p.window.__aay.pip(true);
+  p.video.currentTime=42;p.video.paused=true;p.video.trigger('pause');
+  p.advance(3000);p.flush();
+  assert.equal(p.video.paused,true,'no focus request on possible tail');
+  assert.equal(holds,0,'not declared another app');
+  state=0;
+  p.advance(7000);p.window.__aay.checkBackgroundPlayback();p.flush();
+  assert.equal(p.video.paused,false,'eligible quiet resumes normal recovery');
+  assert.ok(p.video.currentTime>=42);
+});
+
+test('explicit Pause wins over a deferred recovery even when audio later becomes quiet', () => {
+  const p=playerPage({quality:true});
+  let state=1;
+  p.window.AAYNative.otherMediaRecoveryState=()=>state;
+  p.flush();p.window.__aay.pip(true);
+  p.video.paused=true;p.video.trigger('pause');
+  p.advance(400);p.window.__aay.cmd('pause');state=0;
+  p.window.__aay.cmd('play','recovery');
+  p.advance(8000);p.flush();
+  assert.equal(p.video.paused,true);
+});
+
+test('Smart Song stale HD label keeps the same return guard until confirmed fresh frames', () => {
+  const cover=fakeCover(),looks=[];
+  cover.showSharpLook=(player,look)=>looks.push(look);
+  cover.endSharpLook=()=>{};
+  const {p}=songPage({cover,cfg:{preferredQuality:'hd720'}});
+  leave(p);p.player.setCurrentQuality('tiny');p.video.videoHeight=144;p.video.videoWidth=256;
+  cover.end();p.flush();comeBack(p);
+  const first=looks.at(-1);
+  assert.ok(first);
+  p.player.setCurrentQuality('hd720');p.video.videoHeight=720;p.video.videoWidth=1280;
+  p.window.__aay.applyQuality();
+  assert.equal(looks.at(-1).key,first.key,'do not clear the owed transition from label/dimensions alone');
+  looks.at(-1).onReady();
+  const count=looks.length;
+  p.window.__aay.applyQuality();
+  assert.equal(looks.length,count,'fresh frame confirmation completes the return without recreating the mask');
+});

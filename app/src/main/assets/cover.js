@@ -496,25 +496,37 @@
   Picture.prototype.place = function () {
     var v = this.player(), k = this.canvas;
     if (!v || !v.parentNode) return;
-    if (k.parentNode !== v.parentNode || k.previousSibling !== v) v.parentNode.insertBefore(k, v.nextSibling);
     var is = window.getComputedStyle(v), fixed = is.position === 'fixed';
-    // On return from PiP the media element can still report the OLD small
-    // dimensions even while the player container has expanded. Anchor the
-    // sharp placeholder to the known player viewport with percentages so it
-    // resizes in the very same layout pass (not to a stale 240px video box).
-    // Never size it to an arbitrary ancestor such as the whole watch page.
-    var parent = v.parentNode, viewport = '#movie_player,.html5-video-player,.html5-video-container';
-    var fills = !!(this.minHeight && parent.matches && parent.matches(viewport) &&
-      window.getComputedStyle(parent).position !== 'static');
-    if (!fills && this.minHeight && v.offsetParent && v.offsetParent.matches &&
-        v.offsetParent.matches(viewport) && k.offsetParent === v.offsetParent) fills = true;
+    // A nested/static wrapper may still be the old PiP size. Use the
+    // nearest positioned *known* player viewport, not the old video box
+    // or an arbitrary watch-page ancestor.
+    var parent = v.parentNode, anchor = parent, viewport = '#movie_player,.html5-video-player,.html5-video-container';
+    var fills = false;
+    if (this.minHeight) {
+      for (var node = parent, depth = 0; node && depth < 6; node = node.parentNode, depth++) {
+        if (node.matches && node.matches(viewport) && window.getComputedStyle(node).position !== 'static') {
+          anchor = node; fills = true; break;
+        }
+      }
+    }
+    if (anchor === parent) {
+      if (k.parentNode !== parent || k.previousSibling !== v) parent.insertBefore(k, v.nextSibling);
+    } else if (k.parentNode !== anchor) anchor.insertBefore(k, null);
+    var rect = fixed && !fills && v.getBoundingClientRect ? v.getBoundingClientRect() : null;
+    var z = is.zIndex;
+    if (this.minHeight) {
+      var layer = parseInt(z, 10);
+      z = isFinite(layer) ? String(Math.min(2147483646, layer + 1)) : '1';
+    }
     var style = { position: fills ? 'absolute' : fixed ? 'fixed' : 'absolute',
-      left: fills ? '0' : v.offsetLeft + 'px', top: fills ? '0' : v.offsetTop + 'px',
-      width: fills ? '100%' : v.offsetWidth + 'px', height: fills ? '100%' : v.offsetHeight + 'px',
+      left: fills ? '0' : (rect ? rect.left : v.offsetLeft) + 'px',
+      top: fills ? '0' : (rect ? rect.top : v.offsetTop) + 'px',
+      width: fills ? '100%' : (rect ? rect.width : v.offsetWidth) + 'px',
+      height: fills ? '100%' : (rect ? rect.height : v.offsetHeight) + 'px',
       right: 'auto', bottom: 'auto', margin: '0', 'max-width': 'none', 'max-height': 'none',
       'object-fit': fills ? 'contain' : is.objectFit, 'object-position': fills ? '50% 50%' : is.objectPosition,
       transform: fills ? 'none' : is.transform, 'transform-origin': is.transformOrigin,
-      'z-index': is.zIndex, background: '#000', display: 'block', 'pointer-events': 'none' };
+      'z-index': z, background: '#000', display: 'block', 'pointer-events': 'none' };
     this.styled = this.styled || {};
     for (var name in style) if (this.styled[name] !== style[name]) k.style.setProperty(name, this.styled[name] = style[name], 'important');
   };
@@ -522,14 +534,19 @@
   Picture.prototype.highReady = function (frame) {
     var v = this.player(), h = this.minHeight;
     var wide = Math.ceil(h * 16 / 9);
+    function enough(w, height) {
+      return Math.min(w, height) >= h || Math.max(w, height) >= wide;
+    }
     return !!(v && (!this.qualityReady || this.qualityReady()) && !v.seeking && v.readyState >= (v.paused ? 2 : 3) &&
-      (v.videoHeight >= h || v.videoWidth >= wide) && (!frame || !frame.width || !frame.height ||
-        frame.height >= h || frame.width >= wide));
+      enough(v.videoWidth, v.videoHeight) && (!frame || !frame.width || !frame.height || enough(frame.width, frame.height)));
   };
   Picture.prototype.paintSharp = function (i) {
     if (!i || this.paintedImage === i) return;
     var width = i.naturalWidth || i.width, originalHeight = i.naturalHeight || i.height;
     if (!(width > 256 && originalHeight > 144)) return;
+    var stillTarget = Math.min(480, this.minHeight || 0);
+    if (stillTarget && Math.min(width, originalHeight) < stillTarget &&
+        Math.max(width, originalHeight) < Math.ceil(stillTarget * 16 / 9)) return;
     var height = i.tagName === 'CANVAS' ? originalHeight : Math.min(originalHeight, Math.round(width * 9 / 16));
     if (this.paint(i, width, height, (originalHeight - height) >> 1)) this.paintedImage = i;
   };
@@ -539,10 +556,20 @@
     this.frameVideo = null; this.frameHandle = null;
   };
   Picture.prototype.showSharp = function () {
-    var p = this, near = 0, lastFrameAt = 0, frameCount = -1, video = null;
+    var p = this, near = 0, lastFrameAt = 0, frameCount = -1, video = null, source = null;
     if (this.shown) return;
     this.canvas.width = 960; this.canvas.height = 540;
     this.canvas.className = 'aay-still';
+    // Do not display the intentionally tiny stream while a fresh requested
+    // picture is decoding. If no sharp still exists, give a deliberate,
+    // static loading state rather than a stale or stretched low-res frame.
+    guarded(function () {
+      var ctx = p.canvas.getContext('2d', { alpha: false });
+      ctx.fillStyle = '#10131a'; ctx.fillRect(0, 0, 960, 540);
+      ctx.fillStyle = '#e5eaf0'; ctx.font = '24px sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('Loading picture…', 480, 270);
+    });
     guarded(function () { p.paintSharp(p.image); });
     guarded(function () { p.place(); });
     calmly(true);
@@ -559,13 +586,15 @@
     function watch(v) {
       if (!p.shown || !v || typeof v.requestVideoFrameCallback !== 'function' || p.frameHandle != null) return;
       p.frameVideo = v;
+      var watchedSource = v.currentSrc;
       p.frameHandle = v.requestVideoFrameCallback(function (_, frame) {
         // A callback queued for the old video cannot reveal its replacement.
         if (!p.shown || p.frameVideo !== v) return;
         p.frameHandle = null;
         if (!p.same()) return p.end();
-        if (v !== p.player()) return;
+        if (v !== p.player() || watchedSource !== v.currentSrc) return;
         lastFrameAt = Date.now();
+        if (v.paused && p.highReady(frame)) { near = 1; }
         sample(p.highReady(frame));
         watch(v);
       });
@@ -573,20 +602,20 @@
     function check() {
       if (!p.same()) return p.end();
       var v = p.player(), now = Date.now();
-      if (v !== video) {
-        p.cancelFrame(); video = v; near = 0; lastFrameAt = now; frameCount = -1;
+      if (v !== video || (v && v.currentSrc) !== source) {
+        p.cancelFrame(); video = v; source = v && v.currentSrc; near = 0; lastFrameAt = now; frameCount = -1;
         if (p.fades) p.resetFade();
       }
       guarded(function () { p.paintSharp(p.image); p.place(); });
       if (!p.highReady()) sample(false);
-      else if (v.paused || typeof v.requestVideoFrameCallback !== 'function') sample(true);
-      else if (now - lastFrameAt >= 200) {
+      else if (typeof v.requestVideoFrameCallback !== 'function' || now - lastFrameAt >= 200) {
         // Some WebViews cull callbacks behind an opaque canvas. A progressing decoder
         // is sufficient as a fallback; unchanged or reset counters are not a frame.
         var count = -1;
         guarded(function () { if (v.getVideoPlaybackQuality) count = v.getVideoPlaybackQuality().totalVideoFrames; });
         if (frameCount >= 0 && count > frameCount) sample(true);
         else if (count < frameCount) sample(false);
+        // With neither fresh callbacks nor decoder counts, retain the still rather than reveal an unverified frame.
         frameCount = count;
       }
       guarded(function () { watch(v); });
@@ -639,6 +668,7 @@
   Picture.prototype.leave = function () {
     if (this.leaving || this.minHeight && !this.highReady()) return;
     this.leaving = Date.now();
+    if (this.minHeight) { this.revealVideo = this.player(); this.revealSource = this.revealVideo && this.revealVideo.currentSrc; }
     if (!this.shown || !this.same()) return this.end();
     this.fade();
   };
@@ -656,9 +686,16 @@
     var fadeMs = this.minHeight ? SHARP_FADE_MS : SOFT_MS;
     this.canvas.style.setProperty('transition', 'opacity ' + fadeMs + 'ms linear', 'important');
     this.canvas.style.setProperty('opacity', '0', 'important');
-    this.fadeTimer = setTimeout(function () { if (p.minHeight && !p.highReady()) p.resetFade(); else p.end(); }, fadeMs + 16);
+    this.fadeTimer = setTimeout(function () {
+      if (p.minHeight && (!p.highReady() || !p.same() || p.player() !== p.revealVideo ||
+          p.player().currentSrc !== p.revealSource)) {
+        if (!p.same()) p.end(); else p.resetFade();
+      } else p.end(!!p.minHeight);
+    }, fadeMs + 16);
   };
-  Picture.prototype.end = function () {
+  Picture.prototype.end = function (revealed) {
+    var ready = revealed && this.shown && this.same() ? this.onReady : null;
+    this.onReady = null;
     if (this.shown) log('the picture in front stayed for ' + ((Date.now() - this.shown) / 1000).toFixed(1) + ' s' + (this.moves ? ' and moved' : ''));
     this.shown = 0;
     this.cancelFrame();
@@ -671,6 +708,7 @@
     calmly(false);
     k.width = k.height = 0;
     if (copy) this.reel.end(copy);
+    if (ready) guarded(ready);
   };
 
   var READY_MS = 9000, NEED_S = 18, LONGEST_MS = 25000;
@@ -681,7 +719,7 @@
     if (!seen || !seen.minHeight || !player() || !same()) return;
     if (sharpLook && sharpLook.key === seen.key && sharpLook.minHeight === seen.minHeight) {
       if (seen.image) sharpLook.image = seen.image;
-      sharpLook.same = same; sharpLook.qualityReady = seen.ready;
+      sharpLook.same = same; sharpLook.qualityReady = seen.ready; sharpLook.onReady = seen.onReady;
       guarded(function () { sharpLook.place(); });
       return;
     }
@@ -690,7 +728,9 @@
     picture.key = seen.key;
     picture.qualityReady = seen.ready;
     picture.since = seen.since;
-    if (picture.highReady()) return;
+    picture.onReady = seen.onReady;
+    // High dimensions/quality labels can still describe the OLD stream.
+    // A new visible return always waits for fresh decoded picture evidence.
     sharpLook = picture;
     guarded(function () { picture.show(); });
   }

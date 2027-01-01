@@ -49,18 +49,35 @@ class OtherMediaHoldPolicyTest {
         assertEquals(Step.GIVE_UP, OtherMediaHoldPolicy.step(false, 1_000L, 1_000L, 1_000L + max))
     }
 
+    @Test fun possibleTailDefersRatherThanTakingFocusOrDeclaringAnotherApp() {
+        assertTrue(OtherMediaHoldPolicy.verifySynthetic())
+        val hold = OtherMediaHoldPolicy.AudioDecision.HOLD
+        val clear = OtherMediaHoldPolicy.AudioDecision.CLEAR
+        val defer = OtherMediaHoldPolicy.AudioDecision.DEFER
+        assertEquals(hold, OtherMediaHoldPolicy.recoveryAudio(true, 0, false, false, false, true))
+        assertEquals(hold, OtherMediaHoldPolicy.recoveryAudio(true, 2, true, true, true, true))
+        assertEquals(defer, OtherMediaHoldPolicy.recoveryAudio(true, 0, false, false, true, false))
+        assertEquals(clear, OtherMediaHoldPolicy.recoveryAudio(false, 0, false, false, false, false))
+        assertEquals(clear, OtherMediaHoldPolicy.recoveryAudio(true, 0, true, true, true, false))
+    }
     @Test fun nativeAndPageNeverResumeOverAnotherApp() {
         fun read(p: String) = listOf(File(p), File("../$p")).first { it.isFile }.readText()
         val web = read("app/src/main/java/com/aayoutube/app/WebHost.kt")
         assertTrue(web.contains("main.postDelayed(droppedResume, OtherMediaHoldPolicy.SETTLE_MS)"))
         val judge = web.substringAfter("private val droppedResumeJudge: Runnable = Runnable {").substringBefore("\n    }")
-        assertTrue(judge.contains("val active = otherMediaActive()"))
-        // Recovery resumes as an automatic Play (a real hold still wins over it).
-        assertTrue(judge.contains("if (active) startOtherMediaHold(\"native resume\") else if (mayResumeAgain()) autoPlay()"))
-        assertTrue(judge.indexOf("val active = otherMediaActive()") < judge.indexOf("if (active)"))
+        assertTrue(judge.contains("val decision = recoveryAudioDecision()"))
+        assertTrue(judge.contains("AudioDecision.HOLD -> startOtherMediaHold(\"native resume\")"))
+        assertTrue(judge.contains("AudioDecision.DEFER -> deferRecoveryJudge()"))
+        assertTrue(web.contains("main.postDelayed(droppedResumeJudge, OtherMediaHoldPolicy.DEFER_POLL_MS)"))
+        assertTrue(judge.contains("AudioDecision.CLEAR -> if (mayResumeAgain()) autoPlay(recovery = true)"))
+        assertTrue(judge.indexOf("val decision = recoveryAudioDecision()") < judge.indexOf("AudioDecision.HOLD -> startOtherMediaHold"))
+        assertTrue(web.contains("fun otherMediaRecoveryState(token: String?): Int"))
         assertTrue(web.contains("fun otherMediaHold(token: String?): Boolean"))
         val js = read("app/src/main/assets/aay.js")
         assertTrue(js.contains("N.otherMediaHold(BRIDGE_TOKEN)"))
+        assertTrue(js.contains("N.otherMediaRecoveryState(BRIDGE_TOKEN)"))
+        assertTrue(js.contains("if (state === 1) return true;"))
+        assertTrue(js.contains("arg === 'recovery' && (PAUSED || bgWatch.explicitPause || bgWatch.held || recoveryAudioBlocked())"))
         assertTrue(js.contains("if (bgWatch.held) return;"))
         assertTrue(js.contains("A.mediaHold = function (on, giveUp)"))
     }

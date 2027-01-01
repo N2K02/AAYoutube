@@ -2458,6 +2458,21 @@
   // Another app took the audio (music, video, call): Chromium paused us. Do not
   // grab focus back; native resumes once the other media has stopped.
   var MEDIA_SETTLE_MS = 2500;
+  function recoveryAudioBlocked() {
+    try {
+      var state = N && typeof N.otherMediaRecoveryState === 'function' ? N.otherMediaRecoveryState(BRIDGE_TOKEN) :
+        N && typeof N.otherMediaHold === 'function' && N.otherMediaHold(BRIDGE_TOKEN) ? 2 : 0;
+      // A possible tail/transient focus is NOT a hard hold: let Chromium
+      // regain focus itself, and do not issue Play until actually eligible.
+      if (state === 1) return true;
+      if (state === 2) {
+        bgWatch.held = true;
+        console.log('[aay] external or unverified audio: not resuming');
+        return true;
+      }
+    } catch (e) {}
+    return false;
+  }
   A.mediaHold = function (on, giveUp) {
     if (on) {
       stopCover('another app has the sound');
@@ -2542,13 +2557,7 @@
     var modeHandoff = fastLayoutRecovery();
     // Surface detach during a car mode handoff is our own pause, not another app's focus: resume fast.
     if (bgWatch.pausedAt && Date.now() - bgWatch.pausedAt < (modeHandoff ? 120 : MEDIA_SETTLE_MS)) return;
-    try {
-      if (N && typeof N.otherMediaHold === 'function' && N.otherMediaHold(BRIDGE_TOKEN)) {
-        bgWatch.held = true;
-        console.log('[aay] another app is playing media: not resuming');
-        return;
-      }
-    } catch (e) {}
+    if (recoveryAudioBlocked()) return;
     // Offline: a retry cannot succeed. Keep the intent without growing the backoff; the
     // connection's return resumes playback (A.recoverNetwork / 'online').
     if (!net.online || navigator.onLine === false) return;
@@ -3316,6 +3325,7 @@
   }
   playsSoon.asked = 0;
   A.cmd = function (c, arg) {
+    if (c === 'play' && arg === 'recovery' && (PAUSED || bgWatch.explicitPause || bgWatch.held || recoveryAudioBlocked())) return;
     restEnds('command');
     playsSoon.asked++;
     if (c !== 'play') stopCover(c);
@@ -3774,6 +3784,7 @@
         try {
           if (typeof p.getPlayerState === 'function' && p.getPlayerState() !== 2) return;
         } catch (e) { return; }
+        if (recoveryAudioBlocked()) return;
         console.log('[aay] car reconnect: resuming after surface-reconnect pause');
         requestPlayerPlay(v);
       }, 700);
@@ -3962,7 +3973,7 @@
           schedReport(0);
           return;
         }
-        if (!resume) return; // expanding a paused video never starts it
+        if (!resume || recoveryAudioBlocked()) return; // expanding a paused video never starts it
         // Reset only an involuntary transition pause. No seeking or reloading.
         console.log('[aay] mini expand: restoring interrupted playback');
         bgWatch.wanted = true;
@@ -4042,7 +4053,7 @@
   A.songModeActive = startsSmall;
   var song = { since: 0, screenOff: false, stored: startsSmall, key: '', fails: 0, retryAt: 0, retryBackAt: 0, why: '',
     made: startsSmall ? urlId() : '', // the video that song mode made small, until somebody has seen it in its own quality
-    before: '', lifted: '', wish: '', tries: 0, triedAt: 0, lookUntil: 0, lookedAt: 0, drawing: 0, drawnFor: 0, image: null, imageId: '', warmId: '', warmUntil: 0 };
+    before: '', lifted: '', wish: '', tries: 0, triedAt: 0, lookUntil: 0, lookedAt: 0, drawing: 0, drawnFor: 0, confirmed: '', image: null, imageId: '', warmId: '', warmUntil: 0 };
   /** When the picture was called for, for the log and its limit in the emulator check. */
   function lookedAt(anew) { if (anew || !song.lookedAt) song.lookedAt = Date.now(); }
   /* The app's window has just opened: first the page is drawn, then the copies are made. On a slow device they kept
@@ -4111,6 +4122,10 @@
   }
   function isSmall() { return !!song.key && qualityApply.last === song.key && song.key.indexOf(qualityVideoId() + ':') === 0; }
   function qualityNow(p) { try { return p.getPlaybackQuality() || ''; } catch (e) { return ''; } }
+  function pictureSizeReady(v, h) {
+    return !!v && v.readyState >= 2 && (Math.min(v.videoWidth, v.videoHeight) >= h ||
+      Math.max(v.videoWidth, v.videoHeight) >= Math.ceil(h * 16 / 9));
+  }
   /** The quality to ask for by name, as the video is seen and still as small as song mode makes it; '' if all is well.
    *  Asked what is on now and not how it came: over the small window, the mini player, the car's screen or straight.
    *  Auto alone brings nothing back: YouTube stays at 144p as long as that is allowed (seen on a phone). */
@@ -4128,25 +4143,35 @@
     want = availableQuality(p, want);
     var wantedHeight = qualityHeight[want] || 0;
     if (made && now >= wantedHeight && wantedHeight > SONG_MOST_H) {
-      var v = getVideo();
-      if (v && v.readyState >= 2 && (v.videoHeight >= wantedHeight || v.videoWidth >= Math.ceil(wantedHeight * 16 / 9))) {
+      var v = getVideo(), visual = window.__aayCover;
+      var key = id + ':' + want + ':' + savedQuality() + ':' + song.lookedAt;
+      // A high player label and even videoWidth/Height can be stale during
+      // a surface/source change. Only a completed sharp reveal clears owed.
+      if (pictureSizeReady(v, wantedHeight) &&
+          (!visual || !visual.showSharpLook || song.confirmed === key)) {
         song.made = '';
-        song.image = null; song.imageId = ''; // next time capture this track at its new position
+        song.image = null; song.imageId = '';
         return '';
       }
-      return want; // the player label may have changed before the first good frame
+      return want;
     }
     return wantedHeight > (now || SONG_MOST_H) ? want : '';
   }
   function sharpLookOptions(id, chosen) {
     lookedAt(false);
     var preference = savedQuality(), target = qualityHeight[chosen] || 0, asked = song.lookedAt;
-    return { key: id + ':' + chosen + ':' + preference + ':' + asked, since: asked, image: song.imageId === id ? song.image : null,
+    var key = id + ':' + chosen + ':' + preference + ':' + asked;
+    function same() {
+      return qualityVideoId() === id && song.lookedAt === asked && !isAd() && !notLookedAt() && songModeOn() &&
+        savedQuality() === preference;
+    }
+    return { key: key, since: asked, image: song.imageId === id ? song.image : null,
       minHeight: target, ready: function () {
         return !isSmall() && (qualityHeight[qualityNow(ytPlayer())] || 0) >= target;
-      }, same: function () {
-        return qualityVideoId() === id && song.lookedAt === asked && !isAd() && !notLookedAt() && songModeOn() &&
-          savedQuality() === preference && (qualityHeight[availableQuality(ytPlayer(), desiredQuality())] || 0) >= target;
+      }, same: same, onReady: function () {
+        if (!same()) return;
+        song.confirmed = key;
+        applyPreferredQuality();
       } };
   }
   function stopCover(why, stay) { if (window.__aayCover && window.__aayCover.busy) window.__aayCover.stop(why, stay); }
@@ -4159,6 +4184,7 @@
     if (hidden) {
       song.warmId = ''; song.warmUntil = 0;
       song.lookedAt = song.lookUntil = song.drawing = song.drawnFor = 0;
+      song.confirmed = '';
       var visual = window.__aayCover;
       if (visual && visual.endSharpLook) visual.endSharpLook();
     } else lookedAt(false);
@@ -4518,6 +4544,8 @@
     }
     if (carSound() && !small && !owed && (savedQuality() !== 'auto' || qualityApply.last.indexOf(qualityVideoId() + ':') === 0)) return;
     var chosen = owed || availableQuality(p, desiredQuality());
+    if (!small && !owed && visual && visual.endSharpLook && chosen !== 'auto' &&
+        (qualityHeight[chosen] || 0) <= SONG_MOST_H) visual.endSharpLook();
     // Each video uses its highest available tier at or below the saved
     // maximum. Only Auto is adaptive, including under temporary device/PiP
     // ceilings. A lower-res video must never change the persisted maximum.
@@ -4526,6 +4554,13 @@
     var high = adaptive ? (chosen === 'auto' ? 'highres' : chosen) : chosen;
     var key = qualityId + ':' + low + '-' + high;
     if (owed) askAgain();
+    // A visual guard may still await fresh frames after the label already
+    // changed. Do not reload an already requested/decoded tier just to
+    // accelerate the reveal. Explicit quality or actual unavailable tiers
+    // continue to use the existing preference/availability rules.
+    var currentPicture = getVideo(), owedHeight = qualityHeight[owed] || 0;
+    if (owed && !isSmall() && currentPicture && qualityApply.key === key &&
+        (qualityHeight[qualityNow(p)] || 0) >= owedHeight && pictureSizeReady(currentPicture, owedHeight)) return;
     // Asked for by name already, and still small: YouTube did not take it. Not without end, a video may have no more.
     if (owed && qualityApply.key === key && Date.now() - song.triedAt > 8000 && song.tries < 4) { song.tries++; song.triedAt = Date.now(); qualityApply.key = ''; }
     // What a video has to offer changes while its new stream loads, what the user wants does not: once is enough.
