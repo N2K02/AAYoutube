@@ -99,3 +99,11 @@ JNIEXPORT jboolean JNICALL Java_com_aayoutube_app_NativeTimedTextBridge_mediaVer
     (*env)->ReleaseStringChars(env, input, chars);
     return accepted == 1 ? JNI_TRUE : JNI_FALSE;
 }
+
+/* Pure scalar audio/media policy; no state ownership or Android object access. */
+extern int64_t aay_media_policy(int32_t, int32_t, int64_t, int64_t);
+JNIEXPORT jlong JNICALL Java_com_aayoutube_app_NativeTimedTextBridge_mediaPolicy(
+        JNIEnv *env, jclass type, jint op, jint flags, jlong a, jlong b) {
+    (void)env; (void)type;
+    return aay_media_policy(op, flags, a, b);
+}

@@ -9,8 +9,7 @@ internal class PlaybackRecovery {
     val active: Boolean get() = intended != null
 
     fun onLinkLost(snapshot: Snap): Boolean {
-        if ((snapshot.playing || snapshot.recovering) && !snapshot.userPaused &&
-            !snapshot.ended && snapshot.id.isNotBlank()) intended = snapshot
+        if (NativeMediaPolicy.capture(snapshot)) intended = snapshot
         return active
     }
 
@@ -19,16 +18,13 @@ internal class PlaybackRecovery {
     /** Resume the same paused WebView only if the user had actually been playing. */
     fun onExistingPlayer(current: Snap): Boolean {
         val previous = intended ?: return false
-        if (current.id.isBlank()) return false // The WebView might still be loading.
-        if (current.id != previous.id || current.userPaused || current.ended) {
-            intended = null
-            return false
+        // Loading/buffering retains intent; a different video or explicit
+        // user Pause clears it, exactly as in the previous managed policy.
+        return when (NativeMediaPolicy.existing(current, previous.id)) {
+            0 -> false
+            2 -> { intended = null; true }
+            else -> { intended = null; false }
         }
-        // The page can report BUFFERING before it reports its final paused
-        // state. Retain resume intent until that transition is complete.
-        if (current.buffering) return false
-        intended = null
-        return !current.playing
     }
 
     fun onMissingPlayer(): Snap? = intended.also { intended = null }

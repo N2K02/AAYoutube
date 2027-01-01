@@ -9,4 +9,5 @@ internal object NativeTimedTextBridge {
     @JvmStatic external fun parsePacked(input: String, unicodeSpace: Boolean): IntArray?
     @JvmStatic external fun playerState(input: String): LongArray?
     @JvmStatic external fun mediaVersionValid(input: String): Boolean
+    @JvmStatic external fun mediaPolicy(op: Int, flags: Int, a: Long, b: Long): Long
 }

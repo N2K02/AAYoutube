@@ -1,0 +1,51 @@
+package com.aayoutube.app
+
+/** Native-first pure media decisions. Android services retain lifecycle and
+ * user intent ownership; an unavailable native library uses the original rules. */
+internal object NativeMediaPolicy {
+    fun flags(vararg values: Boolean): Int {
+        var result = 0
+        values.forEachIndexed { i, value -> if (value) result = result or (1 shl i) }
+        return result
+    }
+
+    fun call(op: Int, flags: Int, a: Long = 0L, b: Long = 0L): Long? {
+        if (!NativeTimedText.available()) return null
+        return try {
+            val value = NativeTimedTextBridge.mediaPolicy(op, flags, a, b)
+            when (op) {
+                0 -> value.takeIf { it in 1000L..32000L }
+                1, 2, 4 -> value.takeIf { it in 0L..1L }
+                3 -> value.takeIf { it == a || it == b }
+                5 -> value.takeIf { it in 0L..2L }
+                6 -> value.takeIf { it in 0L..4L }
+                else -> null
+            }
+        } catch (_: LinkageError) { null }
+        catch (_: SecurityException) { null }
+    }
+
+    fun capture(s: Snap): Boolean =
+        call(4, flags(s.playing, s.recovering, s.userPaused, s.ended, s.id.isNotBlank()))
+            ?.let { it == 1L } ?: captureKotlin(s)
+
+    internal fun captureKotlin(s: Snap): Boolean =
+        (s.playing || s.recovering) && !s.userPaused && !s.ended && s.id.isNotBlank()
+
+    fun existing(s: Snap, previousId: String): Int =
+        call(5, flags(s.id.isNotBlank(), s.id == previousId, s.userPaused, s.ended, s.buffering, s.playing))
+            ?.toInt() ?: existingKotlin(s, previousId)
+
+    internal fun existingKotlin(s: Snap, previousId: String): Int = when {
+        s.id.isBlank() -> 0
+        s.id != previousId || s.userPaused || s.ended -> 1
+        s.buffering -> 0
+        s.playing -> 1
+        else -> 2
+    }
+
+    fun verified(): Boolean =
+        call(0, 0, 6) == 32000L && call(2, 9) == 1L &&
+            call(3, 1, 0, 95000) == 95000L && call(4, 17) == 1L &&
+            call(5, 3) == 2L && call(6, 3) == 4L
+}

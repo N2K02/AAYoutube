@@ -1,0 +1,40 @@
+package com.aayoutube.app
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class NativeMediaPolicyParityTest {
+    @Test fun allDecisionsMatchManagedPolicy() {
+        if (System.getProperty("aay.requireNativeTimedText") != "true") return
+        assertTrue(NativeMediaPolicy.verified())
+        for (attempt in listOf(Int.MIN_VALUE, -1, 0, 1, 2, 3, 4, 5, 6, Int.MAX_VALUE)) {
+            assertEquals(MediaRetryPolicy.delayKotlin(attempt), MediaRetryPolicy.delayMs(attempt))
+            for (active in listOf(false, true))
+                assertEquals(MediaRetryPolicy.retryKotlin(attempt, active), MediaRetryPolicy.shouldRetry(attempt, active))
+        }
+        for (bits in 0..511) {
+            fun bit(n: Int) = bits and (1 shl n) != 0
+            val s = Snap(id = if (bit(8)) "video" else "", playing = bit(0), stuck = bit(1),
+                held = bit(2), yielding = bit(3), buffering = bit(4), recovering = bit(5),
+                advancing = bit(6), ended = bit(7))
+            assertEquals(MediaStatePolicy.stateKotlin(s), MediaStatePolicy.stateOf(s))
+            for (paused in listOf(false, true)) {
+                val current = s.copy(userPaused = paused)
+                assertEquals(NativeMediaPolicy.captureKotlin(current), NativeMediaPolicy.capture(current))
+                for (id in listOf("video", "other", ""))
+                    assertEquals(NativeMediaPolicy.existingKotlin(current, id), NativeMediaPolicy.existing(current, id))
+                for (wanted in listOf(false, true)) for (held in listOf(false, true))
+                    assertEquals(NetworkRecoveryPolicy.shouldResumeKotlin(current, wanted, held),
+                        NetworkRecoveryPolicy.shouldResume(current, wanted, held))
+            }
+        }
+        for (current in listOf(Long.MIN_VALUE, -1L, 0L, 1L, Long.MAX_VALUE))
+            for (saved in listOf(Long.MIN_VALUE, 0L, 95000L, Long.MAX_VALUE))
+                for (id in listOf("video", "other")) {
+                    val s = Snap(id = "video", posMs = current)
+                    assertEquals(NetworkRecoveryPolicy.resumePositionKotlin(s, id, saved),
+                        NetworkRecoveryPolicy.resumePositionMs(s, id, saved))
+                }
+    }
+}

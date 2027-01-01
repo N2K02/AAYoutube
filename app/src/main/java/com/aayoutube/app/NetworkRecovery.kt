@@ -60,10 +60,19 @@ internal object NetworkRecoveryPolicy {
 
     /** Resume after reconnecting: playback was wanted, not paused by the user, and is not running. */
     fun shouldResume(s: Snap, playbackWanted: Boolean, otherMediaHeld: Boolean): Boolean =
+        NativeMediaPolicy.call(2, NativeMediaPolicy.flags(playbackWanted, s.userPaused, s.ended,
+            s.id.isNotBlank(), s.playing, s.buffering, otherMediaHeld))
+            ?.let { it == 1L } ?: shouldResumeKotlin(s, playbackWanted, otherMediaHeld)
+
+    internal fun shouldResumeKotlin(s: Snap, playbackWanted: Boolean, otherMediaHeld: Boolean): Boolean =
         playbackWanted && !s.userPaused && !s.ended && s.id.isNotBlank() && (!s.playing || s.buffering) && !otherMediaHeld
 
     /** Position to resume at: the player may have reset to 0 after its network error. */
     fun resumePositionMs(current: Snap, lastGoodId: String, lastGoodPosMs: Long): Long =
+        NativeMediaPolicy.call(3, NativeMediaPolicy.flags(current.id == lastGoodId),
+            current.posMs, lastGoodPosMs) ?: resumePositionKotlin(current, lastGoodId, lastGoodPosMs)
+
+    internal fun resumePositionKotlin(current: Snap, lastGoodId: String, lastGoodPosMs: Long): Long =
         if (current.posMs > 0L || current.id != lastGoodId) current.posMs else lastGoodPosMs
 }
 
