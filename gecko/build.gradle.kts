@@ -52,6 +52,7 @@ dependencies {
     implementation("com.google.guava:guava:33.7.2-android")
     implementation("dev.n2k02:updater:0.1.0-exp-f5b2db900457") { version { strictly("0.1.0-exp-f5b2db900457") } }
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }
 abstract class BuildRustTimedTextTask : DefaultTask() {
     @get:Internal abstract val sourceRoot: DirectoryProperty

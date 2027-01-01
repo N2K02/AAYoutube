@@ -17,20 +17,20 @@ internal object GeckoUpdater {
     val current get()=controller
     var experimental by mutableStateOf(true)
         private set
-    val guard=UpdateInstallGuard { true }
+    val guard=UpdateInstallGuard { !GeckoHost.playing }
     fun init(context:Context){
         if(controller!=null) return
         app=context.applicationContext
         experimental=prefs(context).getBoolean("experimentalEnabled",true)
         controller=create(context,experimental)
     }
-    private fun prefs(context:Context)=context.getSharedPreferences("gecko_updater",Context.MODE_PRIVATE)
+    private fun prefs(context:Context)=context.getSharedPreferences("gecko_tracked_updater_v1",Context.MODE_PRIVATE)
     @Suppress("DEPRECATION")
     private fun create(context:Context,enabled:Boolean):UpdaterController?=try{
         val info=context.packageManager.getPackageInfo(context.packageName,0)
         val code=if(Build.VERSION.SDK_INT>=28) info.longVersionCode else info.versionCode.toLong()
         UpdaterController(context.applicationContext,UpdateConfig(repository="N2K02/AAYoutube",packageName=context.packageName,
-            installedVersionCode=code,experimentalEnabled=enabled,releaseTrack="gecko"),offerPreferences=prefs(context))
+            installedVersionCode=code,experimentalEnabled=enabled),releaseSource=GeckoReleaseSource(),offerPreferences=prefs(context))
     }catch(e:Exception){Log.w("AAYouTube-Gecko","Updater initialization failed: "+e.javaClass.simpleName);null}
     fun select(enabled:Boolean){
         if(enabled==experimental) return
@@ -46,7 +46,7 @@ internal object GeckoUpdater {
 internal fun GeckoUpdaterPanel(){
     val context=LocalContext.current
     Text("Updates",style=MaterialTheme.typography.titleMedium)
-    Text("Gecko-only release track. Manual installation; legacy releases excluded.")
+    Text("Gecko-only updates. Pause playback before manual installation; legacy releases are excluded.")
     val controller=GeckoUpdater.current
     if(controller==null){Button(onClick={GeckoUpdater.init(context)}){Text("Retry updater")}}
     else {
