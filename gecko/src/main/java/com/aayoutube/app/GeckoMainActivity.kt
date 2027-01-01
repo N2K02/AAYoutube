@@ -42,6 +42,7 @@ class GeckoMainActivity : ComponentActivity() {
     private var settings by mutableStateOf(false)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        GeckoUpdater.init(this)
         autoPip=prefs.getBoolean("auto_pip",false)
         pip=isInPictureInPictureMode
         settings=savedInstanceState?.getBoolean("settings")==true && !pip
@@ -75,6 +76,7 @@ class GeckoMainActivity : ComponentActivity() {
                             Switch(checked=autoPip,onCheckedChange={autoPip=it;prefs.edit().putBoolean("auto_pip",it).apply();updatePip()})
                         }
                         Text("Decoder evidence: ${GeckoHost.evidence}")
+                        GeckoUpdaterPanel()
                         Text("Logs",style=MaterialTheme.typography.titleMedium);Text(GeckoHost.logs,style=MaterialTheme.typography.bodySmall)
                     } else AndroidView(factory={browser},modifier=Modifier.fillMaxSize())
                 }
@@ -88,6 +90,7 @@ class GeckoMainActivity : ComponentActivity() {
         if(url!=null) { changeSettings(false); GeckoHost.open(url.trim()) }
     }
     override fun onNewIntent(intent:Intent) {super.onNewIntent(intent);setIntent(intent);handle(intent)}
+    override fun onResume(){super.onResume();GeckoUpdater.resume(this)}
     override fun onStart(){super.onStart();started=true;pip=isInPictureInPictureMode;syncVisibility()}
     override fun onStop(){started=false;GeckoHost.visibility(false,false);super.onStop()}
     override fun onUserLeaveHint(){super.onUserLeaveHint();if(Build.VERSION.SDK_INT<31 && autoPip) enterPip()}
