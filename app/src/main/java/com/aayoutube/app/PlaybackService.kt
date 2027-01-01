@@ -25,6 +25,7 @@ import androidx.media.MediaBrowserServiceCompat
  */
 class PlaybackService : MediaBrowserServiceCompat() {
     private lateinit var session: MediaSessionCompat
+    private val mediaHostDiagnostics = MediaHostDiagnostics()
     private var outgoing: Messenger? = null
     private var bound = false
     private val pending = ArrayDeque<Pair<Int, Bundle>>()
@@ -912,6 +913,19 @@ class PlaybackService : MediaBrowserServiceCompat() {
         rootHints: Bundle?
     ): BrowserRoot {
         AppLog.add("MEDIA", "Browse root requested from " + clientPackageName)
+        // Observation only: a failed diagnostic never changes the media root or session.
+        if (clientPackageName == MediaHostDiagnostics.ANDROID_AUTO_PACKAGE) {
+            mediaHostDiagnostics.recordOnce(
+                androidApi = android.os.Build.VERSION.SDK_INT,
+                appVersion = BuildConfig.VERSION_NAME,
+                hostVersion = {
+                    @Suppress("DEPRECATION")
+                    packageManager.getPackageInfo(MediaHostDiagnostics.ANDROID_AUTO_PACKAGE, 0).versionName
+                },
+                webViewVersion = { android.webkit.WebView.getCurrentWebViewPackage()?.versionName },
+                log = { AppLog.add("CAR", it) },
+            )
+        }
         return BrowserRoot(ROOT, null)
     }
 
