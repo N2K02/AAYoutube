@@ -63,7 +63,9 @@ def android(sdk, out, target_dir):
         policy = [line for line in symbols.splitlines() if "Java_com_aayoutube_app_NativeTimedTextBridge_performanceStep" in line and " UND " not in line]
         song = all(any("Java_com_aayoutube_app_NativeTimedTextBridge_" + method in line and " UND " not in line
                        for line in symbols.splitlines()) for method in ("songDecision", "songAverage"))
-        if leaked or not jni or not policy or not song:
+        state = any("Java_com_aayoutube_app_NativeTimedTextBridge_playerState" in line and " UND " not in line
+                    for line in symbols.splitlines())
+        if leaked or not jni or not policy or not song or not state:
             raise SystemExit("Rust native loader symbol contract failed: " + abi)
         print(f"RUST-APK-LIB {abi} bytes={library.stat().st_size} LOAD alignment>=16KiB", flush=True)
 

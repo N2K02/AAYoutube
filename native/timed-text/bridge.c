@@ -66,3 +66,21 @@ JNIEXPORT jlong JNICALL Java_com_aayoutube_app_NativeTimedTextBridge_songAverage
     (void)env; (void)type;
     return aay_song_average(current,latest,alpha);
 }
+
+extern int32_t aay_player_state(const uint16_t*,size_t,int64_t*,size_t);
+JNIEXPORT jlongArray JNICALL Java_com_aayoutube_app_NativeTimedTextBridge_playerState(
+        JNIEnv *env,jclass type,jstring input) {
+    (void)type;
+    if(!input)return NULL;
+    jsize n=(*env)->GetStringLength(env,input);
+    if(n<=0||n>65536)return NULL;
+    const jchar *chars=(*env)->GetStringChars(env,input,NULL);
+    if(!chars)return NULL;
+    int64_t fields[131];
+    int32_t used=aay_player_state((const uint16_t*)chars,(size_t)n,fields,131);
+    (*env)->ReleaseStringChars(env,input,chars);
+    if(used<11||used>131||(used-11)%3)return NULL;
+    jlongArray result=(*env)->NewLongArray(env,used);
+    if(result)(*env)->SetLongArrayRegion(env,result,0,used,(const jlong*)fields);
+    return result;
+}

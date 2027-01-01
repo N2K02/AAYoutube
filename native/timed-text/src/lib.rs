@@ -2,6 +2,7 @@
 #![cfg_attr(feature = "lean", no_std)]
 mod performance;
 mod song;
+mod player_state;
 pub const MAX_UNITS: usize = 512_000;
 const FORMAT: i32 = 1;
 const ASCII_SPACE: u16 = 32;

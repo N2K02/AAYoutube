@@ -2182,35 +2182,9 @@ object WebHost {
     /** Called on a WebView thread by [WebBridge]. */
     fun onJsState(json: String, generation: Int = webGeneration) {
         if (generation != webGeneration) return
-        var qualityReloadMs = 0L
-        val report = runCatching {
-            val o = JSONObject(json)
-            qualityReloadMs = o.optLong("qualityReloadMs").coerceIn(0L, OtherMediaHoldPolicy.QUALITY_RELOAD_MAX_MS)
-            Snap(
-                id = o.optString("id"),
-                title = o.optString("title"),
-                artist = o.optString("artist"),
-                art = o.optString("art"),
-                playing = o.optBoolean("playing"),
-                userPaused = o.optBoolean("userPaused"),
-                buffering = o.optBoolean("buffering"),
-                stuck = o.optBoolean("stuck"),
-                ended = o.optBoolean("ended"),
-                follow = o.optString("follow"),
-                live = o.optBoolean("live"),
-                ad = o.optBoolean("ad"),
-                posMs = (o.optDouble("pos", 0.0) * 1000).toLong(),
-                durMs = (o.optDouble("dur", 0.0) * 1000).toLong(),
-                rate = o.optDouble("rate", 1.0).toFloat(),
-                canNext = o.optBoolean("next"),
-                canPrev = o.optBoolean("prev"),
-                queue = o.optJSONArray("queue")?.let { a ->
-                    (0 until minOf(a.length(), 40)).mapNotNull { i ->
-                        a.optJSONObject(i)?.let { q -> QItem(q.optString("id"), q.optString("t"), q.optString("a")) }
-                    }.filter { it.id.isNotEmpty() }
-                }.orEmpty(),
-            )
-        }.getOrNull() ?: return
+        val decoded = StateReportParser.decode(json) ?: return
+        val report = decoded.report
+        val qualityReloadMs = decoded.qualityReloadMs
         main.post {
             if (generation != webGeneration) return@post
             // Until the change-over the video is where it is heard. The new page's own place is seconds ahead,

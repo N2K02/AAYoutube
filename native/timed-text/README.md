@@ -11,3 +11,24 @@ Tests: `cargo +1.101.0 test --manifest-path native/timed-text/Cargo.toml --locke
 The original Rust adaptive performance decision evaluates bounded scalar thermal, battery, memory, CPU, drop and buffering signals with the existing precedence, immediate escalation and one-level-at-a-time recovery hysteresis. Android keeps the clocks, state, scheduling, rendering and user controls. A missing/invalid native result uses the exact managed policy. Host parity tests compare 8,000 synthetic transitions against the managed reference and About verifies both Rust entry points in the packaged application. No playback extraction, new background work or physical battery-saving claim.
 
 The same static core now owns bounded Smart Song signal evaluation and return-time learning (not media extraction or transport). It returns a packed result for existing diagnostic wording and native-independent Kotlin fallback. Visible phone playback retains the cold managed fast path. Tests exhaust all 512 flag combinations, return-learning edge cases and native parity; the same signed About fixture exercises the native policy. No changes to player scheduling, renderer handoff, user settings, audio capture or network traffic.
+
+### Existing player-state metadata
+Large canonical app-owned WebView state reports now pass through one
+dependency-free Rust UTF-16 scan (maximum 65,536 units, at most 40 retained
+queue entries). Rust returns checked source ranges and scalar flags; Kotlin
+retains the original Snap model, numeric conversion, renderer generation,
+position/hand-over, and UI/platform logic. Small, escaped, noncanonical,
+unsupported, malformed or unavailable-native inputs continue through the
+original JSONObject decoder. No media access, transfer, extraction or play
+control was added. Cold empty/small reports do not map the native engine.
+Host JNI parity: 600 generated reports, default/malformed/escaped/coercion
+fallback, capped queues, invalid native result; existing About verified
+synthetic check invokes the real decoder in the signed R8 candidate. Warm
+JDK21/Rust1.101.0 comparison, 24 alternating 1,000-report batches, synthetic
+709-character/8-entry and 2,593-character/40-entry state reports:
+- 8 entries: median 12.29→1.61 us/report; Java thread allocation
+  14,144→3,144 bytes/report.
+- 40 entries: median 39.82→4.13 us/report; Java thread allocation
+  50,088→11,960 bytes/report.
+Native call-local buffer/UTF16 access not included in Java allocation figures;
+these are host fixture measurements, not a physical-device CPU/battery claim.
