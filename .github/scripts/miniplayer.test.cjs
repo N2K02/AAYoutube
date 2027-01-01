@@ -3729,6 +3729,15 @@ function leave(p, screenOff = false) {
   p.window.__aay.setBg(true, screenOff);
   p.window.__aay.audioMode(false, true);
 }
+function leaveAtPause(p) {
+  const a = p.window.__aay;
+  a.cmd('pause');
+  leave(p);
+  a.applyQuality();
+  a.cmd('play', 'user');
+  p.video.paused = false;
+  p.emitWindow('playing', {target:p.video});
+}
 function comeBack(p) {
   p.window.__aay.setBg(false);
   p.window.__aay.audioMode(false, false);
@@ -3794,7 +3803,7 @@ test('Auto on the phone never asks for more than the screen shows, for no video 
 test('a stream that ran dry is loaded again at the same place until sound comes', () => {
   // The direct background switch is already complete; two recovery loads suffice.
   const d = dryPage({}, 2), { p } = d;
-  leave(p); d.runDry();
+  leaveAtPause(p); d.runDry();
   d.wait(5);
   assert.deepEqual([d.state.playing, d.state.buffering, d.state.stuck], [true, true, true], 'the app shows that it loads');
   d.wait(6);
@@ -3808,7 +3817,7 @@ test('a stream that ran dry is loaded again at the same place until sound comes'
 
 test('a cut network: a few tries, each later, then the app shows that it stands still, and Play begins anew', () => {
   const d = dryPage(), { p } = d, at = [];
-  leave(p); d.runDry();
+  leaveAtPause(p); d.runDry();
   d.wait(1800, i => { if (d.loads.length > at.length) at.push(i); });
   assert.deepEqual(d.loads, [ANEW, ANEW, ANEW, ANEW, HERE, HERE, HERE, HERE], 'the video itself, which may bring an advertisement, comes last');
   assert.ok(at[3] < 130, 'four of them while the phone is still awake: ' + at);
@@ -3822,7 +3831,7 @@ test('a cut network: a few tries, each later, then the app shows that it stands 
 
 test('a slow network: what still arrives is not thrown away', () => {
   const d = dryPage(), { p } = d;
-  leave(p); d.runDry();
+  leaveAtPause(p); d.runDry();
   d.wait(28, i => { if (i % 4 === 0) p.video.ahead = 36 + i / 4; });
   assert.equal(d.loads.length, 0);
   d.wait(12);
@@ -3837,14 +3846,14 @@ test('nothing is loaded again after Pause, for another app, offline or for the n
     ['the end', p => { p.video.ended = true; }],
   ]) {
     const d = dryPage(), { p } = d;
-    leave(p); d.runDry(); act(p);
+    leaveAtPause(p); d.runDry(); act(p);
     d.wait(120);
     assert.equal(d.loads.length, 0, why);
     if (why === 'offline') { p.window.__aay.network(true); d.wait(12); assert.deepEqual(d.loads, [ANEW], 'the connection is back'); }
     if (why === 'another app') { p.window.__aay.mediaHold(false); p.video.paused = false; d.wait(9); assert.deepEqual(d.loads, [ANEW], 'the other app is done'); }
   }
   const d = dryPage(), { p } = d;
-  leave(p); d.runDry(); d.wait(20);
+  leaveAtPause(p); d.runDry(); d.wait(20);
   assert.equal(d.loads.length, 1);
   nextVideo(p); p.video.readyState = 4; d.wait(60);
   assert.equal(d.loads.length, 1);
@@ -3863,7 +3872,7 @@ test('on the screen a stream that waits gets twelve seconds, and the quality tha
 
 test('a player that has given up gets the video again', () => {
   const d = dryPage(), { p } = d;
-  leave(p); d.runDry(); p.video.error = { code: 2 };
+  leaveAtPause(p); d.runDry(); p.video.error = { code: 2 };
   d.wait(12);
   assert.deepEqual(d.loads, [HERE]);
 });
@@ -4211,46 +4220,49 @@ test('playback hold never intercepts pauses on auxiliary or replaced elements', 
 
 
 
-test('background quality uses only the primary stream and immediately restores selected HD', () => {
+test('background and foreground transitions preserve the audible primary stream', () => {
   const {p} = songPage({cfg:{preferredQuality:'hd1080'}});
   const a = p.window.__aay;
   let copyStarts = 0;
   p.window.__aayCover = {start(){copyStarts++; throw Error('must not start');}, standby(){copyStarts++;}};
   const position = p.video.currentTime;
   const before = p.qualityCalls.length;
-  a.setBg(true, true);
-  assert.deepEqual(p.qualityCalls.at(-1), TINY);
-  a.audioMode(false,true);
-  a.applyQuality();
-  assert.equal(p.qualityCalls.length,before+1);
-  p.player.setCurrentQuality('tiny');
-  a.setBg(false);
-  assert.deepEqual(p.qualityCalls.at(-1), ['hd1080','hd1080']);
-  a.audioMode(false,false);
-  a.applyQuality();
-  assert.equal(p.qualityCalls.length,before+2);
+  for(let i=0;i<3;i++){
+    a.pip(true); a.pip(false);
+    leave(p,true); a.applyQuality();
+    p.advance(2500); p.flush();
+    assert.equal(p.qualityCalls.length,before,'background must not flush audio');
+    comeBack(p); a.applyQuality();
+    assert.equal(p.qualityCalls.length,before,'return must not flush audio');
+  }
   assert.equal(p.video.currentTime,position);
   assert.equal(p.video.paused,false);
   assert.equal(copyStarts,0);
   assert.equal(JSON.parse(p.qualityStorage.get('yt-player-quality')).data,'hd1080');
 });
 
-test('background quality never caps visible PiP or car video at 144p', () => {
+test('new background video receives low quality; visible PiP and car preserve it until pause', () => {
   for (const view of ['pip','car']) {
     const {p} = songPage();
-    leave(p);
+    leave(p); nextVideo(p);
     assert.deepEqual(p.qualityCalls.at(-1),TINY);
     p.player.setCurrentQuality('tiny');
+    const before = p.qualityCalls.length;
     p.window.__aay[view](true);
+    assert.equal(p.qualityCalls.length,before);
+    p.window.__aay.cmd('pause'); p.window.__aay.applyQuality();
     assert.deepEqual(p.qualityCalls.at(-1),FULL);
   }
 });
 
 test('background quality restores Auto to an HD tier, does not alter saved preference', () => {
   const {p} = songPage({cfg:{preferredQuality:'auto'}});
-  leave(p);
+  leaveAtPause(p);
   p.player.setCurrentQuality('tiny');
+  const before=p.qualityCalls.length;
   comeBack(p);
+  assert.equal(p.qualityCalls.length,before);
+  p.window.__aay.cmd('pause'); p.window.__aay.applyQuality();
   assert.deepEqual(p.qualityCalls.at(-1),FULL);
   assert.equal(p.window.__aay.__cfg().preferredQuality,'auto');
 });
@@ -4270,11 +4282,13 @@ test('new unseen document starts small, visible return requests normal quality',
   p.flush();
   assert.deepEqual(p.qualityCalls.at(-1),TINY);
   p.window.__aay.setBg(false);
+  assert.deepEqual(p.qualityCalls.at(-1),TINY);
+  p.window.__aay.cmd('pause'); p.window.__aay.applyQuality();
   assert.deepEqual(p.qualityCalls.at(-1),FULL);
 });
 
 
-test('Rust quality decision: healthy return requests HD now, thin buffer gets only one short settle window', () => {
+test('Rust quality decision: a thin-buffer foreground return leaves the source untouched', () => {
   const {p} = songPage();
   const a = p.window.__aay, calls = [];
   p.window.AAYNative.qualityTransition = (op, flags, ahead, elapsed) => {
@@ -4286,25 +4300,26 @@ test('Rust quality decision: healthy return requests HD now, thin buffer gets on
     if(!(flags&32) || !(flags&8) || (flags&16) && ahead>=750 || elapsed>=650) return 1;
     return flags&64 ? 0 : 2;
   };
-  leave(p);
+  leaveAtPause(p);
   p.video.buffered = {length:1,start:()=>0,end:()=>p.video.currentTime+0.1};
   p.player.setCurrentQuality('tiny');
-  a.setBg(false);
-  assert.deepEqual(p.qualityCalls.at(-1),TINY);
-  assert.ok(calls.some(([op,flags])=>op===27 && (flags&2)), 'native reducer receives foreground request');
-  p.advance(650);p.flush();
-  assert.deepEqual(p.qualityCalls.at(-1),FULL);
   const count=p.qualityCalls.length;
+  a.setBg(false);
+  p.advance(650);p.flush();
   a.applyQuality();a.applyQuality();
   assert.equal(p.qualityCalls.length,count);
+  assert.deepEqual(p.qualityCalls.at(-1),TINY);
+  a.cmd('pause');a.applyQuality();
+  assert.deepEqual(p.qualityCalls.at(-1),FULL);
+  assert.ok(calls.some(([op,flags])=>op===27 && (flags&2)), 'native reducer receives safe restoration request');
 });
 
 test('ready quality reload resumes only once; explicit pause and other audio win', () => {
   for (const stop of ['', 'pause', 'focus']) {
     const other = {active:false}, {p} = songPage({otherMedia:other});
     const a=p.window.__aay;
-    leave(p);p.player.setCurrentQuality('tiny');
-    a.setBg(false);
+    leaveAtPause(p);p.player.setCurrentQuality('tiny');
+    a.setBg(false);a.config({preferredQuality:'hd1080'});
     p.video.paused=true;p.video.readyState=1;p.video.trigger('emptied');
     p.advance(300);
     if(stop==='pause') a.cmd('pause');
@@ -4320,9 +4335,9 @@ test('ready quality reload resumes only once; explicit pause and other audio win
 test('Rust transition reducer suppresses duplicate requests and source churn even after HD completes', () => {
   const {p}=songPage(), a=p.window.__aay, observed=[];
   p.window.AAYNative.qualityTransition=(op,flags,x,y)=>{observed.push([op,flags,x,y]);return -1;};
-  leave(p);p.player.setCurrentQuality('tiny');a.setBg(false);
+  leaveAtPause(p);p.player.setCurrentQuality('tiny');a.setBg(false);a.config({preferredQuality:'hd1080'});
   const requests=p.qualityCalls.length;
-  p.video.videoWidth=1280;p.video.videoHeight=720;
+  p.video.videoWidth=1920;p.video.videoHeight=1080;
   p.video.currentTime+=0.3;p.video.trigger('playing');
   p.advance(4000);p.emit('loadstart',{target:p.video});a.applyQuality();
   assert.equal(p.qualityCalls.length,requests);
@@ -4333,7 +4348,7 @@ test('Rust transition reducer suppresses duplicate requests and source churn eve
 test('Rust transition reducer cancels early resume after a real seek or pause', () => {
   for(const action of ['seek','pause']){
     const {p}=songPage(),a=p.window.__aay;
-    leave(p);p.player.setCurrentQuality('tiny');a.setBg(false);
+    leaveAtPause(p);p.player.setCurrentQuality('tiny');a.setBg(false);a.config({preferredQuality:'hd1080'});
     p.video.paused=true;p.video.readyState=1;p.video.trigger('emptied');
     p.advance(300);
     a.cmd(action,12);
@@ -4342,4 +4357,19 @@ test('Rust transition reducer cancels early resume after a real seek or pause', 
     p.video.trigger('canplay');
     assert.equal(p.video.paused,true,action);
   }
+});
+
+
+test('automatic background quality does not reload an established stream during transient waiting', () => {
+  const {p}=songPage();
+  const a=p.window.__aay, count=p.qualityCalls.length;
+  p.video.readyState=2;
+  p.emitWindow('loadstart',{target:p.video});
+  leave(p); a.applyQuality();
+  p.advance(1000); p.flush();
+  assert.equal(p.qualityCalls.length,count);
+  assert.equal(p.video.paused,false);
+  a.cmd('pause'); a.applyQuality();
+  assert.deepEqual(p.qualityCalls.at(-1),TINY);
+  assert.equal(p.video.paused,true);
 });

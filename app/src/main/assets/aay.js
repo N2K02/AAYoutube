@@ -4108,7 +4108,8 @@
   /* ---------- Single-stream background quality ----------
    * The same YouTube element remains in charge of audio and video.
    * No cloned audio, cached media, crossfade, or picture overlay.
-   * Visibility edges directly request a tier; network/decoder latency remains.
+   * Visibility edges never replace an established, audible stream automatically.
+   * New media or an intentional pause is the safe boundary for a tier change.
    */
   var song = { stored: startsSmall, made: '', before: '', lookUntil: 0, pending: null };
   // Native-first reducer. The fallback is used only when JNI/bridge is
@@ -4462,7 +4463,7 @@
   function applyPreferredQuality(now) {
     if (BROWSE || !song) return;
     var p = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
-    var small = songWanted(), qualityId = qualityVideoId(), wasSmall = song.stored;
+    var small = songWanted(), qualityId = qualityVideoId();
     if (small !== song.stored) {
       song.stored = small;
       writeYouTubeQuality(small ? 'tiny' : savedQuality());
@@ -4472,10 +4473,8 @@
     if (v && v.duration === Infinity && song.made === qualityId) song.made = '';
     var restoring = !small && song.made === qualityId && !!qualityId;
     if (small) song.pending = null;
-    if (small && (!wasSmall || song.made !== qualityId)) {
-      song.before = qualityNow(p);
-      song.made = qualityId;
-    }
+    // Only record a low-tier transition after the player actually accepts it.
+    var enteringSmall = small && song.made !== qualityId;
     if (carSound() && !small && !restoring && !songModeOn() &&
         (savedQuality() !== 'auto' || qualityApply.last.indexOf(qualityId + ':') === 0)) return;
     var chosen = restoring ? restoreTier(p) : availableQuality(p, desiredQuality());
@@ -4483,16 +4482,26 @@
     var low = adaptive ? 'tiny' : chosen;
     var high = adaptive ? (chosen === 'auto' ? 'highres' : chosen) : chosen;
     var key = qualityId + ':' + low + '-' + high;
-    if (!qualityRequest(p, v, qualityId, key, restoring)) return;
     var activeVideo = v;
-    // Bypass the playing-video guard only for background/return edges.
-    // Do not seek, pause, or wait for a second audio stream.
-    if (now !== true && !small && !restoring && heard(activeVideo, qualityId) && !blackInSmallWindow(p)) {
+    // A fixed quality request can flush the audio buffer too. Keep the original
+    // player and stream during automatic background/foreground/PiP changes.
+    // An established same-video request also protects transient waiting events
+    // which reset stream.playingAt. A genuine user pause or a new ID is safe.
+    var established = !!(v && !v.ended && qualityId &&
+      qualityApply.last.indexOf(qualityId + ':') === 0 &&
+      (!v.paused || (!PAUSED && !bgWatch.explicitPause && bgWatch.wanted)) &&
+      (v.currentTime > 0 || v.readyState >= 3));
+    var continuity = heard(activeVideo, qualityId) || established;
+    var sameRequest = qualityApply.player === p && qualityApply.key === key;
+    if (now !== true && !sameRequest && continuity && !blackInSmallWindow(p)) {
+      song.pending = null;
       if (qualityWaits !== key) console.log('[aay] quality ' + chosen + ' waits for a pause or the next video');
       qualityWaits = key;
       return;
     }
+    if (!qualityRequest(p, v, qualityId, key, restoring)) return;
     qualityWaits = '';
+    var beforeSmall = enteringSmall ? qualityNow(p) : '';
     // Any automatic tier change on a playing video swaps YouTube's source: the brief pause and
     // our own audio tail must not pass for another app's media (mini player, full, background).
     if (qualityId && qualityApply.last.indexOf(qualityId + ':') === 0 &&
@@ -4518,6 +4527,10 @@
       qualityApply.player = p;
       qualityApply.key = key;
       qualityApply.at = Date.now();
+      if (enteringSmall && qualityId) {
+        song.before = beforeSmall;
+        song.made = qualityId;
+      }
       if (small || restoring) console.log('[aay] background quality: ' + (small ? 'low' : 'restore') + ' requested=' + chosen + ' singleStream=true');
       var appliedAt = qualityApply.at;
       // Record actual vs requested quality for diagnosis, without forcing more
