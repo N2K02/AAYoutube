@@ -7,9 +7,16 @@ package com.aayoutube.app
 internal class MediaHostDiagnostics {
     companion object {
         const val ANDROID_AUTO_PACKAGE = "com.google.android.projection.gearhead"
-        private val versionPattern = Regex("[A-Za-z0-9][A-Za-z0-9._+() -]{0,79}")
-        internal fun version(value: String?): String =
-            value?.trim()?.takeIf { versionPattern.matches(it) } ?: "unavailable"
+        // Keep a conservative fallback for missing native libraries: diagnostic
+        // labels become unavailable, never affect the media browser result.
+        internal fun version(value: String?): String {
+            val candidate = value?.trim() ?: return "unavailable"
+            if (!NativeTimedText.available()) return "unavailable"
+            return try {
+                if (NativeTimedTextBridge.mediaVersionValid(candidate)) candidate else "unavailable"
+            } catch (_: LinkageError) { "unavailable" }
+            catch (_: SecurityException) { "unavailable" }
+        }
     }
 
     private var recorded = false

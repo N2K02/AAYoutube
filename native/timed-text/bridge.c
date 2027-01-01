@@ -84,3 +84,18 @@ JNIEXPORT jlongArray JNICALL Java_com_aayoutube_app_NativeTimedTextBridge_player
     if(result)(*env)->SetLongArrayRegion(env,result,0,used,(const jlong*)fields);
     return result;
 }
+
+/* Bounded read-only compatibility diagnostic; no Android object ownership. */
+extern int32_t aay_media_version_valid(const uint16_t *, size_t);
+JNIEXPORT jboolean JNICALL Java_com_aayoutube_app_NativeTimedTextBridge_mediaVersionValid(
+        JNIEnv *env, jclass type, jstring input) {
+    (void)type;
+    if (!input) return JNI_FALSE;
+    const jsize n = (*env)->GetStringLength(env, input);
+    if (n <= 0 || n > 80) return JNI_FALSE;
+    const jchar *chars = (*env)->GetStringChars(env, input, NULL);
+    if (!chars) return JNI_FALSE;
+    const int32_t accepted = aay_media_version_valid((const uint16_t *)chars, (size_t)n);
+    (*env)->ReleaseStringChars(env, input, chars);
+    return accepted == 1 ? JNI_TRUE : JNI_FALSE;
+}

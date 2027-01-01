@@ -8,4 +8,5 @@ internal object NativeTimedTextBridge {
     @JvmStatic external fun songAverage(current: Long, latest: Long, alpha: Double): Long
     @JvmStatic external fun parsePacked(input: String, unicodeSpace: Boolean): IntArray?
     @JvmStatic external fun playerState(input: String): LongArray?
+    @JvmStatic external fun mediaVersionValid(input: String): Boolean
 }

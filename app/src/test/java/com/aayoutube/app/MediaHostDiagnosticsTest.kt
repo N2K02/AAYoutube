@@ -4,8 +4,18 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.Before
+import org.junit.Assume.assumeTrue
 
 class MediaHostDiagnosticsTest {
+    @Before fun nativeLibrary() {
+        if (System.getProperty("aay.requireNativeTimedText") == "true") {
+            assertTrue("Required JNI library is missing", NativeTimedText.available())
+        } else {
+            assumeTrue(NativeTimedText.available())
+        }
+    }
+
     @Test fun recordsOnlyOncePerServiceInstance() {
         val diagnostics = MediaHostDiagnostics()
         val lines = mutableListOf<String>()
