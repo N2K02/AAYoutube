@@ -14,25 +14,21 @@ class BackgroundQualityRecoveryContractTest {
         val web = source("app/src/main/java/com/aayoutube/app/WebHost.kt")
         val js = source("app/src/main/assets/aay.js")
 
-        // Native recovery observes real transitions; the page watchdog continues
-        // at a capped rate even after native's short retry budget has expired.
+        // Recovery observes real transitions; the page watchdog continues
+        // at a capped rate even after the short retry budget has expired.
         assertTrue(web.contains("val background = !shown && !inPip.value && !carShown"))
         assertTrue(web.contains("if (background && !Features.current.backgroundPlay"))
         assertTrue(web.contains("now - userPausedAt <= 5_000L"))
-        assertTrue(web.contains("val resumeTries = rustPlayback.dispatch(30, now)"))
+        assertTrue(web.contains("val resumeTries = resumeBudget.attempt(now)"))
         assertTrue(web.contains("if (resumeTries == 0L)"))
         // Exercise the actual two-attempt budget, including exact window boundaries.
-        for (forceManaged in listOf(false, true)) {
-            val engine = NativeAppState(forceManaged)
-            if (!forceManaged && System.getProperty("aay.requireNativeTimedText") == "true")
-                assertTrue(engine.isNative())
-            assertEquals(1L, engine.dispatch(30, 1))
-            assertEquals(2L, engine.dispatch(30, 60_000))
-            assertEquals(0L, engine.dispatch(30, 60_000))
-            assertEquals(1L, engine.dispatch(30, 60_001))
-            engine.dispatch(31)
-            assertEquals(1L, engine.dispatch(30, 60_001))
-        }
+        val engine = PlaybackResumeBudget()
+        assertEquals(1L, engine.attempt(1))
+        assertEquals(2L, engine.attempt(60_000))
+        assertEquals(0L, engine.attempt(60_000))
+        assertEquals(1L, engine.attempt(60_001))
+        engine.reset()
+        assertEquals(1L, engine.attempt(60_001))
         assertTrue(web.contains("cmd(\"play\")"))
         assertTrue(js.contains("setInterval(backgroundWatchdog, 5000)"))
         assertTrue(js.contains("Math.min(60000, 5000 * Math.pow(2, Math.min(bgWatch.attempts, 4)))"))
