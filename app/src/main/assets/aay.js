@@ -4487,7 +4487,7 @@
     // player and stream during automatic background/foreground/PiP changes.
     // An established same-video request also protects transient waiting events
     // which reset stream.playingAt. A genuine user pause or a new ID is safe.
-    var established = !!(v && !v.ended && qualityId &&
+    var established = !!((small || restoring) && v && !v.ended && qualityId &&
       qualityApply.last.indexOf(qualityId + ':') === 0 &&
       (!v.paused || (!PAUSED && !bgWatch.explicitPause && bgWatch.wanted)) &&
       (v.currentTime > 0 || v.readyState >= 3));

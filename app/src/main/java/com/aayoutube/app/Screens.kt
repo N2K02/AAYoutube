@@ -1166,7 +1166,7 @@ fun FeaturesPage() {
             N2K02SettingsDivider()
             Toggle("Background play", "The sound goes on when you leave the app or turn the screen off. Background quality can be reduced to save data and decoding work.", f.backgroundPlay) { s, v -> s.copy(backgroundPlay = v) }
             N2K02SettingsDivider()
-            Toggle("Low background video quality", "Uses one player at the lowest available resolution while unseen, then immediately requests your normal quality when visible. YouTube may buffer briefly during a quality change.", f.smartSongMode, enabled = f.backgroundPlay) { s, v -> s.copy(smartSongMode = v) }
+            Toggle("Low background video quality", "Uses lower video quality for new background videos or when paused. Keeps the current stream when switching views to avoid interrupting sound; normal quality returns at a safe playback boundary.", f.smartSongMode, enabled = f.backgroundPlay) { s, v -> s.copy(smartSongMode = v) }
             N2K02SettingsDivider()
             Choice("Video quality", "Used for every video. A quality picked in YouTube's menu is saved here.",
                 VideoQualityPolicy.choices, f.preferredQuality, VideoQualityPolicy::label) { v ->

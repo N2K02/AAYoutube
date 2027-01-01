@@ -740,6 +740,7 @@ test('explicit quality-menu selection is saved; adaptive changes are not', () =>
 let videos = 0;
 function nextVideo(p) {
   p.location.search = '?v=nextVideo' + String(++videos).padStart(2, '0');
+  p.location.href = 'https://m.youtube.com/watch' + p.location.search;
   p.video.currentTime = 0;
   p.emitWindow('loadstart', { target: p.video });
   p.window.__aay.applyQuality();
