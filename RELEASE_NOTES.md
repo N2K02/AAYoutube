@@ -1,7 +1,7 @@
 ## Experimental
-- Improved: App window colors follow the shared system palette in light and dark mode.
-- Improved: Status and navigation bar icons follow the actual native surface contrast.
-- Changed: Updated the shared manual app updater; playback is not interrupted by automatic installation.
+- Fixed: Leaving the app or coming back loads no other stream, so the sound goes on without a cut.
+- Fixed: No 144p picture when you come back. Videos that start in the background load in up to 720p.
+- Changed: On mobile data those videos load in 480p, and what already plays is never made smaller.
 
 ## Stable
 - Improved: Smart Song Mode and sharp video restoration when returning from background playback.

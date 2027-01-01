@@ -33,6 +33,6 @@ class SmartSongModeContractTest {
         assertTrue(host.contains("__aay.setBg("))
         val bg = js.substringAfter("A.setBg = function").substringBefore("\n  };")
         assertTrue(bg.contains("applyPreferredQuality();"))
-        assertTrue(js.contains("if (songWanted()) return 'tiny';"))
+        assertTrue(js.contains("if (songWanted()) return song.dry === qualityVideoId() ? 'tiny' : capForDevice(unseenTier());"))
     }
 }

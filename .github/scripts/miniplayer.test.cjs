@@ -3739,6 +3739,13 @@ function leaveAtPause(p) {
   p.video.paused = false;
   p.emitWindow('playing', {target:p.video});
 }
+/** The next video starts while nobody can see it. */
+function startUnseen(p) {
+  leave(p);
+  nextVideo(p);
+  p.player.setCurrentQuality('hd720');
+  p.advance(2000);
+}
 function comeBack(p) {
   p.window.__aay.setBg(false);
   p.window.__aay.audioMode(false, false);
@@ -3802,8 +3809,8 @@ test('Auto on the phone never asks for more than the screen shows, for no video 
 });
 
 test('a stream that ran dry is loaded again at the same place until sound comes', () => {
-  // The direct background switch is already complete; two recovery loads suffice.
-  const d = dryPage({}, 2), { p } = d;
+  // The smallest picture is asked for first; then two recovery loads suffice.
+  const d = dryPage({}, 3), { p } = d;
   leaveAtPause(p); d.runDry();
   d.wait(5);
   assert.deepEqual([d.state.playing, d.state.buffering, d.state.stuck], [true, true, true], 'the app shows that it loads');
@@ -4242,30 +4249,49 @@ test('background and foreground transitions preserve the audible primary stream'
   assert.equal(JSON.parse(p.qualityStorage.get('yt-player-quality')).data,'hd1080');
 });
 
-test('new background video receives low quality; visible PiP and car preserve it until pause', () => {
-  for (const view of ['pip','car']) {
-    const {p} = songPage();
-    leave(p); nextVideo(p);
-    assert.deepEqual(p.qualityCalls.at(-1),TINY);
-    p.player.setCurrentQuality('tiny');
-    const before = p.qualityCalls.length;
-    p.window.__aay[view](true);
-    assert.equal(p.qualityCalls.length,before);
-    p.window.__aay.cmd('pause'); p.window.__aay.applyQuality();
-    assert.deepEqual(p.qualityCalls.at(-1),FULL);
-  }
+test('a video that starts unseen is clear on return, without another stream', () => {
+  // A new song used to start in 144p in the background, and the way back showed that until the next one.
+  const size = { tiny: 144, large: 480, hd720: 720 };
+  for (const [cfg, tier] of [[{preferredQuality:'hd1080'},'hd720'],[{preferredQuality:'auto'},'hd720'],
+      [{preferredQuality:'hd1080',metered:true},'large'],[{preferredQuality:'medium'},'medium'],[{preferredQuality:'large',metered:true},'large']])
+    for (const screenOff of [false,true]) for (const view of ['phone','pip','car']) {
+      const {p} = songPage({cfg}), a = p.window.__aay;
+      leave(p,screenOff); nextVideo(p);
+      assert.deepEqual(p.qualityCalls.at(-1),[tier,tier],JSON.stringify(cfg));
+      assert.ok(!p.qualityCalls.some(c=>c[1]==='tiny'),'never the smallest picture');
+      p.player.setCurrentQuality(tier); p.advance(3000);
+      const before = p.qualityCalls.length;
+      if(view==='phone') comeBack(p); else a[view](true);
+      a.applyQuality(); p.advance(3000); p.flush();
+      assert.equal(p.qualityCalls.length,before,'the sound is not touched: '+view);
+    }
 });
 
-test('background quality restores Auto to an HD tier, does not alter saved preference', () => {
-  const {p} = songPage({cfg:{preferredQuality:'auto'}});
-  leaveAtPause(p);
-  p.player.setCurrentQuality('tiny');
+test('a pause in the background does not make the picture smaller', () => {
+  const {p} = songPage({cfg:{preferredQuality:'hd1080'}}), a = p.window.__aay;
+  const before = p.qualityCalls.length;
+  leaveAtPause(p); p.advance(3000); p.flush();
+  comeBack(p); a.applyQuality();
+  assert.equal(p.qualityCalls.length,before);
+});
+
+test('the size on return gets better at a pause, also for Auto, and the saved preference stays', () => {
+  const {p} = songPage({cfg:{preferredQuality:'auto',metered:true}});
+  startUnseen(p); p.player.setCurrentQuality('large');
   const before=p.qualityCalls.length;
   comeBack(p);
   assert.equal(p.qualityCalls.length,before);
   p.window.__aay.cmd('pause'); p.window.__aay.applyQuality();
   assert.deepEqual(p.qualityCalls.at(-1),FULL);
   assert.equal(p.window.__aay.__cfg().preferredQuality,'auto');
+});
+
+test('only a video whose sound does not come gets the smallest picture, and the next one is clear again', () => {
+  const d = dryPage({}, 1), { p } = d;
+  startUnseen(p); d.runDry(); d.wait(4);
+  assert.deepEqual(p.qualityCalls.at(-1),TINY);
+  nextVideo(p);
+  assert.deepEqual(p.qualityCalls.at(-1),FULL);
 });
 
 test('background quality is optional and does not force a user pause to resume', () => {
@@ -4278,19 +4304,22 @@ test('background quality is optional and does not force a user pause to resume',
   assert.equal(p.video.paused,true);
 });
 
-test('new unseen document starts small, visible return requests normal quality', () => {
-  const p = playerPage({quality:true,songMode:true,currentQuality:'tiny',cfg:{smartSongMode:true}});
-  p.flush();
-  assert.deepEqual(p.qualityCalls.at(-1),TINY);
-  p.window.__aay.setBg(false);
-  assert.deepEqual(p.qualityCalls.at(-1),TINY);
-  p.window.__aay.cmd('pause'); p.window.__aay.applyQuality();
-  assert.deepEqual(p.qualityCalls.at(-1),FULL);
+test('a page that is opened unseen starts clear, and stays so on return', () => {
+  for (const [metered,tier] of [[false,'hd720'],[true,'large']]) {
+    const p = playerPage({quality:true,songMode:true,currentQuality:tier,cfg:{smartSongMode:true,preferredQuality:'hd1080',metered}});
+    assert.equal(JSON.parse(p.qualityStorage.get('yt-player-quality')).data,tier,'before YouTube reads it');
+    p.flush();
+    assert.deepEqual(p.qualityCalls.at(-1),[tier,tier]);
+    const before=p.qualityCalls.length;
+    p.emitWindow('playing',{target:p.video}); p.advance(2000);
+    p.window.__aay.setBg(false);
+    assert.equal(p.qualityCalls.length,before);
+  }
 });
 
 
 test('Rust quality decision: a thin-buffer foreground return leaves the source untouched', () => {
-  const {p} = songPage();
+  const {p} = songPage({cfg:{preferredQuality:'hd1080'}});
   const a = p.window.__aay, calls = [];
   p.window.AAYNative.qualityTransition = (op, flags, ahead, elapsed) => {
     calls.push([op, flags, ahead, elapsed]);
@@ -4301,17 +4330,16 @@ test('Rust quality decision: a thin-buffer foreground return leaves the source u
     if(!(flags&32) || !(flags&8) || (flags&16) && ahead>=750 || elapsed>=650) return 1;
     return flags&64 ? 0 : 2;
   };
-  leaveAtPause(p);
+  startUnseen(p);
   p.video.buffered = {length:1,start:()=>0,end:()=>p.video.currentTime+0.1};
-  p.player.setCurrentQuality('tiny');
+  
   const count=p.qualityCalls.length;
   a.setBg(false);
   p.advance(650);p.flush();
   a.applyQuality();a.applyQuality();
   assert.equal(p.qualityCalls.length,count);
-  assert.deepEqual(p.qualityCalls.at(-1),TINY);
   a.cmd('pause');a.applyQuality();
-  assert.deepEqual(p.qualityCalls.at(-1),FULL);
+  assert.deepEqual(p.qualityCalls.at(-1),['hd1080','hd1080']);
   assert.ok(calls.some(([op,flags])=>op===27 && (flags&2)), 'native reducer receives safe restoration request');
 });
 
@@ -4319,7 +4347,7 @@ test('ready quality reload resumes only once; explicit pause and other audio win
   for (const stop of ['', 'pause', 'focus']) {
     const other = {active:false}, {p} = songPage({otherMedia:other});
     const a=p.window.__aay;
-    leaveAtPause(p);p.player.setCurrentQuality('tiny');
+    startUnseen(p);
     a.setBg(false);a.config({preferredQuality:'hd1080'});
     p.video.paused=true;p.video.readyState=1;p.video.trigger('emptied');
     p.advance(300);
@@ -4336,7 +4364,7 @@ test('ready quality reload resumes only once; explicit pause and other audio win
 test('Rust transition reducer suppresses duplicate requests and source churn even after HD completes', () => {
   const {p}=songPage(), a=p.window.__aay, observed=[];
   p.window.AAYNative.qualityTransition=(op,flags,x,y)=>{observed.push([op,flags,x,y]);return -1;};
-  leaveAtPause(p);p.player.setCurrentQuality('tiny');a.setBg(false);a.config({preferredQuality:'hd1080'});
+  startUnseen(p);a.setBg(false);a.config({preferredQuality:'hd1080'});
   const requests=p.qualityCalls.length;
   p.video.videoWidth=1920;p.video.videoHeight=1080;
   p.video.currentTime+=0.3;p.video.trigger('playing');
@@ -4349,7 +4377,7 @@ test('Rust transition reducer suppresses duplicate requests and source churn eve
 test('Rust transition reducer cancels early resume after a real seek or pause', () => {
   for(const action of ['seek','pause']){
     const {p}=songPage(),a=p.window.__aay;
-    leaveAtPause(p);p.player.setCurrentQuality('tiny');a.setBg(false);a.config({preferredQuality:'hd1080'});
+    startUnseen(p);a.setBg(false);a.config({preferredQuality:'hd1080'});
     p.video.paused=true;p.video.readyState=1;p.video.trigger('emptied');
     p.advance(300);
     a.cmd(action,12);
@@ -4371,7 +4399,7 @@ test('automatic background quality does not reload an established stream during 
   assert.equal(p.qualityCalls.length,count);
   assert.equal(p.video.paused,false);
   a.cmd('pause'); a.applyQuality();
-  assert.deepEqual(p.qualityCalls.at(-1),TINY);
+  assert.equal(p.qualityCalls.length,count,'not even at a pause');
   assert.equal(p.video.paused,true);
 });
 

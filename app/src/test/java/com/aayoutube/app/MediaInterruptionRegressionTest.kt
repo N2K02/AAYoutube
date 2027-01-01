@@ -87,7 +87,7 @@ class MediaInterruptionRegressionTest {
 
     @Test fun overloadFallbackIsWired() {
         val js = read("app/src/main/assets/aay.js")
-        assertTrue(js.contains("try { overloadCheck(getVideo()); } catch (e) {}"))
+        assertTrue(js.contains("try { if (!decodeSession) overloadCheck(getVideo()); } catch (e) {}"))
         assertTrue(js.contains("var q = capForDevice(savedQuality());"))
     }
     @Test fun staleRecoveryIsCancelledWhenVideoOrRendererChanges() {
