@@ -129,9 +129,10 @@ pub extern "C" fn aay_media_policy(op: i32, flags: i32, a: i64, b: i64) -> i64 {
             a.clamp(0,12_000)
         } else { 0 },
         // Independent video-track selection: retain, suspend, or restore.
-        31 => if f(1) { if !f(0) || !f(2) || !f(3) || f(5) { 2 } else { 0 } }
+        31 => if f(1) { if !f(0) || !f(2) || !f(3) || !f(4) || f(5) { 2 } else { 0 } }
               else if f(0) && f(3) && f(4) && !f(5) && f(6) { 1 } else { 0 },
-        // Clock advancement and frame-counter observation are evidence, not hardware proof.
+        // a = media clock progress in permille of expected wall-clock advance; b = frame delta.
+        // Frame-counter observation is evidence, not hardware proof.
         32 => i64::from(a >= 500 && (0..=2).contains(&b)),
         _ => -1,
     }
@@ -407,9 +408,9 @@ mod independent_track_tests {
         assert_eq!(aay_media_policy(31, 89, 0, 0), 1);
         for mask in [1, 8, 16, 64] { assert_eq!(aay_media_policy(31, 89 & !mask, 0, 0), 0); }
         assert_eq!(aay_media_policy(31, 89 | 32, 0, 0), 0);
-        assert_eq!(aay_media_policy(31, 15, 0, 0), 0);
-        for mask in [1, 4, 8] { assert_eq!(aay_media_policy(31, 15 & !mask, 0, 0), 2); }
-        assert_eq!(aay_media_policy(31, 15 | 32, 0, 0), 2);
+        assert_eq!(aay_media_policy(31, 31, 0, 0), 0);
+        for mask in [1, 4, 8, 16] { assert_eq!(aay_media_policy(31, 31 & !mask, 0, 0), 2); }
+        assert_eq!(aay_media_policy(31, 31 | 32, 0, 0), 2);
         for (a,b,expected) in [(499,0,0),(500,0,1),(500,2,1),(500,3,0),(500,-1,0)] {
             assert_eq!(aay_media_policy(32,0,a,b),expected);
         }

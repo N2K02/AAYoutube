@@ -4421,3 +4421,71 @@ test('independent selection requires an enabled audio track and excludes visible
   a.pip(true); a.applyQuality();
   assert.equal(picture.selected,true);
 });
+
+
+test('track suspension verifies ongoing clock and frame health rather than only the first sample', () => {
+  const {p}=songPage(), a=p.window.__aay, picture={selected:true};
+  let frames=100;
+  p.video.videoTracks=[picture]; p.video.audioTracks=[{enabled:true}];
+  p.video.getVideoPlaybackQuality=()=>({totalVideoFrames:frames,droppedVideoFrames:0});
+  leave(p); p.advance(1600); a.applyQuality();
+  assert.equal(picture.selected,false);
+  p.video.currentTime+=5; p.advance(5000); a.applyQuality();
+  assert.equal(picture.selected,false);
+  p.video.currentTime+=0.5; p.advance(5000); a.applyQuality();
+  assert.equal(picture.selected,true,'later clock stall cancels suspension');
+  p.advance(5000); a.applyQuality();
+  assert.equal(picture.selected,true,'no retry on same failed media');
+});
+test('rapid return cancels pending suspend and restores before PiP or mini mode', () => {
+  for(const view of ['pip','mini','car']){
+    const {p}=songPage(), a=p.window.__aay, picture={selected:true};
+    p.video.videoTracks=[picture];p.video.audioTracks=[{enabled:true}];
+    p.video.getVideoPlaybackQuality=()=>({totalVideoFrames:100,droppedVideoFrames:0});
+    leave(p); comeBack(p); p.advance(2000); p.flush();
+    assert.equal(picture.selected,true,'stale timer');
+    leave(p); p.advance(1600); a.applyQuality();
+    assert.equal(picture.selected,false);
+    a[view](true);
+    assert.equal(picture.selected,true,view);
+  }
+});
+test('suspended track restores on explicit pause or seek without resuming audio', () => {
+  for (const action of ['pause','seek']) {
+    const {p}=songPage(), a=p.window.__aay, picture={selected:true};
+    p.video.videoTracks=[picture];p.video.audioTracks=[{enabled:true}];
+    p.video.getVideoPlaybackQuality=()=>({totalVideoFrames:100,droppedVideoFrames:0});
+    leave(p); p.advance(1600); a.applyQuality();
+    assert.equal(picture.selected,false);
+    a.cmd(action,12);
+    assert.equal(picture.selected,true,action);
+    if(action==='pause') assert.equal(p.video.paused,true);
+    p.advance(5000); a.applyQuality();
+    assert.equal(picture.selected,true);
+  }
+});
+test('track replacement is not overwritten and stale route cannot suspend previews', () => {
+  const {p}=songPage(), a=p.window.__aay, original={selected:true};
+  p.video.videoTracks=[original];p.video.audioTracks=[{enabled:true}];
+  p.video.getVideoPlaybackQuality=()=>({totalVideoFrames:100,droppedVideoFrames:0});
+  leave(p);p.advance(1600);a.applyQuality();
+  assert.equal(original.selected,false);
+  const replacement={selected:false};
+  p.video.videoTracks=[replacement];a.applyQuality();
+  assert.equal(replacement.selected,false,'replacement is not selected by app');
+  p.location.pathname='/';p.location.href='https://m.youtube.com/';
+  replacement.selected=true;p.advance(2000);a.applyQuality();
+  assert.equal(replacement.selected,true);
+});
+test('track restore setter failure is bounded and does not replace the media source', () => {
+  const {p}=songPage(), a=p.window.__aay;
+  let selected=true, attempts=0;
+  const picture={get selected(){return selected;},set selected(v){if(v){attempts++;throw Error('unsupported restore');}selected=false;}};
+  p.video.videoTracks=[picture];p.video.audioTracks=[{enabled:true}];
+  p.video.getVideoPlaybackQuality=()=>({totalVideoFrames:100,droppedVideoFrames:0});
+  leave(p);p.advance(1600);a.applyQuality();assert.equal(selected,false);
+  const count=p.qualityCalls.length;
+  comeBack(p);for(let i=0;i<5;i++)a.applyQuality();
+  assert.equal(attempts,3);
+  assert.equal(p.qualityCalls.length,count);
+});

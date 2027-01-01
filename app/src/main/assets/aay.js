@@ -2165,6 +2165,7 @@
     if (!v) return;
     bgWatch.explicitPause = true;
     bgWatch.wanted = false;
+    if (decodeSession && decodeSession.v === v) restoreVideoTrack('explicit pause', true);
     if (qualityReload.single) stepQualityTransition(v);
     allowPause = true; // bypass background pause interception
     try { v.pause(); } finally { allowPause = false; }
@@ -2454,6 +2455,7 @@
   function noteUserSeek(v) {
     if (!v) return;
     qualityState.seekAt = Date.now(); qualityState.reset = null;
+    if (decodeSession && decodeSession.v === v) restoreVideoTrack('user seek', true);
     if (qualityReload.single) stepQualityTransition(v);
     seekIntent = { v: v, id: qualityVideoId(), at: qualityState.seekAt };
   }
@@ -2519,6 +2521,7 @@
       if (v && !v.ended && !v.paused && !PAUSED && !bgWatch.explicitPause)
         bgWatch.wanted = true;
       bgWatch.held = true;
+      if (decodeSession) restoreVideoTrack('audio focus hold', true);
       if (qualityReload.single) stepQualityTransition(v);
       if (v && !v.paused && !v.ended) {
         allowPause = true;
@@ -2542,7 +2545,7 @@
   };
 
   function backgroundWatchdog() {
-    if (decodeSession) syncVideoTrack(getVideo(), qualityVideoId(), songWanted());
+    if (decodeSession || decodeReturn) syncVideoTrack(getVideo(), qualityVideoId(), songWanted());
     if (!A.audioOnly || A.backgroundAudioMode) {
       try { if (!decodeSession) overloadCheck(getVideo()); } catch (e) {}
       try { logPlayingFormat(getVideo()); } catch (e) {}
@@ -2789,6 +2792,7 @@
   var adObservedPlayer = null, adObserver = null;
   function bind(v) {
     if (!v || v.__aay) return;
+    if (decodeSession && decodeSession.v !== v) restoreVideoTrack('media element replaced', true);
     trackNewVideoElement(v);
     if (bgWatch.id !== qualityVideoId()) {
       bgWatch.id = qualityVideoId();
@@ -2867,6 +2871,7 @@
     var lastProgressReportAt = 0;
     v.addEventListener('timeupdate', function () {
       if (v !== getVideo()) return;
+      if (decodeReturn) sampleVideoReturn(v, qualityVideoId());
       if (qualityState.reset) restoreAfterSourceChange(v);
       else notePosition(v);
       sbTick(v);
@@ -3433,7 +3438,7 @@
         rydLoad(urlId());
       }
     }
-    writeYouTubeQuality(songWanted() ? 'tiny' : savedQuality());
+    writeYouTubeQuality(songWanted() && !decodeSession && !independentVideoTrack(getVideo()) ? 'tiny' : savedQuality());
     // Picked in the app's settings: now. Another network's own quality can wait.
     if (CFG.preferredQuality !== oldQuality && !!CFG.metered === oldMetered && !A.isBg) applyPreferredQuality(true);
     A.setBg(A.isBg);
@@ -3835,6 +3840,7 @@
   };
   A.car = function (on) {
     var entering = !!on && !A.isCar;
+    if (entering) restoreVideoTrack('car display', false);
     A.isCar = !!on;
     if (!A.isCar && document.documentElement) document.documentElement.classList.remove('aay-car-controls');
     carLayout();
@@ -4015,7 +4021,7 @@
   var miniExpandSerial = 0;
   A.mini = function (on) {
     if (A.isMini === !!on) return; // duplicate native state is not a new Surface transition
-    if (on) closeMenuForTransition();
+    if (on) { restoreVideoTrack('mini player', false); closeMenuForTransition(); }
     var leavingMini = A.isMini && !on;
     var v = leavingMini ? getVideo() : null;
     var resume = !!(v && !v.paused && !v.ended && !PAUSED &&
@@ -4056,7 +4062,7 @@
 
   A.pip = function (on) {
     if (A.inPip === !!on) return; // avoid redundant WebView/codec resize requests
-    if (on) closeMenuForTransition();
+    if (on) { restoreVideoTrack('picture in picture', false); closeMenuForTransition(); }
     if (on || A.inPip) armPipRecovery();
     A.inPip = !!on;
     smallLayout();
@@ -4131,7 +4137,7 @@
   }
   function qualityPolicyFallback(op, flags, a, b) {
     var bit = function (n) { return !!(flags & (1 << n)); };
-    if (op === 31) return bit(1) ? (!bit(0) || !bit(2) || !bit(3) || bit(5) ? 2 : 0) : (bit(0) && bit(3) && bit(4) && !bit(5) && bit(6) ? 1 : 0);
+    if (op === 31) return bit(1) ? (!bit(0) || !bit(2) || !bit(3) || !bit(4) || bit(5) ? 2 : 0) : (bit(0) && bit(3) && bit(4) && !bit(5) && bit(6) ? 1 : 0);
     if (op === 32) return a >= 500 && b >= 0 && b <= 2 ? 1 : 0;
     if (op === 27) {
       if (bit(0)) return 3;
@@ -4217,12 +4223,13 @@
   }
   function qualityTransitionEvent(v) {
     if (v !== getVideo()) return;
+    if (decodeReturn) sampleVideoReturn(v, qualityVideoId());
     if (song.pending && !songWanted()) applyPreferredQuality();
     stepQualityTransition(v);
   }
   // Independent track selection is optional on WebView. Never replace the
   // media element, audio track, source, clock or quality to achieve it.
-  var decodeSession = null, decodeFailed = null, decodeUnsupported = false, decodeCheck = null;
+  var decodeSession = null, decodeFailed = null, decodeUnsupported = false, decodeCheck = null, decodeReturn = null;
   function decodedCounter(v) {
     try {
       var n = v.getVideoPlaybackQuality().totalVideoFrames;
@@ -4238,43 +4245,88 @@
       return audible && track && typeof track.selected === 'boolean' && decodedCounter(v) >= 0 ? track : null;
     } catch (e) { return null; }
   }
+  function cancelDecodeCheck() {
+    if (decodeCheck) clearTimeout(decodeCheck.timer);
+    decodeCheck = null;
+  }
+  function sampleVideoReturn(v, id) {
+    var r = decodeReturn;
+    if (!r) return;
+    if (v !== r.v || id !== r.id || A.isBg && !A.inPip && !A.isCar && !A.isMini) {
+      decodeReturn = null; return;
+    }
+    var age = Date.now() - r.at, count = decodedCounter(v);
+    if (age < 0 || age >= 5000 || count < 0 || count < r.frames) {
+      decodeReturn = null;
+      console.log('[aay] video return: frame timing unavailable');
+    } else if (count > r.frames && v.currentTime > r.position) {
+      decodeReturn = null;
+      console.log('[aay] video return: advancing clock and frame counter observed within ' + age + 'ms');
+    }
+  }
   function restoreVideoTrack(reason, failed) {
+    cancelDecodeCheck();
     var d = decodeSession;
     if (!d) return;
+    // Detach before calling the browser; setters can cause re-entrant media events.
     decodeSession = null;
     if (failed) decodeFailed = { v: d.v, id: d.id };
     try {
-      if (d.v.videoTracks && d.v.videoTracks[0] === d.track) {
-        d.track.selected = true;
-        if (d.track.selected !== true) throw Error('selection rejected');
+      var tracks = d.v.videoTracks;
+      // A replaced/removed track or a newly selected angle is not ours to change.
+      if (!tracks || tracks.length !== 1 || tracks[0] !== d.track) {
+        decodeFailed = { v: d.v, id: d.id };
+        console.log('[aay] suspended video track was replaced; leaving replacement untouched');
+        return;
       }
+      if (d.track.selected !== true) d.track.selected = true;
+      if (d.track.selected !== true) throw Error('selection rejected');
     } catch (e) {
       decodeFailed = { v: d.v, id: d.id };
-      decodeSession = d;
-      console.log('[aay] decoder track restore unavailable');
+      d.restoreAttempts = (d.restoreAttempts || 0) + 1;
+      if (d.restoreAttempts < 3) decodeSession = d;
+      console.log('[aay] decoder track restore unavailable attempt=' + d.restoreAttempts +
+        (decodeSession ? ' retry pending' : ' fallback; explicit quality or next video may recover'));
       return;
     }
-    console.log('[aay] video track restored: ' + reason + ' clock=' + Math.round(d.v.currentTime * 1000));
+    resetOverloadWindow();
+    if (d.v === getVideo() && d.id === qualityVideoId()) {
+      var n = decodedCounter(d.v);
+      if (n >= 0) decodeReturn = { v:d.v, id:d.id, at:Date.now(), frames:n, position:d.v.currentTime };
+    }
+    console.log('[aay] video track selected: ' + reason + ' clock=' + Math.round(d.v.currentTime * 1000));
   }
   function trackEvent(v, ev) {
     if (decodeSession && decodeSession.v === v &&
-        /^(waiting|pause|emptied|loadstart|error|ended|seeking)$/.test(ev))
-      restoreVideoTrack(ev, ev !== 'ended' && ev !== 'seeking');
+        /^(waiting|pause|emptied|loadstart|error|ended|seeking|ratechange)$/.test(ev))
+      restoreVideoTrack(ev, true);
+    if (decodeReturn && decodeReturn.v === v && /^(emptied|loadstart|error|ended|seeking)$/.test(ev)) decodeReturn = null;
   }
   function syncVideoTrack(v, id, want) {
     var d = decodeSession;
     var eligible = !!(want && A.isBg && !A.inPip && !A.isCar && !A.isMini && v && id &&
-      isFinite(v.duration) && !isAd());
-    if (!d && !eligible) return false;
+      /^\/(watch|live\/)/.test(location.pathname) && isFinite(v.duration) && !isAd());
+    if (!eligible) {
+      cancelDecodeCheck();
+      if (d) { restoreVideoTrack('visible or left playback route', false); return true; }
+      sampleVideoReturn(v, id);
+      return false;
+    }
+    decodeReturn = null;
+    if (!d && decodeFailed && (decodeFailed.v !== v || decodeFailed.id !== id)) decodeFailed = null;
+    if (decodeCheck && (decodeCheck.v !== v || decodeCheck.id !== id)) cancelDecodeCheck();
     var track = independentVideoTrack(v);
-    var healthy = !!(v && !v.paused && !v.ended && !v.seeking && v.readyState >= 3 &&
-      !v.muted && v.volume !== 0 && !PAUSED && !bgWatch.explicitPause && !bgWatch.held);
+    var healthy = !!(v && !v.paused && !v.ended && !v.seeking && !v.error && v.readyState >= 3 &&
+      isFinite(v.currentTime) && isFinite(v.playbackRate) && v.playbackRate > 0 &&
+      !v.muted && v.volume !== 0 && !PAUSED && !bgWatch.explicitPause && !bgWatch.held &&
+      net.online && navigator.onLine !== false);
     var blocked = !!(decodeFailed && decodeFailed.v === v && decodeFailed.id === id);
     var same = !!(d && d.v === v && d.id === id && d.track === track);
     var supported = !!(track && (track.selected || same));
     var settled = !!(bgSaver.since && Date.now() - bgSaver.since >= 1500 &&
       stream.video === v && stream.playingAt && Date.now() - stream.playingAt >= 1500);
     if (!d && !supported) {
+      cancelDecodeCheck();
       if (healthy && !decodeUnsupported) {
         decodeUnsupported = true;
         console.log('[aay] independent video track unavailable; retaining safe quality policy');
@@ -4284,27 +4336,37 @@
     var flags = (eligible ? 1 : 0) | (d ? 2 : 0) | (same ? 4 : 0) | (healthy ? 8 : 0) |
       (supported ? 16 : 0) | (blocked ? 32 : 0) | (settled ? 64 : 0);
     var action = qualityPolicy(31, flags, 0, 0);
-    if (action === 2) {
-      restoreVideoTrack('visibility or playback changed', eligible && !healthy);
+    // Restore on invalid observations even if a stale/unavailable bridge says retain.
+    if (d && (action === 2 || !same || !healthy || !supported || blocked || track.selected !== false)) {
+      restoreVideoTrack('playback or track changed', true);
       return true;
     }
     if (d) {
-      if (!same || !track || track.selected !== false) { restoreVideoTrack('selection changed', true); return true; }
-      if (!d.verified && Date.now() - d.at >= 4000) {
+      var age = Date.now() - d.at;
+      if (age < 0 || d.rate !== v.playbackRate) {
+        restoreVideoTrack('clock or rate changed', true);
+        return true;
+      }
+      if (age >= 4000) {
         var advance = Math.round((v.currentTime - d.position) * 1000);
+        // Compare clock progression to wall time and playback rate, not merely 500ms once.
+        var progress = bounded(advance * 1000 / (age * d.rate), 600000);
         var count = decodedCounter(v), frames = count < 0 ? -1 : count - d.frames;
-        if (!qualityPolicy(32, 0, bounded(advance, 600000), frames < 0 ? -1 : bounded(frames, 600000))) {
+        if (!qualityPolicy(32, 0, progress, frames < 0 ? -1 : bounded(frames, 600000))) {
           restoreVideoTrack('clock or frame check failed', true);
           return true;
         }
-        d.verified = true;
-        console.log('[aay] video track deselected; clock advanced ' + advance + 'ms, frame counter delta=' + frames);
+        if (!d.verified) console.log('[aay] video track deselected; clock advanced ' + advance + 'ms, frame counter delta=' + frames);
+        d.verified = true; d.at = Date.now(); d.position = v.currentTime; d.frames = count;
       }
       return true;
     }
-    if (action === 1) {
-      var entry = { v: v, id: id, track: track, position: v.currentTime, frames: decodedCounter(v), at: Date.now(), verified: false };
+    if (action === 1 && eligible && supported && !blocked && healthy && settled) {
+      cancelDecodeCheck();
+      var entry = { v: v, id: id, track: track, position: v.currentTime, frames: decodedCounter(v),
+        at: Date.now(), rate:v.playbackRate, verified: false, restoreAttempts:0 };
       decodeSession = entry;
+      resetOverloadWindow();
       try {
         track.selected = false;
         if (decodeSession !== entry) return true;
@@ -4314,11 +4376,12 @@
       return true;
     }
     if (eligible && supported && !blocked && healthy && !settled && !decodeCheck) {
-      var check = decodeCheck = {}, started = Date.now();
-      later(function () {
+      var check = decodeCheck = {v:v, id:id}, started = Date.now();
+      check.timer = later(function () {
         if (decodeCheck !== check) return;
         decodeCheck = null;
-        if (Date.now() - started >= 1500 && A.isBg && !A.inPip && !A.isCar) applyPreferredQuality();
+        if (Date.now() - started >= 1500 && getVideo() === check.v && qualityVideoId() === check.id &&
+            A.isBg && !A.inPip && !A.isCar && !A.isMini) applyPreferredQuality();
       }, 1500);
     }
     return eligible && supported && !blocked;
@@ -4861,6 +4924,7 @@
     var wasBg = A.isBg;
     A.isBg = !!on;
     if (!A.isBg && wasBg) {
+      restoreVideoTrack('phone foreground', false);
       startPhoneReturn();
       checkAfterReturn();
     }

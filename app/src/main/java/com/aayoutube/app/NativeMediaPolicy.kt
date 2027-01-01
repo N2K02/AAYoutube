@@ -96,7 +96,7 @@ internal object NativeMediaPolicy {
             29 -> if (aheadMs in 0L until 3000L || (bit(0) && elapsedMs in 0L until 12_000L)) 1 else 0
             30 -> if (bit(0) && bit(1) && bit(5) && bit(6) && !bit(2) && !bit(3) && !bit(4) && !bit(7))
                 aheadMs.coerceIn(0L,12_000L).toInt() else 0
-            31 -> if (bit(1)) { if (!bit(0) || !bit(2) || !bit(3) || bit(5)) 2 else 0 }
+            31 -> if (bit(1)) { if (!bit(0) || !bit(2) || !bit(3) || !bit(4) || bit(5)) 2 else 0 }
                 else if (bit(0) && bit(3) && bit(4) && !bit(5) && bit(6)) 1 else 0
             32 -> if (aheadMs >= 500 && elapsedMs in 0L..2L) 1 else 0
             else -> 0
