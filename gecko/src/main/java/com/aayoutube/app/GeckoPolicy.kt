@@ -28,6 +28,20 @@ internal object GeckoPolicy {
         if(stalls !in 0..3 || age<0) return false
         return native && runCatching { NativeTimedTextBridge.mediaPolicy(33,flags,stalls.toLong(),age)==1L }.getOrDefault(false)
     }
+    fun preferredSpeed(value:Float):Float {
+        val values=listOf(.5f,.75f,1f,1.25f,1.5f,1.75f,2f)
+        val index=if(native)runCatching{NativeTimedTextBridge.mediaPolicy(12,0,value.toRawBits().toLong(),0L).toInt()}.getOrNull() else null
+        return index?.let(values::getOrNull)?:if(value.isFinite())values.minByOrNull{kotlin.math.abs(it-value)}?:1f else 1f
+    }
+    fun preferredSeek(value:Int):Int {
+        val result=if(native)runCatching{NativeTimedTextBridge.mediaPolicy(11,0,value.toLong(),0L).toInt()}.getOrNull() else null
+        return (result?:value).takeIf{it in listOf(5,10,15,30)}?:10
+    }
+    fun skip(position:Long,duration:Long,forward:Boolean,seconds:Int):Long {
+        val delta=preferredSeek(seconds)*1000L
+        val target=if(forward)position.coerceIn(0L,Long.MAX_VALUE-delta)+delta else (position.coerceAtLeast(0L)-delta).coerceAtLeast(0L)
+        return seek(target,duration)?:0L
+    }
     fun milliseconds(seconds: Double): Long = if(seconds.isFinite() && seconds>=0 && seconds<=Long.MAX_VALUE/1000.0) (seconds*1000).toLong() else -1L
     fun position(seconds: Double,duration: Long): Long = milliseconds(seconds).let { if(it>=0 && duration>=0) it.coerceAtMost(duration) else it }
     fun rate(value: Double): Float = if(value.isFinite() && value in 0.25..4.0) value.toFloat() else 1f

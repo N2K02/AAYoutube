@@ -1,0 +1,57 @@
+package com.aayoutube.app
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.compose.runtime.*
+import org.json.JSONObject
+
+/** Keep the original preference keys; only expose options with an actual Gecko adapter. */
+internal object GeckoPreferences {
+    private lateinit var prefs:SharedPreferences
+    val speeds=listOf(.5f,.75f,1f,1.25f,1.5f,1.75f,2f)
+    val qualities=listOf("auto","medium","large","hd720","hd1080","hd1440","hd2160")
+    val fits=listOf("fit","fill","stretch")
+    val captionModes=listOf("default","on","off")
+    val seekChoices=listOf(5,10,15,30)
+    val defaults=linkedMapOf("hideShorts" to true,"hidePromos" to true,"hideComments" to false,"hideEndCards" to false,
+        "loopVideo" to false,"autoContinue" to true,"sponsorBlock" to true,"sponsorExtra" to false,"returnDislike" to true,"blockAds" to true)
+    var flags by mutableStateOf(defaults.toMap())
+        private set
+    var speed by mutableFloatStateOf(1f)
+        private set
+    var quality by mutableStateOf("hd720")
+        private set
+    var fit by mutableStateOf("fit")
+        private set
+    var captions by mutableStateOf("default")
+        private set
+    var skipSeeks by mutableStateOf(false)
+        private set
+    var seekSeconds by mutableIntStateOf(10)
+        private set
+    var zoom by mutableIntStateOf(100)
+        private set
+    fun init(context:Context){
+        if(::prefs.isInitialized)return
+        prefs=context.applicationContext.getSharedPreferences("aay_features",Context.MODE_PRIVATE)
+        flags=defaults.mapValues{(key,default)->prefs.getBoolean(key,default)}
+        speed=GeckoPolicy.preferredSpeed(prefs.getFloat("playbackSpeed",1f))
+        quality=prefs.getString("preferredQuality","hd720")?.takeIf(qualities::contains)?:"hd720"
+        fit=prefs.getString("videoFit","fit")?.takeIf(fits::contains)?:"fit"
+        captions=prefs.getString("captions","default")?.takeIf(captionModes::contains)?:"default"
+        skipSeeks=prefs.getBoolean("skipSeeks",false)
+        seekSeconds=GeckoPolicy.preferredSeek(prefs.getInt("seekSeconds",10))
+        zoom=prefs.getInt("pageZoom",100).coerceIn(50,200)
+    }
+    fun toggle(key:String,value:Boolean){if(key in defaults){flags=flags+(key to value);prefs.edit().putBoolean(key,value).apply()}}
+    fun selectSpeed(value:Float){speed=GeckoPolicy.preferredSpeed(value);prefs.edit().putFloat("playbackSpeed",speed).apply()}
+    fun selectQuality(value:String){if(value in qualities){quality=value;prefs.edit().putString("preferredQuality",value).apply()}}
+    fun selectFit(value:String){if(value in fits){fit=value;prefs.edit().putString("videoFit",value).apply()}}
+    fun selectCaptions(value:String){if(value in captionModes){captions=value;prefs.edit().putString("captions",value).apply()}}
+    fun changeSkipSeeks(value:Boolean){skipSeeks=value;prefs.edit().putBoolean("skipSeeks",value).apply();GeckoPlaybackService.instance?.refresh()}
+    fun selectSeek(value:Int){seekSeconds=GeckoPolicy.preferredSeek(value);prefs.edit().putInt("seekSeconds",seekSeconds).apply()}
+    fun selectZoom(value:Int){zoom=value.coerceIn(50,200);prefs.edit().putInt("pageZoom",zoom).apply()}
+    fun json():JSONObject=JSONObject().apply{
+        flags.forEach{(k,v)->put(k,v)}
+        put("speed",speed.toDouble());put("quality",quality);put("fit",fit);put("captions",captions);put("zoom",zoom)
+    }
+}

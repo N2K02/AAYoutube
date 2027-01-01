@@ -116,6 +116,8 @@ internal object GeckoHost {
         session?.let { return it }
         context=ctx.applicationContext
         GeckoLibrary.init(context)
+        GeckoPreferences.init(context)
+        status="Starting Gecko"
         val prefs=context.getSharedPreferences("gecko_settings",Context.MODE_PRIVATE)
         backgroundAudio=prefs.getBoolean("background_audio",context.getSharedPreferences("aay_features",Context.MODE_PRIVATE).getBoolean("backgroundPlay",true));recoveryEnabled=prefs.getBoolean("recovery_enabled",true)
         resetRecovery()
@@ -167,6 +169,7 @@ internal object GeckoHost {
                     override fun onMessage(nativeApp: String,message: Any,sender: WebExtension.MessageSender): GeckoResult<Any>? {
                         if(generation!=mine || sender.session!==s || nativeApp!="decoderLab") return null
                         val d=message as? JSONObject ?: return null
+                        if(d.optString("kind")=="preferences") return GeckoResult.fromValue(GeckoPreferences.json() as Any)
                         if(d.optString("kind")=="playerState"){
                             val id=d.optString("id").takeIf(GeckoLibrary::validId).orEmpty()
                             if(id!=lastPageVideoId){lastPageVideoId=id;videoId="";resetRecovery()}
@@ -215,8 +218,8 @@ internal object GeckoHost {
     fun play() { pauseRequested=false;media?.play() }
     fun pause() { pauseRequested=true;stalls=0;media?.pause() }
     fun supports(feature: Long) = features and feature != 0L
-    fun next() { if(supports(MediaSession.Feature.NEXT_TRACK)) media?.nextTrack() }
-    fun previous() { if(supports(MediaSession.Feature.PREVIOUS_TRACK)) media?.previousTrack() }
+    fun next() { if(GeckoPreferences.skipSeeks && positionMs>=0 && supports(MediaSession.Feature.SEEK_TO)) seek(GeckoPolicy.skip(positionMs,durationMs,true,GeckoPreferences.seekSeconds)) else if(supports(MediaSession.Feature.NEXT_TRACK)) media?.nextTrack() }
+    fun previous() { if(GeckoPreferences.skipSeeks && positionMs>=0 && supports(MediaSession.Feature.SEEK_TO)) seek(GeckoPolicy.skip(positionMs,durationMs,false,GeckoPreferences.seekSeconds)) else if(supports(MediaSession.Feature.PREVIOUS_TRACK)) media?.previousTrack() }
     fun seek(ms: Long) { if(supports(MediaSession.Feature.SEEK_TO)) GeckoPolicy.seek(ms,durationMs)?.let { media?.seekTo(it / 1000.0,false) } }
     fun stopPlayback() { pauseRequested=true;stalls=0;media?.stop(); updatePlaying(false); GeckoPlaybackService.instance?.finishPlayback() }
     fun quit() {

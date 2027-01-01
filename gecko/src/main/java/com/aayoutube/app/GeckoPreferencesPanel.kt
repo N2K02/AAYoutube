@@ -1,0 +1,40 @@
+package com.aayoutube.app
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+
+@Composable
+internal fun GeckoPreferencesPanel(){
+    Text("Playback preferences",style=MaterialTheme.typography.titleMedium)
+    PreferenceChoice("Playback speed",GeckoPreferences.speeds,GeckoPreferences.speed,{ "${it}x" },GeckoPreferences::selectSpeed)
+    PreferenceChoice("Preferred video quality",GeckoPreferences.qualities,GeckoPreferences.quality,{when(it){"auto"->"Auto";"medium"->"360p";"large"->"480p";else->it.removePrefix("hd")+"p"}},GeckoPreferences::selectQuality)
+    Text("Quality is a request to the YouTube player, not a guaranteed resolution.",style=MaterialTheme.typography.bodySmall)
+    PreferenceChoice("Video fit",GeckoPreferences.fits,GeckoPreferences.fit,{it},GeckoPreferences::selectFit)
+    PreferenceChoice("Captions",GeckoPreferences.captionModes,GeckoPreferences.captions,{it},GeckoPreferences::selectCaptions)
+    dev.n2k02.theme.N2K02SettingsToggleRow(title="Skip buttons seek",subtitle="Use seek instead of changing tracks.",checked=GeckoPreferences.skipSeeks,onCheckedChange=GeckoPreferences::changeSkipSeeks)
+    PreferenceChoice("Seek duration",GeckoPreferences.seekChoices,GeckoPreferences.seekSeconds,{"$it s"},GeckoPreferences::selectSeek)
+    PreferenceChoice("Page text size",listOf(50,75,100,125,150,175,200),GeckoPreferences.zoom,{"$it%"},GeckoPreferences::selectZoom)
+    val labels=mapOf("hideShorts" to "Hide Shorts","hidePromos" to "Hide promotions","hideComments" to "Hide comments","hideEndCards" to "Hide end cards",
+        "loopVideo" to "Loop video","autoContinue" to "Continue watching prompts","sponsorBlock" to "SponsorBlock",
+        "sponsorExtra" to "Skip intros and outros","returnDislike" to "Return YouTube Dislike","blockAds" to "Skip available video ads")
+    for((key,label) in labels){
+        val subtitle=when(key){"sponsorBlock"->"Community segments, requested using a hashed video-ID prefix."
+            "returnDislike"->"Requests the video ID from the community dislike API."
+            "blockAds"->"Clicks available skip buttons; not full network-level blocking."
+            else->"Applied to the current YouTube page when supported."}
+        dev.n2k02.theme.N2K02SettingsToggleRow(title=label,subtitle=subtitle,checked=GeckoPreferences.flags[key]==true,onCheckedChange={GeckoPreferences.toggle(key,it)})
+    }
+}
+@Composable
+private fun <T> PreferenceChoice(label:String,choices:List<T>,selected:T,display:(T)->String,select:(T)->Unit){
+    var expanded by remember{mutableStateOf(false)}
+    Row(horizontalArrangement=Arrangement.SpaceBetween){
+        Text(label)
+        Box{
+            TextButton(onClick={expanded=true}){Text(display(selected))}
+            DropdownMenu(expanded=expanded,onDismissRequest={expanded=false}){
+                choices.forEach{value->DropdownMenuItem(text={Text(display(value))},onClick={select(value);expanded=false})}
+            }
+        }
+    }
+}

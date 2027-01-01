@@ -15,7 +15,8 @@
         "https://youtube.com/*"
       ],
       "js": [
-        "probe.js"
+        "probe.js",
+        "features.js"
       ],
       "run_at": "document_idle",
       "all_frames": false
@@ -24,6 +25,8 @@
   "permissions": [
     "nativeMessaging",
     "nativeMessagingFromContent",
-    "geckoViewAddons"
+    "geckoViewAddons",
+    "https://sponsor.ajay.app/*",
+    "https://returnyoutubedislikeapi.com/*"
   ]
 }

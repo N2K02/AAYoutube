@@ -80,6 +80,7 @@ class GeckoMainActivity : ComponentActivity() {
                         dev.n2k02.theme.N2K02SettingsToggleRow(title="Recover stalled playback",subtitle="One bounded resume attempt; never restart a user-paused video.",checked=GeckoHost.recoveryEnabled,onCheckedChange={GeckoHost.changeRecoveryEnabled(it)})
                         Text("Thermal policy level: ${GeckoHost.thermalLevel}")
                         Text("Decoder evidence: ${GeckoHost.evidence}")
+                        GeckoPreferencesPanel()
                         GeckoLibraryPanel { id,seconds -> changeSettings(false);GeckoHost.openSaved(id,seconds) }
                         GeckoSleepPanel()
                         GeckoUpdaterPanel()
