@@ -4805,3 +4805,20 @@ test('initial audio-only document never spends its first window observing hidden
   assert.equal(p.window.__aay.pageObserved(),false);
   assert.equal(p.centerQueries,0);
 });
+
+
+test('playback hold never intercepts pauses on auxiliary or replaced elements', () => {
+  const p = playerPage({ quality: true });
+  p.flush();
+  p.window.__aay.mini(true);
+  const auxiliary = new p.video.constructor();
+  auxiliary.tagName = 'AUDIO';
+  auxiliary.pause();
+  assert.equal(auxiliary.paused, true);
+  const previous = p.video;
+  const next = p.replaceVideo();
+  previous.pause();
+  assert.equal(previous.paused, true);
+  next.pause();
+  assert.equal(next.paused, false, 'primary video still protected');
+});

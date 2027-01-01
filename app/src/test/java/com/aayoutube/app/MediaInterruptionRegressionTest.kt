@@ -35,6 +35,8 @@ class MediaInterruptionRegressionTest {
         assertTrue(ForegroundDemotePolicy.wantsWakeLock(v.copy(playing = true), false))
         assertTrue(ForegroundDemotePolicy.wantsWakeLock(v, true))
         assertFalse(ForegroundDemotePolicy.wantsWakeLock(v.copy(held = true), true))
+        assertFalse(ForegroundDemotePolicy.wantsWakeLock(v.copy(held = true, playing = true), true))
+        assertFalse(ForegroundDemotePolicy.wantsWakeLock(v.copy(userPaused = true, playing = true), true))
         assertFalse(ForegroundDemotePolicy.wantsWakeLock(v, false))
         // Foreground is still kept while held, so playback can restart from background.
         assertEquals(null, ForegroundDemotePolicy.delayMs(v.copy(held = true), true, 0L, 1L))

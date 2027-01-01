@@ -319,7 +319,7 @@
    * element that fell silent plays on unheard for EMPTY_MS before it goes or loads something else. */
   // Nobody hears QUIET. At 0 Chromium takes an element for muted, stops filling its sound and may give Android's away.
   var QUIET = 0.0002;
-  var NEAR_S = 0.012, FADE_MS = 500, SHARE = 0.7, EMPTY_MS = 300, NUDGE_S = 0.4, STEADY_MS = 300, SHOWN_MS = 1200;
+  var NEAR_S = 0.012, FADE_MS = 500, SHARE = 0.7, RETURN_FADE_MS = 400, RETURN_SHARE = 0.82, EMPTY_MS = 300, NUDGE_S = 0.4, STEADY_MS = 300, SHOWN_MS = 1200;
   /* Brings an element nobody hears to where the other one is: a jump if it is far, then a little faster or slower.
    * Both clocks are read in the same moment. Answers true once it is there and stays there. */
   var losses = {};      // what a change of speed itself costs an element, learned from the last time
@@ -818,6 +818,8 @@
     if (!was) return;
     c = null;
     clearInterval(was.timer);
+    // Quiet the outgoing copy before restoring the player's real gain.
+    if (was.phase !== 'loading' && !was.audio.paused) volume.set.call(was.audio, QUIET);
     if (was.shield) was.shield.end();
     if (was.picture) { was.picture.leave(); if (!was.picture.shown) calmly(false); }
     var heard = was.audio.currentTime;
@@ -835,7 +837,12 @@
   /** The player's element can be replaced by a new one meanwhile, which must not be heard either. */
   function hold(v, quiet) {
     if (!v || c.shield && c.shield.v === v) return;
-    if (c.shield) c.shield.end();
+    if (c.shield) {
+      // A replaced element must not resume audibly when its public properties are restored.
+      var old = c.shield.v;
+      guarded(function () { pause.call(old); });
+      c.shield.end();
+    }
     c.shield = new Shield(v, quiet);
     c.meeting = null;
   }
@@ -846,15 +853,32 @@
    * same volume their sum is between 1 and 1.4 times one of them. SHARE keeps the middle near the song's own
    * loudness for both. Both volumes are set in one go, however late a step comes. */
   function fade(from, to, level, then) {
-    var began = performance.now(), mine = c;
+    var began = performance.now(), mine = c, serial = ++c.fadeSerial;
+    var returning = c.phase === 'back', video = c.player(), source = video && video.currentSrc;
+    var sharp = c.sharpReturn, duration = sharp ? RETURN_FADE_MS : FADE_MS, share = sharp ? RETURN_SHARE : SHARE;
     var step = function () {
-      if (c !== mine) return;
-      var part = Math.min(1, (performance.now() - began) / FADE_MS);
-      to(level * Math.max(QUIET, Math.pow(part, SHARE)));
-      from(level * Math.max(QUIET, Math.pow(1 - part, SHARE)));
+      if (c !== mine || c.fadeSerial !== serial) return;
+      if (returning && (!video || c.player() !== video || video.currentSrc !== source || video.paused || video.seeking || video.readyState < 3)) {
+        return retryHandoff();
+      }
+      var part = Math.min(1, (performance.now() - began) / duration);
+      to(level * Math.max(QUIET, Math.pow(part, share)));
+      from(level * Math.max(QUIET, Math.pow(1 - part, share)));
       if (part < 1) setTimeout(step, 16); else then();
     };
     step();
+  }
+
+  // An HD source can reload again during the fade. Keep the already aligned copy
+  // audible, invalidate queued gain callbacks and meet the new stream again.
+  function retryHandoff() {
+    if (!c || c.phase !== 'back') return;
+    ++c.fadeSerial;
+    if (c.audio.paused || ahead(c.audio, c.audio.buffered) < 0.3) return drop('return interrupted, copy unavailable');
+    if (c.shield) { volume.set.call(c.shield.v, QUIET); c.shield.steady(); }
+    volume.set.call(c.audio, c.shield ? c.shield.volume : c.level);
+    c.phase = 'covering'; c.meeting = null; c.sent = 0; c.since = performance.now();
+    log('return interrupted, keeping sound covered');
   }
 
   function tick() {
@@ -940,9 +964,11 @@
     }, true);
   });
   window.addEventListener('loadstart', function (e) {
-    if (!c || c.phase === 'loading' || !e.target || e.target.tagName !== 'VIDEO') return;
+    if (!c || c.phase === 'loading' || !e.target || e.target !== c.player() || e.target.tagName !== 'VIDEO') return;
+    if (c.phase === 'back') retryHandoff();
+    if (!c) return;
     c.reloaded = true;
-    if (e.target === c.player()) { hold(e.target, true); volume.set.call(e.target, QUIET); c.meeting = null; }
+    hold(e.target, true); volume.set.call(e.target, QUIET); c.meeting = null;
   }, true);
 
   window.__aayCover = {
@@ -968,11 +994,14 @@
       if (seen && seen.minHeight) guarded(function () { showSharpLook(player, seen, seen.same || same || function () { return true; }); });
       var v = player(), why = this.ready(v, need);
       if (why) return why;
-      var tape = tapeOf(v), had = spare && spare.met && spare.v === v && spare.src === v.currentSrc && !spare.audio.paused ? spare : null;
+      var tape = tapeOf(v), had = spare && !spare.failed && spare.v === v && spare.src === v.currentSrc &&
+      !spare.audio.paused && !spare.audio.seeking && spare.audio.readyState >= 3 &&
+      ahead(spare.audio, spare.audio.buffered) >= (need || NEED_S) / 2 ? spare : null;
       endSpare(had);
       var audio = had ? had.audio : document.createElement('audio');
       c = { player: player, first: v, change: change, done: done || function () {}, same: same || function () { return true; }, wait: wait, audio: audio, phase: 'loading',
-        began: performance.now(), since: performance.now(), speed: rate.get.call(v), lined: !!had };
+        began: performance.now(), since: performance.now(), speed: rate.get.call(v), lined: !!(had && had.met),
+        fadeSerial: 0, sharpReturn: !!(seen && seen.minHeight) };
       var mine = c;
       if (seen && !seen.minHeight) guarded(function () {
         mine.picture = new Picture(player, films.get(v.currentSrc), seen.image, function () { return audio.currentTime; }, mine.same, function () { return mine.reloaded; });

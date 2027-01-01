@@ -391,6 +391,7 @@ test('a new element of the player is as silent as the old one, from its first mo
   assert.ok(next.volume_ > 0 && next.volume_ < 0.001, 'unheard, but not muted to the browser');
   assert.equal(next.volume, 1);
   assert.equal(old.volume_, 1, 'the old one gets its own back');
+  assert.equal(old.paused, true, 'a replaced element cannot be heard alongside the copy');
   await p.advance(4000);
   assert.equal(seen.how, 'done', p.logs.join('; '));
   assert.equal(next.volume_, 1);
@@ -828,4 +829,38 @@ test('paused return with stale HD dimensions stays covered until a fresh decoded
   fresh(p.clock.t,{width:1280,height:720});
   await p.advance(120);
   assert.equal(p.box.children.length,1);
+});
+
+
+test('sharp return: a second reload invalidates the pending audio fade and retains the copy', async () => {
+  const p = page(), seen = await change(p, { looks: { minHeight: 720 }, gone: 700 });
+  let interrupted = false, resumeAt = 0;
+  await p.advance(12000, () => {
+    seen.step();
+    if (!interrupted && p.cover.audioState(p.video).phase === 'back') {
+      interrupted = true;
+      p.video.currentSrc = p.video.src = 'blob:again';
+      p.video.readyState = 1;
+      p.emit('loadstart', p.video);
+      assert.equal(p.cover.audioState(p.video).phase, 'covering');
+      assert.ok(p.video.volume_ < 0.001 && p.audio().volume_ > 0.99);
+      resumeAt = p.clock.t + 600;
+    }
+    if (resumeAt && p.clock.t >= resumeAt) {
+      resumeAt = 0; p.video.currentTime = p.audio().currentTime; p.video.readyState = 4;
+    }
+  });
+  assert.ok(interrupted);
+  assert.equal(seen.how, 'done', p.logs.join('; '));
+  assert.equal(p.audio().paused, true);
+  assert.equal(p.video.volume_, 1);
+});
+
+test('sharp return uses bounded combined gain rather than a loud double-audio overlap', async () => {
+  const p = page(), seen = await change(p, { looks: { minHeight: 720 } });
+  await p.advance(9000, seen.step);
+  assert.equal(seen.how, 'done', p.logs.join('; '));
+  const max = Math.max(...seen.levels.map(([, video, audio]) => video + audio));
+  assert.ok(max < 1.15, 'combined element gain: ' + max);
+  evenly(seen);
 });

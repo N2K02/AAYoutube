@@ -720,7 +720,7 @@
   // in the background or in a small window, such a pause is ignored; real ones (A.cmd 'pause') go through.
   var scriptPlayAt = 0; // the last play() of any script; the browser's own resume makes none
   var allowPause = false, ignored = 0, userPauseEligibleUntil = 0;
-  var pauseStorm = { since: 0, count: 0, logged: false };
+  var pauseStorm = { since: 0, count: 0, logged: false, repairAt: 0 };
   var userResumeEligibleUntil = 0;
   // Layout transitions (YouTube fullscreen, landscape fill, mini/expand) re-parent or
   // resize the WebView; YouTube pauses during them and the ~1 s gap is audible.
@@ -982,6 +982,9 @@
     };
     var origPause = HTMLMediaElement.prototype.pause;
     HTMLMediaElement.prototype.pause = function () {
+      // Only the primary player needs playback protection. Auxiliary audio/video
+      // must be allowed to stop, especially during stream replacement.
+      if (this.tagName !== 'VIDEO' || this !== getVideo()) return origPause.apply(this, arguments);
       var manual = !allowPause && Date.now() <= userPauseEligibleUntil && !atEnd(this);
       if (!allowPause && !manual && holding() && !this.ended) {
         if (this.paused) return; // repeated pause on a silent element is a no-op
@@ -991,20 +994,20 @@
         // the cooldown here or the repair becomes a self-sustaining loop.
         // No visible icon to repair in background/audio-only mode; an already paused element
         // cannot need a Play-state repair. Real resume is handled by the bounded watchdog.
-        if (!this.paused && !A.audioOnly && (!A.isBg || A.inPip || A.isCar)) scheduleStateRepair(400);
-        // Again and again in the background: YouTube believes the video is paused. Its work for every
-        // one of these calls costs battery, and its next stream would stay silent.
-        else if (A.backgroundAudioMode && pauseStorm.count >= 8) scheduleStateRepair(400);
-        // Some YouTube builds request hundreds of pauses during a PiP resize.
-        // Capturing an Error stack on every intercepted call causes real UI jank.
-        if (ignored <= 2 || ignored % 250 === 0) {
-          console.log('[aay] pause() ignored x' + ignored +
-            ' (bg=' + A.isBg + ' pip=' + A.inPip + ' hold=' + A.hold + ')');
-        }
-        // A sustained storm (YouTube fighting the hold) is worth one precise line per 10 s.
         var nowMs = Date.now();
         if (nowMs - pauseStorm.since > 10000) { pauseStorm.since = nowMs; pauseStorm.count = 0; pauseStorm.logged = false; }
-        if (++pauseStorm.count >= 50 && !pauseStorm.logged) {
+        ++pauseStorm.count;
+        // Coalesce requests before invoking the repair scheduler; repeated player
+        // pause calls must not repeatedly enter DOM/player reconciliation.
+        if (nowMs >= pauseStorm.repairAt && ((!A.audioOnly && (!A.isBg || A.inPip || A.isCar)) ||
+            (A.backgroundAudioMode && pauseStorm.count >= 8))) {
+          pauseStorm.repairAt = nowMs + 1000;
+          scheduleStateRepair(400);
+        }
+        if (ignored <= 2) console.log('[aay] pause() ignored x' + ignored +
+          ' (bg=' + A.isBg + ' pip=' + A.inPip + ' hold=' + A.hold + ')');
+        // One bounded summary per 10 seconds, rather than a line for every 250 calls.
+        if (pauseStorm.count >= 50 && !pauseStorm.logged) {
           pauseStorm.logged = true;
           console.log('[aay] pause storm: ' + pauseStorm.count + ' ignored in <10s (mini=' + !!A.isMini +
             ' car=' + !!A.isCar + ' audioOnly=' + !!A.audioOnly + ' transit=' + inTransit() + ')');

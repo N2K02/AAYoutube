@@ -98,6 +98,10 @@ class UnseenVideoPolicyTest {
         assertTrue(UnseenVideoPolicy.stillDecoding(539, 639))
         assertFalse(UnseenVideoPolicy.stillDecoding(539, 12)) // a new stream counts from zero
         assertFalse(UnseenVideoPolicy.stillDecoding(-1, 639))
+        assertFalse(UnseenVideoPolicy.comparableFrames(-1, 639))
+        assertFalse(UnseenVideoPolicy.comparableFrames(539, -1))
+        assertFalse(UnseenVideoPolicy.comparableFrames(539, 12))
+        assertTrue(UnseenVideoPolicy.comparableFrames(539, 539))
     }
 
     @Test fun aNewStreamHasTimeToLoadAndTheDecoderTimeToStop() {

@@ -154,7 +154,8 @@ class PlaybackService : MediaBrowserServiceCompat() {
         else (minOf(now, wakeRefreshedAt + WakeLockPolicy.TIMEOUT_MS) - wakeAcquiredAt).coerceAtLeast(0L)
 
     private fun releaseWakeLock(reason: String) {
-        playbackWakeLock?.let { lock -> if (lock.isHeld) lock.release() }
+        runCatching { playbackWakeLock?.let { lock -> if (lock.isHeld) lock.release() } }
+            .onFailure { AppLog.add("POWER", "Audio wake lock release failed: ${it.javaClass.simpleName}") }
         if (wakeAcquiredAt > 0L) {
             val held = currentHoldMs(android.os.SystemClock.elapsedRealtime())
             wakeHeldTotalMs += held
@@ -199,7 +200,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
         // Wanted (playing or recovering) but the media clock has not moved: bounded by WakeLockPolicy.
         if (!WakeLockPolicy.hold(true, mediaClock.stalledSince(now), now)) {
             cancelStallRelease()
-            if (playbackWakeLock?.isHeld == true) {
+            if (playbackWakeLock?.isHeld == true || wakeAcquiredAt > 0L) {
                 wakeStallReleases++
                 releaseWakeLock("stalled-recovery")
             }

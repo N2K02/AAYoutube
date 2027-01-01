@@ -26,8 +26,8 @@ internal object ForegroundDemotePolicy {
 
     /** CPU wake lock only while playing, on the way to the next video or actively recovering, never while held for another app. */
     fun wantsWakeLock(s: Snap, recovering: Boolean): Boolean =
-        NativeMediaPolicy.call(21, NativeMediaPolicy.flags(s.playing, recovering, s.betweenVideos, s.held))
-            ?.let { it == 1L } ?: (s.playing || ((recovering || s.betweenVideos) && !s.held))
+        !s.held && !s.userPaused && (NativeMediaPolicy.call(21, NativeMediaPolicy.flags(s.playing, recovering, s.betweenVideos, s.held))
+            ?.let { it == 1L } ?: (s.playing || recovering || s.betweenVideos))
 
     fun phase(s: Snap, recovering: Boolean): String = when {
         s.userPaused -> "user-paused"
