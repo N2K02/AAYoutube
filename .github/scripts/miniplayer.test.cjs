@@ -4374,3 +4374,50 @@ test('automatic background quality does not reload an established stream during 
   assert.deepEqual(p.qualityCalls.at(-1),TINY);
   assert.equal(p.video.paused,true);
 });
+
+
+test('independent video track suspends only picture and restores on return without quality request', () => {
+  const {p} = songPage(), a = p.window.__aay;
+  const picture = {selected:true}, sound = {enabled:true};
+  let frames = 100;
+  p.video.videoTracks = [picture]; p.video.audioTracks = [sound];
+  p.video.getVideoPlaybackQuality = () => ({totalVideoFrames:frames,droppedVideoFrames:0});
+  const count = p.qualityCalls.length;
+  leave(p); p.advance(1600); a.applyQuality();
+  assert.equal(picture.selected,false);
+  assert.equal(sound.enabled,true);
+  p.video.currentTime += 5; p.advance(5000); p.runIntervals();
+  assert.equal(picture.selected,false);
+  comeBack(p);
+  assert.equal(picture.selected,true);
+  assert.equal(sound.enabled,true);
+  assert.equal(p.video.paused,false);
+  assert.equal(p.qualityCalls.length,count);
+});
+test('independent track falls back once if frames continue or audio waits', () => {
+  for (const failure of ['frames','waiting']) {
+    const {p} = songPage(), a = p.window.__aay;
+    const picture={selected:true}; let frames=100;
+    p.video.videoTracks=[picture]; p.video.audioTracks=[{enabled:true}];
+    p.video.getVideoPlaybackQuality=()=>({totalVideoFrames:frames,droppedVideoFrames:0});
+    const count=p.qualityCalls.length;
+    leave(p); p.advance(1600); a.applyQuality();
+    assert.equal(picture.selected,false);
+    if(failure==='waiting') p.video.trigger('waiting');
+    else { frames+=80; p.video.currentTime+=5; p.advance(5000); p.runIntervals(); }
+    assert.equal(picture.selected,true);
+    p.advance(5000); a.applyQuality();
+    assert.equal(picture.selected,true);
+    assert.equal(p.qualityCalls.length,count);
+  }
+});
+test('independent selection requires an enabled audio track and excludes visible PiP', () => {
+  const {p}=songPage(), a=p.window.__aay, picture={selected:true};
+  p.video.videoTracks=[picture]; p.video.audioTracks=[{enabled:false}];
+  p.video.getVideoPlaybackQuality=()=>({totalVideoFrames:100,droppedVideoFrames:0});
+  leave(p); p.advance(2000); a.applyQuality();
+  assert.equal(picture.selected,true);
+  p.video.audioTracks[0].enabled=true;
+  a.pip(true); a.applyQuality();
+  assert.equal(picture.selected,true);
+});

@@ -68,5 +68,7 @@ class NativeMediaPolicyParityTest {
         for (flags in 0..1) for (age in listOf(-1L,0L,2999L,3000L,11999L,12000L))
             for (other in listOf(-1L,0L,11999L,12000L)) compare(29,flags,age,other)
         for (flags in 0..255) for (remaining in listOf(0L,1L,12000L,60000L)) compare(30,flags,remaining,0)
+        for (flags in 0..127) compare(31,flags,0,0)
+        for (advance in listOf(0L,499L,500L,4000L)) for (frames in listOf(-1L,0L,1L,2L,3L,120L)) compare(32,0,advance,frames)
     }
 }

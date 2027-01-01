@@ -2542,8 +2542,9 @@
   };
 
   function backgroundWatchdog() {
+    if (decodeSession) syncVideoTrack(getVideo(), qualityVideoId(), songWanted());
     if (!A.audioOnly || A.backgroundAudioMode) {
-      try { overloadCheck(getVideo()); } catch (e) {}
+      try { if (!decodeSession) overloadCheck(getVideo()); } catch (e) {}
       try { logPlayingFormat(getVideo()); } catch (e) {}
     }
     // Reconcile YouTube's center Play icon and app status without touching
@@ -2801,6 +2802,7 @@
       'durationchange', 'emptied', 'loadstart'].forEach(function (ev) {
       v.addEventListener(ev, function () {
         if (v !== getVideo()) return; // an old element must not change current playback intent
+        trackEvent(v, ev);
         if (ev === 'emptied' || ev === 'loadstart') rememberSourceChange(v, ev);
         if (ev === 'ended') { qualityState.reset = null; endOf(v); bgWatch.wanted = false; }
         if (ev === 'playing' && !BROWSE) autoplaySwitch();
@@ -2853,6 +2855,7 @@
     ['canplay', 'progress', 'resize', 'seeked', 'playing'].forEach(function (ev) {
       v.addEventListener(ev, function () { qualityTransitionEvent(v); }, true);
     });
+    ['error', 'seeking'].forEach(function (ev) { v.addEventListener(ev, function () { trackEvent(v, ev); }, true); });
     v.addEventListener('loadedmetadata', function () {
       if (v !== getVideo()) return;
       if (PAUSED && !AUTO) enforceExplicitPause(v);
@@ -4120,7 +4123,7 @@
     try {
       if (N && typeof N.qualityTransition === 'function') {
         var n = N.qualityTransition(op, flags, a, b, BRIDGE_TOKEN);
-        var max = op === 27 ? 3 : op === 28 ? 39 : op === 30 ? 12000 : 1;
+        var max = op === 27 ? 3 : op === 28 ? 39 : op === 30 ? 12000 : op === 31 ? 2 : 1;
         if (Number.isInteger(n) && n >= 0 && n <= max) return n;
       }
     } catch (e) {}
@@ -4128,6 +4131,8 @@
   }
   function qualityPolicyFallback(op, flags, a, b) {
     var bit = function (n) { return !!(flags & (1 << n)); };
+    if (op === 31) return bit(1) ? (!bit(0) || !bit(2) || !bit(3) || bit(5) ? 2 : 0) : (bit(0) && bit(3) && bit(4) && !bit(5) && bit(6) ? 1 : 0);
+    if (op === 32) return a >= 500 && b >= 0 && b <= 2 ? 1 : 0;
     if (op === 27) {
       if (bit(0)) return 3;
       if (!bit(1)) return 1;
@@ -4214,6 +4219,109 @@
     if (v !== getVideo()) return;
     if (song.pending && !songWanted()) applyPreferredQuality();
     stepQualityTransition(v);
+  }
+  // Independent track selection is optional on WebView. Never replace the
+  // media element, audio track, source, clock or quality to achieve it.
+  var decodeSession = null, decodeFailed = null, decodeUnsupported = false, decodeCheck = null;
+  function decodedCounter(v) {
+    try {
+      var n = v.getVideoPlaybackQuality().totalVideoFrames;
+      return Number.isSafeInteger(n) && n >= 0 ? n : -1;
+    } catch (e) { return -1; }
+  }
+  function independentVideoTrack(v) {
+    try {
+      if (!v || !v.videoTracks || v.videoTracks.length !== 1 || !v.audioTracks) return null;
+      var audible = false;
+      for (var i = 0; i < v.audioTracks.length; i++) if (v.audioTracks[i].enabled === true) audible = true;
+      var track = v.videoTracks[0];
+      return audible && track && typeof track.selected === 'boolean' && decodedCounter(v) >= 0 ? track : null;
+    } catch (e) { return null; }
+  }
+  function restoreVideoTrack(reason, failed) {
+    var d = decodeSession;
+    if (!d) return;
+    decodeSession = null;
+    if (failed) decodeFailed = { v: d.v, id: d.id };
+    try {
+      if (d.v.videoTracks && d.v.videoTracks[0] === d.track) {
+        d.track.selected = true;
+        if (d.track.selected !== true) throw Error('selection rejected');
+      }
+    } catch (e) {
+      decodeFailed = { v: d.v, id: d.id };
+      decodeSession = d;
+      console.log('[aay] decoder track restore unavailable');
+      return;
+    }
+    console.log('[aay] video track restored: ' + reason + ' clock=' + Math.round(d.v.currentTime * 1000));
+  }
+  function trackEvent(v, ev) {
+    if (decodeSession && decodeSession.v === v &&
+        /^(waiting|pause|emptied|loadstart|error|ended|seeking)$/.test(ev))
+      restoreVideoTrack(ev, ev !== 'ended' && ev !== 'seeking');
+  }
+  function syncVideoTrack(v, id, want) {
+    var d = decodeSession;
+    var eligible = !!(want && A.isBg && !A.inPip && !A.isCar && !A.isMini && v && id &&
+      isFinite(v.duration) && !isAd());
+    if (!d && !eligible) return false;
+    var track = independentVideoTrack(v);
+    var healthy = !!(v && !v.paused && !v.ended && !v.seeking && v.readyState >= 3 &&
+      !v.muted && v.volume !== 0 && !PAUSED && !bgWatch.explicitPause && !bgWatch.held);
+    var blocked = !!(decodeFailed && decodeFailed.v === v && decodeFailed.id === id);
+    var same = !!(d && d.v === v && d.id === id && d.track === track);
+    var supported = !!(track && (track.selected || same));
+    var settled = !!(bgSaver.since && Date.now() - bgSaver.since >= 1500 &&
+      stream.video === v && stream.playingAt && Date.now() - stream.playingAt >= 1500);
+    if (!d && !supported) {
+      if (healthy && !decodeUnsupported) {
+        decodeUnsupported = true;
+        console.log('[aay] independent video track unavailable; retaining safe quality policy');
+      }
+      return false;
+    }
+    var flags = (eligible ? 1 : 0) | (d ? 2 : 0) | (same ? 4 : 0) | (healthy ? 8 : 0) |
+      (supported ? 16 : 0) | (blocked ? 32 : 0) | (settled ? 64 : 0);
+    var action = qualityPolicy(31, flags, 0, 0);
+    if (action === 2) {
+      restoreVideoTrack('visibility or playback changed', eligible && !healthy);
+      return true;
+    }
+    if (d) {
+      if (!same || !track || track.selected !== false) { restoreVideoTrack('selection changed', true); return true; }
+      if (!d.verified && Date.now() - d.at >= 4000) {
+        var advance = Math.round((v.currentTime - d.position) * 1000);
+        var count = decodedCounter(v), frames = count < 0 ? -1 : count - d.frames;
+        if (!qualityPolicy(32, 0, bounded(advance, 600000), frames < 0 ? -1 : bounded(frames, 600000))) {
+          restoreVideoTrack('clock or frame check failed', true);
+          return true;
+        }
+        d.verified = true;
+        console.log('[aay] video track deselected; clock advanced ' + advance + 'ms, frame counter delta=' + frames);
+      }
+      return true;
+    }
+    if (action === 1) {
+      var entry = { v: v, id: id, track: track, position: v.currentTime, frames: decodedCounter(v), at: Date.now(), verified: false };
+      decodeSession = entry;
+      try {
+        track.selected = false;
+        if (decodeSession !== entry) return true;
+        if (track.selected !== false) throw Error('selection rejected');
+        console.log('[aay] independent video track deselected; verifying clock and frames');
+      } catch (e) { restoreVideoTrack('selection unavailable', true); }
+      return true;
+    }
+    if (eligible && supported && !blocked && healthy && !settled && !decodeCheck) {
+      var check = decodeCheck = {}, started = Date.now();
+      later(function () {
+        if (decodeCheck !== check) return;
+        decodeCheck = null;
+        if (Date.now() - started >= 1500 && A.isBg && !A.inPip && !A.isCar) applyPreferredQuality();
+      }, 1500);
+    }
+    return eligible && supported && !blocked;
   }
   function songWanted() {
     if (!songModeOn() || A.inPip || A.isCar || !(A.isBg || carSound()) ||
@@ -4464,6 +4572,7 @@
     if (BROWSE || !song) return;
     var p = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
     var small = songWanted(), qualityId = qualityVideoId();
+    if (syncVideoTrack(getVideo(), qualityId, small)) return;
     if (small !== song.stored) {
       song.stored = small;
       writeYouTubeQuality(small ? 'tiny' : savedQuality());
