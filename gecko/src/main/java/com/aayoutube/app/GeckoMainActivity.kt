@@ -52,7 +52,7 @@ class GeckoMainActivity : ComponentActivity() {
     private var railEpoch by mutableIntStateOf(0)
     private fun revealRail(){railVisible=true;railEpoch++}
     override fun dispatchTouchEvent(event:MotionEvent):Boolean {
-        if(event.actionMasked==MotionEvent.ACTION_DOWN && !settings && !pip) revealRail()
+        if((event.actionMasked==MotionEvent.ACTION_DOWN||event.actionMasked==MotionEvent.ACTION_UP) && !settings && !pip) revealRail()
         return super.dispatchTouchEvent(event)
     }
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -138,7 +138,7 @@ class GeckoMainActivity : ComponentActivity() {
                             if(started&&!pip)GeckoLyricsOverlay(Modifier.align(Alignment.BottomCenter))
                             if(watch&&started&&!pip&&railVisible){
                                 GeckoFloatingRail(maxWidth,maxHeight,onActivity=::revealRail,
-                                    onSettings={changeSettings(true)},onQuit={GeckoHost.quit();finishAndRemoveTask()})
+                                    onSettings={changeSettings(true)},onQuit={GeckoHost.quit();finishAndRemoveTask()},onPip=if(pipSupported) ::enterPip else null)
                             }
                         }
                     }

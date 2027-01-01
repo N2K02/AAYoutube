@@ -9,7 +9,7 @@ internal object GeckoPreferences {
     private lateinit var prefs:SharedPreferences
     private lateinit var app:Context
     val speeds=listOf(.5f,.75f,1f,1.25f,1.5f,1.75f,2f)
-    val qualities=listOf("auto","medium","large","hd720","hd1080","hd1440","hd2160")
+    val qualities=listOf("auto","tiny","small","medium","large","hd720","hd1080","hd1440","hd2160","highres")
     val fits=listOf("fit","fill","stretch")
     val captionModes=listOf("default","on","off")
     val seekChoices=listOf(5,10,15,30)
@@ -19,6 +19,24 @@ internal object GeckoPreferences {
         private set
     var speed by mutableFloatStateOf(1f)
         private set
+    var rememberSpeed by mutableStateOf(true)
+        private set
+    var speedPerChannel by mutableStateOf(true)
+        private set
+    private lateinit var habitsPrefs:SharedPreferences
+    private var channelSpeeds=GeckoChannelSpeeds()
+    fun changeRememberSpeed(value:Boolean){rememberSpeed=value;prefs.edit().putBoolean("rememberSpeed",value).apply()}
+    fun changeSpeedPerChannel(value:Boolean){speedPerChannel=value;prefs.edit().putBoolean("speedPerChannel",value).apply()}
+    fun forgetChannelSpeeds(){channelSpeeds=GeckoChannelSpeeds();habitsPrefs.edit().remove("channelSpeeds").apply()}
+    fun effectiveSpeed(channel:String):Float=(if(rememberSpeed&&speedPerChannel)channelSpeeds.of(channel) else null)?:speed
+    fun recordSpeed(channel:String,value:Float){
+        if(!rememberSpeed||!value.isFinite()||value !in .25f..2f)return
+        val rate=GeckoPolicy.preferredSpeed(value)
+        if(speedPerChannel&&channel.isNotBlank()){
+            channelSpeeds=channelSpeeds.learned(channel,rate,speed)
+            habitsPrefs.edit().putString("channelSpeeds",channelSpeeds.encode()).apply()
+        }else if(rate!=speed)selectSpeed(rate)
+    }
     var desktop by mutableStateOf(false)
         private set
     var mobileQuality by mutableStateOf("")
@@ -62,6 +80,10 @@ internal object GeckoPreferences {
         mobileQuality=prefs.getString("mobileQuality","")?.takeIf(qualities::contains).orEmpty()
         flags=defaults.mapValues{(key,default)->prefs.getBoolean(key,default)}
         speed=GeckoPolicy.preferredSpeed(prefs.getFloat("playbackSpeed",1f))
+        rememberSpeed=prefs.getBoolean("rememberSpeed",true)
+        speedPerChannel=prefs.getBoolean("speedPerChannel",true)
+        habitsPrefs=app.getSharedPreferences("playback_habits",Context.MODE_PRIVATE)
+        channelSpeeds=GeckoChannelSpeeds.decode(habitsPrefs.getString("channelSpeeds",null))
         quality=prefs.getString("preferredQuality","hd720")?.takeIf(qualities::contains)?:"hd720"
         fit=prefs.getString("videoFit","fit")?.takeIf(fits::contains)?:"fit"
         captions=prefs.getString("captions","default")?.takeIf(captionModes::contains)?:"default"
@@ -83,8 +105,8 @@ internal object GeckoPreferences {
     fun changeSkipSeeks(value:Boolean){skipSeeks=value;prefs.edit().putBoolean("skipSeeks",value).apply();GeckoPlaybackService.instance?.refresh()}
     fun selectSeek(value:Int){seekSeconds=GeckoPolicy.preferredSeek(value);prefs.edit().putInt("seekSeconds",seekSeconds).apply()}
     fun selectZoom(value:Int){zoom=value.coerceIn(50,200);prefs.edit().putInt("pageZoom",zoom).apply()}
-    fun json():JSONObject=JSONObject().apply{
+    fun json(channel:String=""):JSONObject=JSONObject().apply{
         flags.forEach{(k,v)->put(k,v)}
-        put("speed",speed.toDouble());put("quality",effectiveQuality());put("fit",fit);put("captions",captions);put("zoom",zoom)
+        put("speed",effectiveSpeed(channel).toDouble());put("rememberSpeed",rememberSpeed);put("quality",effectiveQuality());put("fit",fit);put("captions",captions);put("zoom",zoom)
     }
 }

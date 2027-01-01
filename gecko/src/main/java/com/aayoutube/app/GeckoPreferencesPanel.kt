@@ -11,8 +11,11 @@ internal fun GeckoPreferencesPanel(){
     Text("Tap the video to reveal controls; drag the rail along its edge.",style=MaterialTheme.typography.bodySmall)
     Text("Playback preferences",style=MaterialTheme.typography.titleMedium)
     PreferenceChoice("Playback speed",GeckoPreferences.speeds,GeckoPreferences.speed,{ "${it}x" },GeckoPreferences::selectSpeed)
-    PreferenceChoice("Preferred video quality",GeckoPreferences.qualities,GeckoPreferences.quality,{when(it){"auto"->"Auto";"medium"->"360p";"large"->"480p";else->it.removePrefix("hd")+"p"}},GeckoPreferences::selectQuality)
-    PreferenceChoice("Quality on mobile data",listOf("")+GeckoPreferences.qualities,GeckoPreferences.mobileQuality,{when(it){""->"Same as Wi-Fi";"auto"->"Auto";"medium"->"360p";"large"->"480p";else->it.removePrefix("hd")+"p"}},GeckoPreferences::selectMobileQuality)
+    dev.n2k02.theme.N2K02SettingsToggleRow(title="Remember playback speed",subtitle="Remember speed changes made in the YouTube player.",checked=GeckoPreferences.rememberSpeed,onCheckedChange=GeckoPreferences::changeRememberSpeed)
+    dev.n2k02.theme.N2K02SettingsToggleRow(title="Speed per channel",subtitle="Retain the original saved channel preferences.",checked=GeckoPreferences.speedPerChannel,onCheckedChange=GeckoPreferences::changeSpeedPerChannel)
+    TextButton(onClick=GeckoPreferences::forgetChannelSpeeds){Text("Forget learned channel speeds")}
+    PreferenceChoice("Preferred video quality",GeckoPreferences.qualities,GeckoPreferences.quality,{when(it){"auto"->"Auto";"tiny"->"144p";"small"->"240p";"medium"->"360p";"large"->"480p";"highres"->"4320p";else->it.removePrefix("hd")+"p"}},GeckoPreferences::selectQuality)
+    PreferenceChoice("Quality on mobile data",listOf("")+GeckoPreferences.qualities,GeckoPreferences.mobileQuality,{when(it){""->"Same as Wi-Fi";"auto"->"Auto";"tiny"->"144p";"small"->"240p";"medium"->"360p";"large"->"480p";"highres"->"4320p";else->it.removePrefix("hd")+"p"}},GeckoPreferences::selectMobileQuality)
     Text("Quality is a request to the YouTube player, not a guaranteed resolution.",style=MaterialTheme.typography.bodySmall)
     dev.n2k02.theme.N2K02SettingsToggleRow(title="Desktop site",subtitle="Change user agent and viewport for subsequent page navigation.",checked=GeckoPreferences.desktop,onCheckedChange=GeckoPreferences::changeDesktop)
     PreferenceChoice("Video fit",GeckoPreferences.fits,GeckoPreferences.fit,{it},GeckoPreferences::selectFit)

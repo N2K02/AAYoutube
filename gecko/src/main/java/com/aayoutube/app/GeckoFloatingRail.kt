@@ -24,7 +24,7 @@ import org.mozilla.geckoview.MediaSession
 
 /** One overlay, no change to Gecko's display geometry. Portrait rail / landscape pill. */
 @Composable
-internal fun BoxScope.GeckoFloatingRail(width:Dp,height:Dp,onActivity:()->Unit,onSettings:()->Unit,onQuit:()->Unit){
+internal fun BoxScope.GeckoFloatingRail(width:Dp,height:Dp,onActivity:()->Unit,onSettings:()->Unit,onQuit:()->Unit,onPip:(()->Unit)?=null){
     val landscape=width>height
     val context=LocalContext.current
     val left=GeckoPreferences.controlsLeft
@@ -56,7 +56,7 @@ internal fun BoxScope.GeckoFloatingRail(width:Dp,height:Dp,onActivity:()->Unit,o
     val canNext=GeckoHost.supports(MediaSession.Feature.NEXT_TRACK)||GeckoPreferences.skipSeeks&&canSeek
     val canPrev=GeckoHost.supports(MediaSession.Feature.PREVIOUS_TRACK)||GeckoPreferences.skipSeeks&&canSeek
     val fitVisible=landscape||GeckoHost.fullscreen
-    val count=if(fitVisible)10 else 9
+    val count=(if(fitVisible)10 else 9)+(if(onPip!=null)1 else 0)
     val button=if(landscape)((width-24.dp-2.dp*(count-1))/count).coerceIn(28.dp,44.dp) else ((height-24.dp-2.dp*(count-1))/count).coerceIn(28.dp,44.dp)
     val iconSize=minOf(24.dp,button*.55f)
     val controls:@Composable ()->Unit={
@@ -84,6 +84,7 @@ internal fun BoxScope.GeckoFloatingRail(width:Dp,height:Dp,onActivity:()->Unit,o
             if(GeckoLibrary.favourites.any{it.id==videoId})"Remove favourite" else "Favourite",button,iconSize,videoId.isNotEmpty()){
             activity();GeckoHost.favourite()
         }
+        if(onPip!=null)RailIcon(Icons.Filled.PictureInPictureAlt,"Picture in picture",button,iconSize,playing){activity();onPip()}
         RailIcon(Icons.Filled.Settings,"Settings",button,iconSize){activity();onSettings()}
         RailIcon(Icons.Filled.Close,"Quit",button,iconSize){onQuit()}
     }

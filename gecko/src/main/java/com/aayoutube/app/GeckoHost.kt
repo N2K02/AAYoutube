@@ -189,7 +189,17 @@ internal object GeckoHost {
                             if(id==videoId&&id.isNotEmpty()&&pos in 0L..604800000L&&rate.isFinite()&&rate in 0.25..4.0){lyricClock=GeckoLyricClock(id,pos,d.optBoolean("moving"),rate.toFloat(),SystemClock.elapsedRealtime())}
                             return null
                         }
-                        if(d.optString("kind")=="preferences") return GeckoResult.fromValue(GeckoPreferences.json() as Any)
+                        if(d.optString("kind")=="preferences"){
+                            val id=d.optString("id")
+                            val channel=if(id.isNotEmpty()&&id==lastPageVideoId)d.optString("channel").take(200).ifBlank{artist} else ""
+                            return GeckoResult.fromValue(GeckoPreferences.json(channel) as Any)
+                        }
+                        if(d.optString("kind")=="rememberSpeed"){
+                            val id=d.optString("id");val rate=d.optDouble("rate")
+                            if(id.isNotEmpty()&&id==videoId&&rate.isFinite()&&rate in .25..2.0)
+                                GeckoPreferences.recordSpeed(d.optString("channel").take(200).ifBlank{artist},rate.toFloat())
+                            return null
+                        }
                         if(d.optString("kind")=="playerState"){
                             val id=d.optString("id").takeIf(GeckoLibrary::validId).orEmpty()
                             if(id!=lastPageVideoId){lastPageVideoId=id;videoId="";lyricTrack=null;lyricClock=GeckoLyricClock();resetRecovery()}
