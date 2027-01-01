@@ -219,15 +219,43 @@ def control_fallback():
     back()
 
 
+def mobile_quality_target(points, wanted):
+    """Only select the resolution below the *mobile* heading, never Wi-Fi."""
+    headings = [y for label, _, y in points if label == "Video quality on mobile data"]
+    if len(headings) != 1:
+        return None
+    top = headings[0]
+    below = [y for label, _, y in points if label.startswith("Picture in picture") and y > top]
+    bottom = min(below) if below else float("inf")
+    hits = [(x, y) for label, x, y in points if label == wanted and top < y < bottom]
+    return hits[0] if len(hits) == 1 else None
+
+
+def select_mobile_quality(wanted):
+    find("Video quality on mobile data")
+    for _ in range(8):
+        points = nodes()
+        target = mobile_quality_target(points, wanted)
+        if target:
+            screenshot("5-quality")
+            shell(f"input tap {target[0]} {target[1]}")
+            return
+        # Keep the section heading on screen; the old full-page swipe overshot
+        # a compact group and left only the last resolution buttons visible.
+        if any(label == "Video quality on mobile data" for label, _, _ in points):
+            shell("input swipe 540 1550 540 1250 350")
+        else:
+            shell("input swipe 540 1250 540 1550 350")
+        time.sleep(.8)
+    raise CheckFailed("Cannot find uniquely labelled mobile resolution " + wanted)
+
+
 def quality():
     """the video quality can be chosen for Wi-Fi and for mobile data"""
     become_root()
     tap_setting("Features")
     dashboard_toggle()
-    find("Video quality on mobile data")
-    swipe()
-    screenshot("5-quality")
-    tap("480p", last=True)
+    select_mobile_quality("480p")
     wait_for("the choice for mobile data is saved", lambda: 'name="mobileQuality">large' in shell(f"cat {PREFS}"), 15)
     find("Learn the speed per channel")
     screenshot("6-speed")

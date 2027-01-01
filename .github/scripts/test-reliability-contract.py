@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 import unittest
 import struct
-from emulator_check import PACKAGE, active_jobs, launch_times, pss_kb, service_records, status_bar_contrast, title_matches
+from emulator_check import PACKAGE, active_jobs, launch_times, pss_kb, service_records, status_bar_contrast, title_matches, mobile_quality_target
 
 class ReliabilityParserTest(unittest.TestCase):
     def test_cold_start(self):
@@ -37,6 +37,15 @@ class ReliabilityParserTest(unittest.TestCase):
         self.assertTrue(title_matches("About & updates", "About & updates"))
         self.assertFalse(title_matches("About & updates, Update check", "About"))
         self.assertFalse(title_matches("Playback & video", "Playback"))
+
+    def test_mobile_quality_target_rejects_same_wifi_label_and_overscroll(self):
+        points = [("Video quality", 100, 100), ("480p", 150, 200),
+                  ("Video quality on mobile data", 100, 500),
+                  ("480p", 150, 600), ("Picture in picture, Small window", 100, 900)]
+        self.assertEqual((150, 600), mobile_quality_target(points, "480p"))
+        self.assertIsNone(mobile_quality_target(points[:3], "480p"))
+        self.assertIsNone(mobile_quality_target(points[3:], "480p"))
+        self.assertIsNone(mobile_quality_target(points + [("480p", 200, 650)], "480p"))
 
 if __name__ == "__main__":
     unittest.main()
