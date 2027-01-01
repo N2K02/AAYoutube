@@ -98,7 +98,7 @@ internal object AdaptivePerformancePolicy {
         }
     }
 
-    private fun batteryReason(s: PerfSignals) =
+    internal fun batteryReason(s: PerfSignals) =
         "batteryTempC=${s.batteryTempDeciC / 10}.${Math.floorMod(s.batteryTempDeciC, 10)}" + if (s.charging) " charging" else ""
 
     /** Dropped-frame severity of one diagnostics window; -1 (unknown) never counts. */
@@ -183,6 +183,7 @@ internal class DroppedFrameTracker {
 internal class AdaptivePerformanceGovernor(
     private val calmStepMs: Long = AdaptivePerformancePolicy.CALM_STEP_MS,
     private val minDwellMs: Long = AdaptivePerformancePolicy.MIN_DWELL_MS,
+    private val useNative: Boolean = true,
 ) {
     private val never = Long.MIN_VALUE / 2
     var level = PerfLevel.NORMAL
@@ -195,15 +196,27 @@ internal class AdaptivePerformanceGovernor(
         private set
 
     fun update(signals: PerfSignals, nowMs: Long): PerfTransition? {
-        val target = AdaptivePerformancePolicy.assess(signals)
-        return when {
-            target.level.ordinal > level.ordinal -> {
+        // Do not map native code on cold/idle calm sessions. The JNI branch
+        // owns the real pressure/recovery decision, without native state or
+        // another scheduler; same managed state is used if native is absent.
+        val native = if (useNative && (level != PerfLevel.NORMAL || NativePerformance.hasPressure(signals)))
+            NativePerformance.plan(signals, level, changedAt, calmSince, nowMs, calmStepMs, minDwellMs) else null
+        val target = native?.target ?: AdaptivePerformancePolicy.assess(signals)
+        val action = native?.action ?: when {
+            target.level.ordinal > level.ordinal -> 1
+            target.level == level -> 0
+            nowMs - (if (calmSince == never) nowMs else calmSince) >= calmStepMs &&
+                nowMs - changedAt >= minDwellMs -> 3
+            else -> 2
+        }
+        return when (action) {
+            1 -> {
                 calmSince = never
                 change(target.level, target.reason, nowMs)
             }
-            target.level.ordinal < level.ordinal -> {
+            2, 3 -> {
                 if (calmSince == never) calmSince = nowMs
-                if (nowMs - calmSince >= calmStepMs && nowMs - changedAt >= minDwellMs) {
+                if (action == 3) {
                     // One step at a time; the next step needs a fresh calm period.
                     calmSince = nowMs
                     change(PerfLevel.entries[level.ordinal - 1], "recovered(${target.reason})", nowMs)

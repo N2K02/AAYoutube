@@ -60,7 +60,8 @@ def android(sdk, out, target_dir):
                   ("rust_eh_personality" in line or "rust_begin_unwind" in line)]
         jni = [line for line in symbols.splitlines() if "Java_com_aayoutube_app_NativeTimedTextBridge_parsePacked" in line
                and " UND " not in line]
-        if leaked or not jni:
+        policy = [line for line in symbols.splitlines() if "Java_com_aayoutube_app_NativeTimedTextBridge_performanceStep" in line and " UND " not in line]
+        if leaked or not jni or not policy:
             raise SystemExit("Rust native loader symbol contract failed: " + abi)
         print(f"RUST-APK-LIB {abi} bytes={library.stat().st_size} LOAD alignment>=16KiB", flush=True)
 

@@ -41,3 +41,15 @@ done:
     free(pairs);
     return out;
 }
+
+/* Scalar, stateless adaptive governor. JVM owns the lifecycle and no JNI
+   allocation or object access is needed for one pressured-session update. */
+extern int32_t aay_perf_step(int32_t,int32_t,uint8_t,int32_t,uint8_t,int32_t,int64_t,int32_t,
+        int64_t,int64_t,int64_t,int64_t,int64_t);
+JNIEXPORT jint JNICALL Java_com_aayoutube_app_NativeTimedTextBridge_performanceStep(
+        JNIEnv *env,jclass type,jint thermal,jint battery,jboolean charging,jint memory,jboolean cpu,
+        jint dropped,jlong buffering,jint current,jlong changed,jlong calm,jlong now,jlong window,jlong dwell) {
+    (void)env; (void)type;
+    return aay_perf_step(thermal,battery,charging != JNI_FALSE,memory,cpu != JNI_FALSE,dropped,buffering,
+        current,changed,calm,now,window,dwell);
+}

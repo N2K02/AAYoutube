@@ -33,6 +33,7 @@ android {
     namespace = "com.aayoutube.app"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
     ndkVersion = "28.2.13676358"
+    sourceSets.getByName("main").assets.srcDir(rootProject.file("licenses"))
     // Authenticated CI builds the host library from the same Rust and JNI
     // sources, then exercises it against Kotlin in the test JVM.
     testOptions.unitTests.all {

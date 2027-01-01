@@ -13,6 +13,8 @@ internal object NativeTimedText {
         catch (_: SecurityException) { false }
     }
 
+    internal fun available(): Boolean = loaded
+
     // Android uses ICU Unicode regex classes while host JVM tests use the
     // Java defaults. Detect the actual runtime instead of assuming parity.
     private val unicodeSpace by lazy { Regex("\\s").matches("\u0085") }
@@ -74,6 +76,6 @@ internal object NativeTimedText {
         val text = "[0:01.005][00:02]Example 🧪"
         val spacing = "[00:01]A\u00a0B\u0085C\u2028D"
         return parse(text) == listOf(LyricLine(1005, "Example 🧪"), LyricLine(2000, "Example 🧪")) &&
-            parse(spacing) == LyricsParser.parseKotlin(spacing)
+            parse(spacing) == LyricsParser.parseKotlin(spacing) && NativePerformance.verified()
     }
 }
