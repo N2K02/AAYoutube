@@ -864,3 +864,32 @@ test('sharp return uses bounded combined gain rather than a loud double-audio ov
   assert.ok(max < 1.15, 'combined element gain: ' + max);
   evenly(seen);
 });
+
+
+test('audio-only cache drops old picture copies and skips future video buffers without losing audio', () => {
+  const p = page(), fed = p.feed(TIMED.mp4, [80000, 80000]);
+  const film = p.film(fed.source, 60);
+  const before = p.cover.stats(p.video);
+  assert.ok(before.all > before.held, 'picture is initially cached');
+  p.cover.useAudioOnlyCache();
+  const after = p.cover.stats(p.video);
+  assert.equal(after.held, before.held);
+  assert.ok(after.all < before.all);
+  film.appendBuffer(FILM.segment(37500));
+  p.film(fed.source, 60);
+  assert.equal(p.cover.stats(p.video).all, after.all);
+});
+
+test('screen-off can release standby immediately without interrupting primary audio', async () => {
+  const p = page();
+  await waiting(p);
+  const copy = p.audio();
+  assert.equal(p.cover.lined, true);
+  p.cover.stopStandby();
+  assert.equal(p.cover.lined, false);
+  assert.equal(copy.paused, true);
+  assert.equal(p.video.paused, false);
+  assert.equal(p.video.volume_, 1);
+  await p.advance(2000);
+  assert.equal(p.audio(), copy, 'no new spare after cancellation');
+});

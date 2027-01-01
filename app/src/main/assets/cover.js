@@ -240,6 +240,13 @@
   };
 
   var tapes = new WeakMap(), urls = new WeakMap(), bySrc = new Map(), films = new Map();
+  // Modern sharp-look transitions never need a second video stream in memory.
+  var audioOnlyCache = false;
+  function useAudioOnlyCache() {
+    audioOnlyCache = true;
+    films.clear();
+    all.slice().forEach(function (tape) { if (tape.film) tape.release(); });
+  }
   var MS = window.MediaSource, SB = window.SourceBuffer;
   function guarded(fn) { try { fn(); } catch (e) {} }
   if (MS && SB) try {
@@ -257,7 +264,7 @@
     MS.prototype.addSourceBuffer = function (type) {
       var buffer = addSourceBuffer.apply(this, arguments), source = this;
       guarded(function () {
-        if (!/^(audio|video)\//i.test(type)) return;
+        if (!/^(audio|video)\//i.test(type) || audioOnlyCache && /^video\//i.test(type)) return;
         var tape = new Tape(String(type));
         tape.source = source;
         tape.buffer = buffer;
@@ -269,7 +276,7 @@
     };
     SB.prototype.appendBuffer = function (data) {
       var result = append.apply(this, arguments), tape = tapes.get(this), offset = this.timestampOffset;
-      if (tape) guarded(function () {
+      if (tape && !tape.free) guarded(function () {
         tape.push(data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data.buffer, data.byteOffset, data.byteLength), offset);
       });
       return result;
@@ -768,6 +775,11 @@
     spare = null;
     if (s && !taken) s.reel.end(s.audio);
   }
+  function stopStandby() {
+    if (care) clearTimeout(care.timer);
+    care = null;
+    endSpare();
+  }
   function tend() {
     var again = 1000;
     try { again = tended() || again; } catch (e) { endSpare(); }
@@ -990,6 +1002,8 @@
      *  { since: when they began to, image: a sharp picture to show meanwhile, or null }. */
     showSharpLook: showSharpLook,
     endSharpLook: endSharpLook,
+    useAudioOnlyCache: useAudioOnlyCache,
+    stopStandby: stopStandby,
     start: function (player, change, done, same, wait, need, seen) {
       if (seen && seen.minHeight) guarded(function () { showSharpLook(player, seen, seen.same || same || function () { return true; }); });
       var v = player(), why = this.ready(v, need);

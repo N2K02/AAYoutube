@@ -4822,3 +4822,28 @@ test('playback hold never intercepts pauses on auxiliary or replaced elements', 
   next.pause();
   assert.equal(next.paused, false, 'primary video still protected');
 });
+
+
+test('Smart Song: audio reference survives a low-bitrate tier and protects against repeated quality loss', () => {
+  const {p, cover} = songPage();
+  leave(p);
+  p.player.setCurrentQuality('tiny'); cover.rate = 61;
+  cover.end(); p.flush();
+  assert.deepEqual(p.qualityCalls.at(-1), ['small','small']);
+  p.player.setCurrentQuality('small'); cover.rate = 62;
+  cover.end(); p.flush();
+  assert.deepEqual(p.qualityCalls.at(-1), ['medium','medium']);
+});
+
+test('Smart Song: production cache is audio only and screen off releases standby immediately', () => {
+  const cover = fakeCover();
+  let audioOnly = 0, stops = 0;
+  cover.useAudioOnlyCache = () => audioOnly++;
+  cover.stopStandby = () => stops++;
+  const {p} = songPage({cover});
+  assert.equal(audioOnly, 1);
+  leave(p); p.player.setCurrentQuality('tiny'); cover.end(); p.flush();
+  const before = stops;
+  p.window.__aay.setBg(true, true);
+  assert.ok(stops > before);
+});

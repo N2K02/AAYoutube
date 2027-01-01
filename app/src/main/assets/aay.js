@@ -279,6 +279,9 @@
     };
   } catch (e) {}
   /* Smart Song Mode (below) also counts for a page that starts with nobody looking: its first video starts small. */
+  // Production return-to-picture uses fresh HD frame verification, not a
+  // second video decoder or a cached low-resolution film.
+  if (!BROWSE && window.__aayCover && window.__aayCover.useAudioOnlyCache) window.__aayCover.useAudioOnlyCache();
   var SONG_TIERS = ['tiny', 'small', 'medium'];
   var songFloor = 0;
   try { songFloor = Math.max(0, Math.min(2, parseInt(localStorage.getItem('aay-song-tier') || '0', 10) || 0)); } catch (e) {}
@@ -964,6 +967,7 @@
   function noteManualPause() {
     playsSoon.asked++;
     stopCover('pause');
+    stopSongStandby();
     AUTO = false; // cancel autoplay still pending during YouTube page load
     selectedWatch.at = 0; // user Pause cancels pending playlist autoplay
     PAUSED = true;
@@ -2207,6 +2211,7 @@
   function enforceExplicitPause(v) {
     if (!v) return;
     stopCover('pause');
+    stopSongStandby();
     bgWatch.explicitPause = true;
     bgWatch.wanted = false;
     allowPause = true; // bypass background pause interception
@@ -2553,6 +2558,7 @@
   A.mediaHold = function (on, giveUp) {
     if (on) {
       stopCover('another app has the sound');
+      stopSongStandby();
       // Another app (or call) owns audio now. Stop audible playback even when
       // Chromium missed audio focus loss; preserve intent for a later resume.
       var v = getVideo();
@@ -4161,6 +4167,7 @@
     SONG_BACK_S = 10, PHONE_WARM_MS = 15000; // somebody waits for the picture: that much sound is enough, a new stream comes in two to five seconds
   A.songModeActive = startsSmall;
   var song = { since: 0, screenOff: false, stored: startsSmall, key: '', fails: 0, retryAt: 0, retryBackAt: 0, why: '',
+    budgetId: '', audioReference: 0, warmStarted: false,
     made: startsSmall ? urlId() : '', // the video that song mode made small, until somebody has seen it in its own quality
     before: '', lifted: '', wish: '', tries: 0, triedAt: 0, lookUntil: 0, lookedAt: 0, drawing: 0, drawnFor: 0, confirmed: '', image: null, imageId: '', warmId: '', warmUntil: 0 };
   /** When the picture was called for, for the log and its limit in the emulator check. */
@@ -4188,9 +4195,24 @@
       !A.isCar && !carSound() && isSmall() && !isAd() && !PAUSED && !bgWatch.explicitPause && !bgWatch.held &&
       qualityVideoId() === id;
   }
+  function stopSongStandby() {
+    var cover = window.__aayCover;
+    if (cover && cover.stopStandby) cover.stopStandby();
+  }
   function warmPhoneReturn(id) {
     if (song.screenOff || A.isCar || carSound() || !pageHidden() || !id) return;
-    song.warmId = id; song.warmUntil = Date.now() + PHONE_WARM_MS;
+    // One warm window per phone absence (or screen wake), not another 15 s
+    // of secondary audio decoding on every track in a long playlist.
+    if (!song.warmStarted) {
+      song.warmStarted = true;
+      song.warmUntil = Date.now() + PHONE_WARM_MS;
+    }
+    if (Date.now() < song.warmUntil) song.warmId = id;
+  }
+  function syncSongBudget(id) {
+    if (!id || song.budgetId === id) return;
+    song.budgetId = id;
+    song.fails = 0; song.retryAt = 0; song.retryBackAt = 0; song.audioReference = 0;
   }
   function readyForLook() {
     var cover = window.__aayCover, id = qualityVideoId();
@@ -4291,7 +4313,7 @@
     if (hidden === !!song.since) return;
     song.since = hidden ? Date.now() : 0;
     if (hidden) {
-      song.warmId = ''; song.warmUntil = 0;
+      song.warmId = ''; song.warmUntil = 0; song.warmStarted = false;
       song.lookedAt = song.lookUntil = song.drawing = song.drawnFor = 0;
       song.confirmed = '';
       var visual = window.__aayCover;
@@ -4327,6 +4349,8 @@
     if (Date.now() < (small ? song.retryAt : song.retryBackAt)) return false;
     if (small && !(v.duration - v.currentTime >= SONG_LEAST_S)) return false;
     var actual = '', sound = cover.soundRate(v);
+    if (small && sound > 0) song.audioReference = Math.max(song.audioReference, sound);
+    var audioReference = song.audioReference || sound;
     try { actual = p.getPlaybackQuality(); } catch (e) {}
     if (small && qualityHeight[actual] > SONG_MOST_H) song.before = actual;
     if (small && !isSmall() && qualityHeight[actual] <= qualityHeight[chosen]) {
@@ -4345,14 +4369,14 @@
       if (song.changing === changing) song.changing = null;
       var transitionMs = Date.now() - transitionStart;
       if (how === 'covering') {
-        song.fails++;
+        if (song.budgetId === id && id === qualityVideoId()) song.fails++;
         // The copy ended and the new stream is not there: it goes on from here, and nothing is heard twice.
         if (id === qualityVideoId() && heard > qualityState.position) {
           qualityState.position = dry.pos = heard;
           if (qualityState.reset) qualityState.reset.seconds = heard;
         }
       }
-      if (how === 'loading' && !changing.cancelled) { song.retryAt = Date.now() + SONG_RETRY_MS; song.retryBackAt = Date.now() + SONG_RETRY_BACK_MS; }
+      if (how === 'loading' && !changing.cancelled && song.budgetId === id && id === qualityVideoId()) { song.retryAt = Date.now() + SONG_RETRY_MS; song.retryBackAt = Date.now() + SONG_RETRY_BACK_MS; }
       schedReport(0);
       // Diagnostics: resolution, bitrate, decoded frames, transition duration, fallback reason.
       // No personal media details (no title, channel or URL).
@@ -4368,11 +4392,12 @@
         diag.audioKbps = cs.rate; diag.audioHeldBytes = cs.held; diag.audioAllBytes = cs.all;
       } catch (e) {}
       console.log('[aay] song transition: ' + JSON.stringify(diag));
-      if (small && how === 'done') warmPhoneReturn(id);
+      if (small && how === 'done' && id === qualityVideoId() && songWanted()) warmPhoneReturn(id);
       if (small && how === 'done') later(function () {
         var nowRate = cover.soundRate(getVideo());
         // The picture may go, the sound may not: take the next size, which comes with the better sound.
-        if (id !== qualityVideoId() || !poorer(sound, nowRate) || songFloor >= SONG_TIERS.length - 1) return;
+        if (id !== qualityVideoId() || !songWanted() || PAUSED || bgWatch.explicitPause || bgWatch.held ||
+            !poorer(audioReference, nowRate) || songFloor >= SONG_TIERS.length - 1) return;
         songFloor++;
         try { localStorage.setItem('aay-song-tier', String(songFloor)); } catch (e) {}
         song.stored = null;
@@ -4637,7 +4662,9 @@
     if (!p) return;
     // Preserve the already buffered stream while the renderer is detached. Only a video that was
     // asked nothing yet gets the limit of Auto, as it loads.
-    var small = songWanted(), qualityId = qualityVideoId(), owed = pictureOwed(p, qualityId);
+    var small = songWanted(), qualityId = qualityVideoId();
+    syncSongBudget(qualityId);
+    var owed = pictureOwed(p, qualityId);
     var visual = window.__aayCover;
     if (song.changing && visual && visual.loading && song.changing.small !== small) {
       // The original player still owns the sound. No need to fade to a copy or reload.
@@ -4940,7 +4967,11 @@
     }
     var waking = song.screenOff && !screenOff;
     song.screenOff = !!screenOff;
-    if (A.isBg && waking && isSmall()) warmPhoneReturn(qualityVideoId());
+    if (A.isBg && song.screenOff) { song.warmId = ''; song.warmUntil = 0; stopSongStandby(); }
+    if (A.isBg && waking) {
+      song.warmStarted = false;
+      if (isSmall()) warmPhoneReturn(qualityVideoId());
+    }
     applyPreferredQuality();
     refreshPageObserver();
     // Catch up with the DOM once when returning to the foreground.

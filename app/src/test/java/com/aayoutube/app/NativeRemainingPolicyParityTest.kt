@@ -20,7 +20,8 @@ class NativeRemainingPolicyParityTest {
             val s=Snap(id=if(b(5)) "v" else "",playing=b(0),advancing=b(2),userPaused=b(3),ended=b(4),held=b(3))
             assertEquals(!s.playing && !b(1) && !s.betweenVideos && !s.userPaused && !s.ended && s.id.isNotBlank(),
                 ForegroundDemotePolicy.isInterrupted(s,b(1)))
-            assertEquals(s.playing || ((b(1)||s.betweenVideos)&&!s.held),ForegroundDemotePolicy.wantsWakeLock(s,b(1)))
+            // The Kotlin guard rejects stale playing snapshots during explicit Pause / focus hold.
+            assertEquals(!s.held && !s.userPaused && (s.playing || b(1) || s.betweenVideos),ForegroundDemotePolicy.wantsWakeLock(s,b(1)))
         }
         val times=listOf(Long.MIN_VALUE,-1L,0L,1L,750L,2000L,1800000L,Long.MAX_VALUE)
         for (held in times) for (quiet in times) for (now in times)
