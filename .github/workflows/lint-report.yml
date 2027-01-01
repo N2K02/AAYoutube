@@ -27,12 +27,15 @@ jobs:
           N2K02_PACKAGES_TOKEN: ${{ secrets.N2K02_PACKAGES_TOKEN }}
         run: |
           chmod +x ./gradlew
-          ./gradlew --no-daemon --continue lintDebug -PuseN2K02Libraries=true 2>&1 | tee lint.log || true
+          module=app
+          args=()
+          if [ -f gecko/gecko-version.txt ]; then module=gecko; args+=(-PgeckoOnly=true); fi
+          ./gradlew --no-daemon --continue :$module:lintDebug "${args[@]}" -PuseN2K02Libraries=true 2>&1 | tee lint.log || true
           echo "::group::Kotlin compiler warnings"
           grep -E '^w: ' lint.log | sed -E 's#file://[^ ]*/app/src/#app/src/#' | sort -u || true
           echo "::endgroup::"
           echo "::group::Lint issues"
-          f=app/build/reports/lint-results-debug.xml
+          f=$module/build/reports/lint-results-debug.xml
           if [ -f "$f" ]; then
             python3 - "$f" <<'PY'
           import sys, xml.etree.ElementTree as ET
@@ -52,5 +55,6 @@ jobs:
           name: lint-report
           path: |
             app/build/reports/lint-results-debug.*
+            gecko/build/reports/lint-results-debug.*
             lint.log
           retention-days: 7

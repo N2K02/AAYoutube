@@ -6,4 +6,6 @@ Current scope: single Gecko session, YouTube navigation and share links, shared 
 
 Version is pinned in gecko/gecko-version.txt. Run python3 .github/scripts/gecko_version.py --update to check the official stable Maven metadata and advance the pin (no downgrade, no beta/nightly). Commit the pin on the single experimental PR; validate each version before installation. This is the published Mozilla binary with ARM64 packaging, not a source-built fork. A reproducible Mozilla source build, native size optimization, license/source notice review and broader integration remain work. No size or battery target is claimed.
 
-CI enables the Gecko module with `-PgeckoOnly=true` and checks that the committed pin is still the newest stable release. The standard module is not built into the migration APK. Local build: `./gradlew -PgeckoOnly=true :gecko:testReleaseUnitTest :gecko:assembleRelease`.
+CI enables the Gecko module with `-PgeckoOnly=true` and checks that the committed pin is still the newest stable release. The standard module is not built into the migration APK. Local build: `./gradlew -PgeckoOnly=true :gecko:testDebugUnitTest :gecko:assembleRelease`.
+
+The candidate uses Mozilla's matching `geckoview-arm64-v8a` artifact, avoiding downloads for unused ABIs. CI checks both stable and ARM64 publication metadata, refusing inconsistent versions or downgrades. Debug JVM tests run alongside the R8 release compile; lint targets the Gecko module.

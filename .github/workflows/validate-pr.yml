@@ -29,7 +29,13 @@ jobs:
         env:
           N2K02_PACKAGES_TOKEN: ${{ secrets.N2K02_PACKAGES_TOKEN }}
         run: |
-          if [ -f ./gradlew ]; then
+          if [ -f gecko/gecko-version.txt ]; then
+            python3 .github/scripts/gecko_version.py --self-test
+            python3 .github/scripts/gecko_version.py --check
+            node --check gecko/src/main/assets/decoder-lab/probe.js
+            chmod +x ./gradlew
+            ./gradlew --no-daemon :gecko:testDebugUnitTest :gecko:assembleRelease -PgeckoOnly=true
+          elif [ -f ./gradlew ]; then
             chmod +x ./gradlew
             ./gradlew --no-daemon --refresh-dependencies testDebugUnitTest assembleDebug -PuseN2K02Libraries=true
           else

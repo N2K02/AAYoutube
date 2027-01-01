@@ -156,7 +156,7 @@ jobs:
           chmod +x gradlew
           set -o pipefail
           if [ "${GECKO_ONLY:-}" = true ]; then
-            tasks=(:gecko:testReleaseUnitTest :gecko:assembleRelease -PgeckoOnly=true)
+            tasks=(:gecko:testDebugUnitTest :gecko:assembleRelease -PgeckoOnly=true)
             suffix="$VERSION_SUFFIX-gecko"
           else
             tasks=(:app:testDebugUnitTest ":app:assemble$BUILD_VARIANT")
