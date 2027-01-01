@@ -67,7 +67,7 @@ abstract class BuildRustTimedTextTask : DefaultTask() {
             commandLine(python, sourceRoot.file("build.py").get().asFile.absolutePath,
                 "--android-sdk", sdkRoot.get().asFile.absolutePath,
                 "--output", jniOutput.get().asFile.absolutePath,
-                "--target-dir", cargoTarget.get().asFile.absolutePath)
+                "--target-dir", cargoTarget.get().asFile.absolutePath, "--abi", "arm64-v8a")
         }.assertNormalExitValue()
     }
 }
@@ -77,7 +77,7 @@ androidComponents.onVariants { variant ->
     val variantName = variant.name
     val task = tasks.register<BuildRustTimedTextTask>("build${variantName.replaceFirstChar { it.uppercaseChar() }}RustTimedText") {
         group = "build"
-        description = "Build pinned Rust timed text for ${variantName}'s four Android ABIs"
+        description = "Build pinned Rust timed text for ${variantName}'s ARM64 ABI"
         sourceRoot.set(rustTextRoot)
         sdkRoot.set(sdkDir)
         cargoTarget.set(layout.buildDirectory.dir("rustTimedTextTarget/${variantName}"))

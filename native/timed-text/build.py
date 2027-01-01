@@ -31,7 +31,7 @@ def cargo(target_dir, target=None):
     return target_dir / (target or "") / "release" / "libaay_timed_text.a"
 
 
-def android(sdk, out, target_dir):
+def android(sdk, out, target_dir, abis=tuple(ABIS)):
     host = {"Linux": "linux-x86_64", "Darwin": "darwin-x86_64",
             "Windows": "windows-x86_64"}.get(platform.system())
     if not host:
@@ -42,7 +42,8 @@ def android(sdk, out, target_dir):
     readelf = toolchain / "bin" / ("llvm-readelf" + exe)
     if not clang.is_file():
         raise SystemExit(f"Install Android NDK {NDK}: cannot find {clang}")
-    for abi, (target, clang_target) in ABIS.items():
+    for abi in abis:
+        target, clang_target = ABIS[abi]
         archive = cargo(target_dir, target)
         folder = out / abi
         folder.mkdir(parents=True, exist_ok=True)
@@ -100,6 +101,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--android-sdk", type=Path)
     p.add_argument("--host", action="store_true")
+    p.add_argument("--abi", choices=tuple(ABIS), action="append", help="Limit Android ABI build; default all")
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--target-dir", type=Path, required=True)
     a = p.parse_args()
@@ -109,7 +111,7 @@ def main():
     if a.host:
         host(output, target)
     else:
-        android(a.android_sdk.resolve(), output, target)
+        android(a.android_sdk.resolve(), output, target, tuple(dict.fromkeys(a.abi or ABIS)))
 
 
 if __name__ == "__main__":

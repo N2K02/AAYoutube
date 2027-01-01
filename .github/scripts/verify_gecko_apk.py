@@ -14,3 +14,6 @@ with ZipFile(sys.argv[1]) as z:
         assert data[4]==2 and struct.unpack_from("<H",data,18)[0]==183,name
         assert min(load_alignments(data))>=16384,"bad ELF alignment: "+name
     print("Gecko ARM64 ELF verification passed")
+    print("GECKO_APK_BYTES", __import__("os").path.getsize(sys.argv[1]))
+    for info in sorted((z.getinfo(n) for n in libs), key=lambda i:i.file_size, reverse=True):
+        print("GECKO_NATIVE_SIZE", info.filename, info.file_size, info.compress_size)
