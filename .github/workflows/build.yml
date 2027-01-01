@@ -137,6 +137,7 @@ jobs:
         run: |
           if [ "${GECKO_ONLY:-}" = true ]; then
             python3 .github/scripts/gecko_version.py --self-test
+            python3 .github/scripts/gecko_version.py --check
             node --check gecko/src/main/assets/decoder-lab/probe.js
             if grep -RE 'android\.webkit\.(WebView|CookieManager)|androidx\.webkit' gecko/src/main/java; then exit 1; fi
             echo "Gecko pinned version: $(cat gecko/gecko-version.txt)"
@@ -155,10 +156,10 @@ jobs:
           chmod +x gradlew
           set -o pipefail
           if [ "${GECKO_ONLY:-}" = true ]; then
-            tasks=(:gecko:testReleaseUnitTest :gecko:assembleRelease)
+            tasks=(:gecko:testReleaseUnitTest :gecko:assembleRelease -PgeckoOnly=true)
             suffix="$VERSION_SUFFIX-gecko"
           else
-            tasks=(testDebugUnitTest "assemble$BUILD_VARIANT")
+            tasks=(:app:testDebugUnitTest ":app:assemble$BUILD_VARIANT")
             suffix="$VERSION_SUFFIX"
           fi
           ./gradlew --no-daemon --refresh-dependencies "${tasks[@]}" -PuseN2K02Libraries=true -PappVersion="$VERSION" -PappVersionCode="$VERSION_CODE" -PappVersionSuffix="$suffix" 2>&1 | tee build.log || {

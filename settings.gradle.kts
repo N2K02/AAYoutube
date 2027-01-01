@@ -31,5 +31,6 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "AAYoutube"
-include(":app", ":gecko")
+include(":app")
+if (providers.gradleProperty("geckoOnly").orNull == "true") include(":gecko")
 

@@ -25,6 +25,11 @@ android {
         ndk { abiFilters += "arm64-v8a" }
         buildConfigField("String", "GECKO_VERSION", "\"$geckoVersion\"")
     }
+    testOptions.unitTests.all {
+        System.getenv("AAY_TIMED_TEXT_HOST_LIBS")?.let { itDir ->
+            it.systemProperty("java.library.path", itDir)
+        }
+    }
     buildFeatures { compose = true; buildConfig = true }
     buildTypes {
         getByName("release") {

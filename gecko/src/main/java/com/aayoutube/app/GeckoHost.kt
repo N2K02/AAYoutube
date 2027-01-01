@@ -19,6 +19,8 @@ internal object GeckoHost {
     private var media: MediaSession? = null
     private var foreground = false
     private var generation = 0
+    private var ready = false
+    private var pendingUri = HOME
     var playing by mutableStateOf(false)
         private set
     var title by mutableStateOf("AAYouTube")
@@ -45,6 +47,7 @@ internal object GeckoHost {
         }
         val s=GeckoSession(GeckoSessionSettings.Builder().suspendMediaWhenInactive(false).userAgentMode(GeckoSessionSettings.USER_AGENT_MODE_MOBILE).build())
         session=s
+        ready=false; pendingUri=HOME
         val mine=++generation
         s.contentDelegate=object : GeckoSession.ContentDelegate {
             override fun onTitleChange(session: GeckoSession,title: String?) {
@@ -77,24 +80,36 @@ internal object GeckoHost {
                     }
                 },"decoderLab")
                 status="Gecko ${BuildConfig.GECKO_VERSION}"
+                ready=true; s.loadUri(pendingUri)
+            } else if(generation==mine && session===s) {
+                status="Gecko running; diagnostics unavailable"
+                ready=true; s.loadUri(pendingUri)
             }
-        },{ _ -> if(generation==mine) status="Gecko running; diagnostics unavailable" })
-        s.loadUri(HOME)
+        },{ _ -> if(generation==mine && session===s) {
+            status="Gecko running; diagnostics unavailable"
+            ready=true; s.loadUri(pendingUri)
+        } })
         return s
     }
-    fun visibility(started: Boolean,browserVisible: Boolean) { foreground=started; session?.setActive(GeckoPolicy.visible(started,!browserVisible)) }
-    fun open(url: String) { if(allowed(url)) session?.loadUri(url) }
+    fun visibility(started: Boolean,browserVisible: Boolean) {
+        foreground=started
+        session?.setActive(GeckoPolicy.visible(started,!browserVisible))
+        session?.setPriorityHint(if(started || playing) GeckoSession.PRIORITY_HIGH else GeckoSession.PRIORITY_DEFAULT)
+    }
+    fun open(url: String) { if(allowed(url)) { pendingUri=url; if(ready) session?.loadUri(url) } }
     fun home()=open(HOME)
     fun back() { session?.goBack() }
     fun play() { media?.play() }
     fun pause() { media?.pause() }
+    fun stopPlayback() { media?.stop(); updatePlaying(false) }
     fun quit() {
-        generation++; media?.stop(); media=null; playing=false
+        generation++; ready=false; media?.stop(); media=null; playing=false
         GeckoPlaybackService.instance?.finishPlayback()
         session?.close(); session=null; status="Stopped"
     }
     private fun updatePlaying(value: Boolean) {
         playing=value
+        session?.setPriorityHint(if(foreground || playing) GeckoSession.PRIORITY_HIGH else GeckoSession.PRIORITY_DEFAULT)
         GeckoPlaybackService.instance?.let { it.refresh(); return }
         if(value && foreground) {
             try { context.startForegroundService(Intent(context,GeckoPlaybackService::class.java)) }

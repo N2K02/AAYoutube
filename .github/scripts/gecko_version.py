@@ -32,6 +32,7 @@ if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--self-test",action="store_true")
     p.add_argument("--update",action="store_true")
+    p.add_argument("--check",action="store_true")
     args=p.parse_args()
     self_test()
     if not args.self_test:
@@ -39,4 +40,6 @@ if __name__=="__main__":
         current=fetch()
         if key(current)<key(pinned): raise SystemExit("refusing Gecko downgrade")
         print(current)
+        if args.check and current!=pinned:
+            raise SystemExit("stable Gecko version changed; update the committed pin before building")
         if args.update and current!=pinned: PIN.write_text(current+"\n")
