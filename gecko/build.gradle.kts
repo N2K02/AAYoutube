@@ -58,6 +58,7 @@ dependencies {
     implementation("org.mozilla.geckoview:geckoview-arm64-v8a:$geckoVersion") { version { strictly(geckoVersion) } }
     implementation("androidx.activity:activity-compose:1.13.1")
     implementation("androidx.compose.material3:material3:1.6.0-alpha03")
+    implementation("androidx.compose.material:material-icons-extended:1.7.8")
     implementation("dev.n2k02:theme:0.1.0-exp-bbf520932885") { version { strictly("0.1.0-exp-bbf520932885") } }
     implementation("com.google.guava:guava:33.7.2-android")
     implementation("dev.n2k02:updater:0.1.0-exp-f5b2db900457") { version { strictly("0.1.0-exp-f5b2db900457") } }

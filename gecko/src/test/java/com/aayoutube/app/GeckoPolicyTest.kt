@@ -45,6 +45,17 @@ class GeckoPolicyTest {
         assertEquals(300100L,GeckoPolicy.pausedDeadline(false,300100L,300101L))
         assertEquals(-1L,GeckoPolicy.pausedDeadline(true,300100L,300101L))
     }
+    @Test fun railTimeoutAndDrag(){
+        assertEquals(0L,GeckoPolicy.menuTimeoutMs(0));assertEquals(3000L,GeckoPolicy.menuTimeoutMs(99))
+        assertEquals(5000L,GeckoPolicy.menuTimeoutMs(5))
+        assertEquals(.5f,GeckoPolicy.railPosition(Float.NaN),0f)
+        assertEquals(1f,GeckoPolicy.dragRail(.5f,100f,100f),0f)
+        assertEquals(0f,GeckoPolicy.dragRail(.5f,-100f,100f),0f)
+        assertEquals(.5f,GeckoPolicy.dragRail(.5f,10f,0f),0f)
+        assertTrue(GeckoPolicy.transportReady(true,true,false))
+        assertFalse(GeckoPolicy.transportReady(true,false,false))
+        assertFalse(GeckoPolicy.transportReady(true,true,true))
+    }
     @Test fun proof(){
         assertEquals("zero-browser-frames-unverified",GeckoPolicy.evidence(30000,30000,0,1.0,true,false))
         assertEquals("zero-frames-observed",GeckoPolicy.evidence(30000,30000,0,1.0,true))

@@ -35,10 +35,29 @@ internal object GeckoPreferences {
         private set
     var zoom by mutableIntStateOf(100)
         private set
+    var menuTimeout by mutableIntStateOf(3)
+        private set
+    var controlsLeft by mutableStateOf(false)
+        private set
+    var portraitPosition by mutableFloatStateOf(.5f)
+        private set
+    var landscapePosition by mutableFloatStateOf(.5f)
+        private set
+    fun selectMenuTimeout(value:Int){menuTimeout=GeckoPolicy.menuSeconds(value);prefs.edit().putInt("topMenuTimeoutSeconds",menuTimeout).apply()}
+    fun changeControlsSide(value:Boolean){controlsLeft=value;prefs.edit().putBoolean("controlsOnLeft",value).apply()}
+    fun saveRailPosition(landscape:Boolean,value:Float){
+        val normalized=GeckoPolicy.railPosition(value)
+        if(landscape)landscapePosition=normalized else portraitPosition=normalized
+        prefs.edit().putFloat(if(landscape)"controlsPosLandscape" else "controlsPosPortrait",normalized).apply()
+    }
     fun init(context:Context){
         if(::prefs.isInitialized)return
         app=context.applicationContext
         prefs=app.getSharedPreferences("aay_features",Context.MODE_PRIVATE)
+        menuTimeout=GeckoPolicy.menuSeconds(prefs.getInt("topMenuTimeoutSeconds",3))
+        controlsLeft=prefs.getBoolean("controlsOnLeft",false)
+        portraitPosition=GeckoPolicy.railPosition(prefs.getFloat("controlsPosPortrait",.5f))
+        landscapePosition=GeckoPolicy.railPosition(prefs.getFloat("controlsPosLandscape",.5f))
         desktop=prefs.getBoolean("desktopSite",false)
         mobileQuality=prefs.getString("mobileQuality","")?.takeIf(qualities::contains).orEmpty()
         flags=defaults.mapValues{(key,default)->prefs.getBoolean(key,default)}

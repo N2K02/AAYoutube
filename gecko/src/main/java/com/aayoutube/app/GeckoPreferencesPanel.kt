@@ -5,6 +5,10 @@ import androidx.compose.runtime.*
 
 @Composable
 internal fun GeckoPreferencesPanel(){
+    Text("Floating video controls",style=MaterialTheme.typography.titleMedium)
+    PreferenceChoice("Menu auto-hide",listOf(0,1,2,3,5,10,15),GeckoPreferences.menuTimeout,{if(it==0)"Never" else "$it s"},GeckoPreferences::selectMenuTimeout)
+    PreferenceChoice("Controls side",listOf(false,true),GeckoPreferences.controlsLeft,{if(it)"Left" else "Right"},GeckoPreferences::changeControlsSide)
+    Text("Tap the video to reveal controls; drag the rail along its edge.",style=MaterialTheme.typography.bodySmall)
     Text("Playback preferences",style=MaterialTheme.typography.titleMedium)
     PreferenceChoice("Playback speed",GeckoPreferences.speeds,GeckoPreferences.speed,{ "${it}x" },GeckoPreferences::selectSpeed)
     PreferenceChoice("Preferred video quality",GeckoPreferences.qualities,GeckoPreferences.quality,{when(it){"auto"->"Auto";"medium"->"360p";"large"->"480p";else->it.removePrefix("hd")+"p"}},GeckoPreferences::selectQuality)

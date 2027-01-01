@@ -21,7 +21,7 @@ internal object GeckoHost {
     private var runtime: GeckoRuntime? = null
     var session: GeckoSession? = null
         private set
-    private var media: MediaSession? = null
+    private var media by mutableStateOf<MediaSession?>(null)
     val hasMedia get() = media != null
     var fullscreen by mutableStateOf(false)
         private set

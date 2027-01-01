@@ -6,6 +6,8 @@ import android.content.res.Configuration
 import android.os.Build
 import android.util.Rational
 import android.os.Bundle
+import android.view.MotionEvent
+import kotlinx.coroutines.delay
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -46,6 +48,13 @@ class GeckoMainActivity : ComponentActivity() {
     }
     private var settings by mutableStateOf(false)
     private var subpage by mutableStateOf("")
+    private var railVisible by mutableStateOf(true)
+    private var railEpoch by mutableIntStateOf(0)
+    private fun revealRail(){railVisible=true;railEpoch++}
+    override fun dispatchTouchEvent(event:MotionEvent):Boolean {
+        if(event.actionMasked==MotionEvent.ACTION_DOWN && !settings && !pip) revealRail()
+        return super.dispatchTouchEvent(event)
+    }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         GeckoUpdater.init(this)
@@ -64,10 +73,16 @@ class GeckoMainActivity : ComponentActivity() {
                 if(GeckoHost.fullscreen&&!settings&&!pip)bars.hide(WindowInsetsCompat.Type.systemBars()) else bars.show(WindowInsetsCompat.Type.systemBars())
             }
             BackHandler(enabled=!pip) { if(settings&&subpage.isNotEmpty())subpage="" else if(settings)changeSettings(false) else GeckoHost.back() }
+            val watch= !settings && (GeckoHost.hasMedia || GeckoHost.videoId.isNotEmpty() || GeckoHost.fullscreen)
+            LaunchedEffect(watch,started,pip){if(watch && started && !pip)revealRail()}
+            LaunchedEffect(watch,started,pip,railEpoch,railVisible,GeckoPreferences.menuTimeout){
+                val timeout=GeckoPolicy.menuTimeoutMs(GeckoPreferences.menuTimeout)
+                if(watch&&started&&!pip&&railVisible&&timeout>0L){delay(timeout);railVisible=false}
+            }
             Surface(Modifier.fillMaxSize()) {
                 val immersive=GeckoHost.fullscreen&&!settings
                 Column(if(pip||immersive) Modifier.fillMaxSize() else Modifier.fillMaxSize().safeDrawingPadding()) {
-                    if(!pip&&!immersive) {
+                    if(!pip&&!immersive&&!watch) {
                     Row(Modifier.fillMaxWidth().padding(12.dp),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
                         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                             if(settings&&subpage.isNotEmpty())TextButton(onClick={subpage=""}){Text("‹")}
@@ -118,21 +133,20 @@ class GeckoMainActivity : ComponentActivity() {
                         "Logs" -> Text(GeckoHost.logs,style=MaterialTheme.typography.bodySmall)
                         }
                     } else {
-                        if(!pip&&!immersive && GeckoHost.videoId.isNotEmpty()) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){
-                            TextButton(onClick={if(GeckoHost.playing)GeckoHost.pause() else GeckoHost.play()}){Text(if(GeckoHost.playing)"Pause" else "Play")}
-                            if(LyricsPrefs.enabled)TextButton(onClick={LyricsPrefs.set(this@GeckoMainActivity,"show",!LyricsPrefs.shown)}){Text("Lyrics")}
-                            TextButton(onClick={GeckoHost.favourite()}){Text(if(GeckoLibrary.favourites.any{it.id==GeckoHost.videoId})"Remove favourite" else "Favourite")}
-                        }
-                        Box(Modifier.weight(1f).fillMaxWidth()){
+                        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()){
                             AndroidView(factory={browser},modifier=Modifier.fillMaxSize())
                             if(started&&!pip)GeckoLyricsOverlay(Modifier.align(Alignment.BottomCenter))
+                            if(watch&&started&&!pip&&railVisible){
+                                GeckoFloatingRail(maxWidth,maxHeight,onActivity=::revealRail,
+                                    onSettings={changeSettings(true)},onQuit={GeckoHost.quit();finishAndRemoveTask()})
+                            }
                         }
                     }
                 }
             }
         } }
     }
-    private fun changeSettings(open:Boolean) {if(open)GeckoHost.exitFullscreen();settings=open;subpage="";syncVisibility()}
+    private fun changeSettings(open:Boolean) {if(open)GeckoHost.exitFullscreen();settings=open;subpage="";if(!open)revealRail();syncVisibility()}
     private fun syncVisibility(){GeckoHost.visibility(started,pip||!settings);updatePip()}
     private fun handle(intent:Intent?) {
         val url=when(intent?.action) {Intent.ACTION_VIEW->intent.dataString;Intent.ACTION_SEND->intent.getStringExtra(Intent.EXTRA_TEXT);else->null}

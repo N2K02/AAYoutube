@@ -147,6 +147,7 @@ pub extern "C" fn aay_media_policy(op: i32, flags: i32, a: i64, b: i64) -> i64 {
         },
         // Gecko paused media notification: retain its original absolute deadline.
         35 if (0..=1).contains(&flags) && b >= 0 => if f(0) {-1} else if a >= 0 {a} else {b.saturating_add(300_000)},
+        36 => if matches!(a, 0 | 1 | 2 | 3 | 5 | 10 | 15) {a} else {3},
         _ => -1,
     }
 }
@@ -469,4 +470,10 @@ mod gecko_notification_tests {
         assert_eq!(aay_media_policy(35,0,-1,i64::MAX),i64::MAX);
         assert_eq!(aay_media_policy(35,0,-1,-1),-1);
     }
+}
+
+#[cfg(test)]
+mod gecko_rail_tests {
+    use super::*;
+    #[test] fn allowed_menu_timeouts(){for v in [0,1,2,3,5,10,15]{assert_eq!(aay_media_policy(36,0,v,0),v);}for v in [-1,4,60,i64::MAX]{assert_eq!(aay_media_policy(36,0,v,0),3);}}
 }

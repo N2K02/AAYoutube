@@ -2,6 +2,15 @@ package com.aayoutube.app
 internal object GeckoPolicy {
     private val native by lazy { runCatching { System.loadLibrary("aay_timed_text") }.isSuccess }
     const val PAUSED_CONTROLS_MS=5*60*1000L
+    fun menuSeconds(value:Int):Int {
+        val result=if(native)runCatching{NativeTimedTextBridge.mediaPolicy(36,0,value.toLong(),0L).toInt()}.getOrNull() else null
+        return result?:if(value in listOf(0,1,2,3,5,10,15))value else 3
+    }
+    fun menuTimeoutMs(value:Int)=menuSeconds(value)*1000L
+    fun railPosition(value:Float):Float=if(value.isNaN()) .5f else value.coerceIn(0f,1f)
+    fun dragRail(position:Float,delta:Float,travel:Float):Float=
+        if(!delta.isFinite()||!travel.isFinite()||travel<=0f)railPosition(position) else railPosition(railPosition(position)+delta/travel)
+    fun transportReady(hasMedia:Boolean,supported:Boolean,pending:Boolean)=hasMedia&&supported&&!pending
     private val allowedHosts=setOf("youtube.com","www.youtube.com","m.youtube.com","music.youtube.com","youtu.be","accounts.google.com","consent.google.com","consent.youtube.com")
     fun allowedNavigation(url:String):Boolean=runCatching{
         val uri=java.net.URI(url)
