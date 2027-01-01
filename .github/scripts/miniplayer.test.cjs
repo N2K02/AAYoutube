@@ -3792,7 +3792,8 @@ test('Auto on the phone never asks for more than the screen shows, for no video 
 });
 
 test('a stream that ran dry is loaded again at the same place until sound comes', () => {
-  const d = dryPage({}, 3), { p } = d;
+  // The direct background switch is already complete; two recovery loads suffice.
+  const d = dryPage({}, 2), { p } = d;
   leave(p); d.runDry();
   d.wait(5);
   assert.deepEqual([d.state.playing, d.state.buffering, d.state.stuck], [true, true, true], 'the app shows that it loads');
@@ -4270,4 +4271,43 @@ test('new unseen document starts small, visible return requests normal quality',
   assert.deepEqual(p.qualityCalls.at(-1),TINY);
   p.window.__aay.setBg(false);
   assert.deepEqual(p.qualityCalls.at(-1),FULL);
+});
+
+
+test('Rust quality decision: healthy return requests HD now, thin buffer gets only one short settle window', () => {
+  const {p} = songPage();
+  const a = p.window.__aay, calls = [];
+  p.window.AAYNative.qualityTransition = (op, flags, ahead, elapsed) => {
+    calls.push([op, flags, ahead, elapsed]);
+    return Number(op === 25 && !(flags & 1) && (!(flags & 8) || !(flags & 2) || !!(flags & 4) && ahead >= 750 || elapsed >= 650));
+  };
+  leave(p);
+  p.video.buffered = {length:1,start:()=>0,end:()=>p.video.currentTime+0.1};
+  p.player.setCurrentQuality('tiny');
+  a.setBg(false);
+  assert.deepEqual(p.qualityCalls.at(-1),TINY);
+  assert.equal(calls[0][0],25);
+  p.advance(650);p.flush();
+  assert.deepEqual(p.qualityCalls.at(-1),FULL);
+  const count=p.qualityCalls.length;
+  a.applyQuality();a.applyQuality();
+  assert.equal(p.qualityCalls.length,count);
+});
+
+test('ready quality reload resumes only once; explicit pause and other audio win', () => {
+  for (const stop of ['', 'pause', 'focus']) {
+    const other = {active:false}, {p} = songPage({otherMedia:other});
+    const a=p.window.__aay;
+    leave(p);p.player.setCurrentQuality('tiny');
+    a.setBg(false);
+    p.video.paused=true;p.video.readyState=1;p.video.trigger('emptied');
+    p.advance(300);
+    if(stop==='pause') a.cmd('pause');
+    if(stop==='focus') other.active=true;
+    p.video.readyState=4;
+    p.video.buffered={length:1,start:()=>0,end:()=>p.video.currentTime+2};
+    p.video.trigger('canplay');p.flush();
+    assert.equal(p.video.paused,!!stop,stop);
+    if(!stop){p.video.paused=true;p.video.trigger('canplay');assert.equal(p.video.paused,true,'one attempt only');}
+  }
 });

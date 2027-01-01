@@ -33,10 +33,27 @@ internal object NativeMediaPolicy {
                 22 -> value.takeIf { it in 0L..3L }
                 23 -> value.takeIf { it in 0L..6L }
                 24 -> value.takeIf { it in 0L..4L }
+                25, 26 -> value.takeIf { it in 0L..1L }
                 else -> null
             }
         } catch (_: LinkageError) { null }
         catch (_: SecurityException) { null }
+    }
+
+    /** Bounded, side-effect-free single-stream decision. Only the page executes player actions. */
+    fun qualityTransition(op: Int, flags: Int, aheadMs: Long, elapsedMs: Long): Int {
+        if (op !in 25..26 || flags !in 0..15 || aheadMs !in 0L..600_000L || elapsedMs !in 0L..60_000L) return 0
+        return call(op, flags, aheadMs, elapsedMs)?.toInt() ?: qualityTransitionKotlin(op, flags, aheadMs, elapsedMs)
+    }
+
+    internal fun qualityTransitionKotlin(op: Int, flags: Int, aheadMs: Long, elapsedMs: Long): Int {
+        fun bit(n: Int) = flags and (1 shl n) != 0
+        return when (op) {
+            25 -> if (!bit(0) && (!bit(3) || !bit(1) || (bit(2) && aheadMs >= 750) || elapsedMs >= 650)) 1 else 0
+            26 -> if (bit(0) && bit(1) && bit(2) && !bit(3) && elapsedMs in 120L..12_000L &&
+                (aheadMs >= 250 || elapsedMs >= 900)) 1 else 0
+            else -> 0
+        }
     }
 
     fun capture(s: Snap): Boolean =

@@ -78,6 +78,14 @@ pub extern "C" fn aay_media_policy(op: i32, flags: i32, a: i64, b: i64) -> i64 {
         // WebView health status (same order as Kotlin enum).
         24 => if !f(0) || a <= 0 { 4 } else if a < (if f(1) {113} else {120}) { 2 }
               else if !f(2) { 3 } else if !f(1) && b > 45 { 1 } else { 0 },
+        // Single-player quality restoration: 0=wait, 1=request.
+        // f0=blocked (offline, ad, seek, or focus hold), f1=buffer known,
+        // f2=ready, f3=playing, a=buffer ahead ms, b=elapsed ms.
+        25 => if f(0) { 0 } else if !f(3) || !f(1) || (f(2) && a >= 750) || b >= 650 { 1 } else { 0 },
+        // Early resume only for our observed reload, with playable data.
+        // f0=eligible intent, f1=observed reload, f2=ready, f3=already tried.
+        26 => i64::from(f(0) && f(1) && f(2) && !f(3) &&
+            b >= 120 && b <= 12_000 && (a >= 250 || b >= 900)),
         _ => -1,
     }
 }
@@ -262,5 +270,27 @@ mod remaining_tests {
         assert_eq!(aay_media_policy(23,0,0,0),3);
         assert_eq!(aay_media_policy(24,7,114,500),0);
         assert_eq!(aay_media_policy(24,5,114,0),2);
+    }
+}
+
+#[cfg(test)]
+mod quality_transition_tests {
+    use super::*;
+    #[test] fn hd_request_is_immediate_when_healthy_and_bounded_when_buffer_is_thin() {
+        assert_eq!(aay_media_policy(25,14,750,0),1);
+        assert_eq!(aay_media_policy(25,14,749,0),0);
+        assert_eq!(aay_media_policy(25,14,0,649),0);
+        assert_eq!(aay_media_policy(25,14,0,650),1);
+        assert_eq!(aay_media_policy(25,15,5000,650),0);
+        assert_eq!(aay_media_policy(25,8,0,0),1);
+        assert_eq!(aay_media_policy(25,6,0,0),1);
+    }
+    #[test] fn resume_is_once_only_ready_and_bounded() {
+        assert_eq!(aay_media_policy(26,7,250,119),0);
+        assert_eq!(aay_media_policy(26,7,250,120),1);
+        assert_eq!(aay_media_policy(26,7,0,899),0);
+        assert_eq!(aay_media_policy(26,7,0,900),1);
+        assert_eq!(aay_media_policy(26,7,5000,12001),0);
+        for bits in [6,5,3,15] { assert_eq!(aay_media_policy(26,bits,5000,1000),0); }
     }
 }

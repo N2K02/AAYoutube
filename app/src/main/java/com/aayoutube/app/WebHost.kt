@@ -3044,6 +3044,13 @@ class WebBridge(private val generation: Int, private val bridgeToken: String) {
         WebHost.onJsPerformance(payload, generation)
     }
 
+    /** Pure bounded Rust decision; no page-supplied value can start playback or change preferences here. */
+    @JavascriptInterface
+    fun qualityTransition(op: Int, flags: Int, aheadMs: Long, elapsedMs: Long, token: String?): Int {
+        if (!authorized(token)) return 0
+        return NativeMediaPolicy.qualityTransition(op, flags, aheadMs, elapsedMs)
+    }
+
     /** Persist only explicit quality menu selections (not YouTube's adaptive downgrades). */
     @JavascriptInterface
     fun quality(value: String, token: String?) {

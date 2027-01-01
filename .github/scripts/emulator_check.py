@@ -101,21 +101,21 @@ def menu_visible():
 
 def dashboard_toggle():
     """Actual shared switch semantics and the existing preference action."""
-    find("Smart Song Mode")
+    find("Low background video quality")
     def node():
         nodes()  # refresh the live hierarchy
         root = ET.fromstring(shell("cat /sdcard/ui.xml"))
         choices = [x for x in root.iter("node") if x.get("checkable") == "true" and x.get("clickable") == "true"
                    and x.get("enabled") == "true" and any(
-                   title_matches(child.get(key, ""), "Smart Song Mode")
+                   title_matches(child.get(key, ""), "Low background video quality")
                    for child in x.iter("node") for key in ("text", "content-desc"))]
         if len(choices) > 1:
-            raise CheckFailed("Duplicate grouped Smart Song switch")
+            raise CheckFailed("Duplicate grouped background quality switch")
         value = choices[0] if choices else None
         if value is None: return None
         bounds = [int(x) for x in re.findall(r"-?\d+", value.get("bounds", ""))]
         return (bounds, value.get("checked") == "true") if len(bounds) == 4 else None
-    bounds, initial = wait_for("labelled accessible Smart Song switch", node, 20)
+    bounds, initial = wait_for("labelled accessible background quality switch", node, 20)
     def click(bounds):
         shell(f"input tap {(bounds[0]+bounds[2])//2} {(bounds[1]+bounds[3])//2}")
     click(bounds)
@@ -123,7 +123,7 @@ def dashboard_toggle():
              f'name="smartSongMode" value="{str(not initial).lower()}"' in shell(f"cat {PREFS}"), 20)
     bounds, _ = wait_for("shared switch remains accessible", node, 20)
     click(bounds)
-    wait_for("restoring original Smart Song choice", lambda:
+    wait_for("restoring original background quality choice", lambda:
              f'name="smartSongMode" value="{str(initial).lower()}"' in shell(f"cat {PREFS}"), 20)
     screenshot("dashboard-smart-song-switch")
 

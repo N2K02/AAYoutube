@@ -37,4 +37,13 @@ class NativeMediaPolicyParityTest {
                         NetworkRecoveryPolicy.resumePositionMs(s, id, saved))
                 }
     }
+
+    @Test fun singleStreamQualityTransitionNativeParity() {
+        if (System.getProperty("aay.requireNativeTimedText") != "true") return
+        for (op in 25..26) for (flags in 0..15)
+            for (buffer in listOf(0L, 249L, 250L, 749L, 750L, 5000L))
+                for (elapsed in listOf(0L, 119L, 120L, 649L, 650L, 899L, 900L, 12000L, 12001L))
+                    assertEquals(NativeMediaPolicy.qualityTransitionKotlin(op, flags, buffer, elapsed).toLong(),
+                        NativeMediaPolicy.call(op, flags, buffer, elapsed))
+    }
 }

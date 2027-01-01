@@ -154,7 +154,7 @@ jobs:
           if [ -z "$POWER" ]; then
             python3 .github/scripts/test-reliability-contract.py
             python3 .github/scripts/test-rust-support.py
-            python3 .github/scripts/visual-return-smoke.py
+            # Single-stream quality transitions have no separate visual guard; covered by the JS suite.
             python3 .github/scripts/optional-work-smoke.py
             command -v ffmpeg >/dev/null || { sudo apt-get update -q; sudo apt-get install -yq ffmpeg; } >/dev/null
             python3 .github/scripts/audio-compatibility-smoke.py
