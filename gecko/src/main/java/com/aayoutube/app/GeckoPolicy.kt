@@ -2,6 +2,16 @@ package com.aayoutube.app
 internal object GeckoPolicy {
     private val native by lazy { runCatching { System.loadLibrary("aay_timed_text") }.isSuccess }
     const val PAUSED_CONTROLS_MS=5*60*1000L
+    private val allowedHosts=setOf("youtube.com","www.youtube.com","m.youtube.com","music.youtube.com","youtu.be","accounts.google.com","consent.google.com","consent.youtube.com")
+    fun allowedNavigation(url:String):Boolean=runCatching{
+        val uri=java.net.URI(url)
+        uri.scheme.equals("https",true) && uri.rawUserInfo==null && uri.port==-1 &&
+            uri.host?.lowercase(java.util.Locale.ROOT) in allowedHosts
+    }.getOrDefault(false)
+    fun pausedDeadline(playing:Boolean,previous:Long,now:Long):Long {
+        val result=if(native)runCatching{NativeTimedTextBridge.mediaPolicy(35,if(playing)1 else 0,previous,now)}.getOrNull() else null
+        return result?:if(playing||now<0L)-1L else if(previous>=0L)previous else now.coerceAtMost(Long.MAX_VALUE-PAUSED_CONTROLS_MS)+PAUSED_CONTROLS_MS
+    }
     private fun flag(value:Boolean,bit:Int)=if(value) 1 shl bit else 0
     // Android supplies facts; Rust owns the session policy. Fail closed if JNI is unavailable.
     private fun sessionDecision(flags:Int):Int =

@@ -145,6 +145,8 @@ pub extern "C" fn aay_media_policy(op: i32, flags: i32, a: i64, b: i64) -> i64 {
             let pip = active && f(2) && f(4) && !f(5);
             i64::from(active) | (i64::from(priority)<<1) | (i64::from(pause)<<2) | (i64::from(pip)<<3)
         },
+        // Gecko paused media notification: retain its original absolute deadline.
+        35 if (0..=1).contains(&flags) && b >= 0 => if f(0) {-1} else if a >= 0 {a} else {b.saturating_add(300_000)},
         _ => -1,
     }
 }
@@ -454,5 +456,17 @@ mod gecko_visibility_tests {
         }
         assert_eq!(aay_media_policy(34,64,0,0),-1);
         assert_eq!(aay_media_policy(34,0,1,0),-1);
+    }
+}
+
+#[cfg(test)]
+mod gecko_notification_tests {
+    use super::*;
+    #[test] fn repeated_metadata_never_extends_paused_controls(){
+        assert_eq!(aay_media_policy(35,0,-1,100),300100);
+        assert_eq!(aay_media_policy(35,0,300100,300101),300100);
+        assert_eq!(aay_media_policy(35,1,300100,301000),-1);
+        assert_eq!(aay_media_policy(35,0,-1,i64::MAX),i64::MAX);
+        assert_eq!(aay_media_policy(35,0,-1,-1),-1);
     }
 }

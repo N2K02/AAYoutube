@@ -2,7 +2,6 @@ package com.aayoutube.app
 
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.util.Log
 import android.os.Handler
 import android.os.Looper
@@ -73,6 +72,7 @@ internal object GeckoHost {
     }
     fun changeBackgroundAudio(value:Boolean){
         backgroundAudio=value;context.getSharedPreferences("gecko_settings",Context.MODE_PRIVATE).edit().putBoolean("background_audio",value).apply()
+        context.getSharedPreferences("aay_features",Context.MODE_PRIVATE).edit().putBoolean("backgroundPlay",value).apply()
         if(GeckoPolicy.pauseForVisibility(value,screenVisible,playing)) pause()
     }
     fun changeRecoveryEnabled(value:Boolean){
@@ -114,10 +114,12 @@ internal object GeckoHost {
         private set
     private val history = ArrayDeque<String>()
     private fun log(s: String) { Log.i("AAYouTube-Gecko",s); history.addLast(s); if(history.size>80) history.removeFirst(); logs=history.joinToString("\n") }
-    fun allowed(url: String): Boolean = runCatching {
-        val u=Uri.parse(url)
-        u.scheme=="https" && u.userInfo==null && u.host?.lowercase() in setOf("youtube.com","www.youtube.com","m.youtube.com","youtu.be","accounts.google.com","consent.google.com","consent.youtube.com")
-    }.getOrDefault(false)
+    fun allowed(url: String): Boolean = GeckoPolicy.allowedNavigation(url)
+    private fun loadInitial(s:GeckoSession,mine:Int,message:String){
+        if(generation!=mine || session!==s)return
+        status=message
+        if(!ready){ready=true;s.loadUri(pendingUri)}
+    }
     fun ensure(ctx: Context): GeckoSession {
         session?.let { return it }
         context=ctx.applicationContext
@@ -173,6 +175,8 @@ internal object GeckoHost {
             override fun onStop(session: GeckoSession,mediaSession: MediaSession) { if(GeckoHost.session===session && media===mediaSession) updatePlaying(false) }
         }
         s.open(rt)
+        // A broken extension must never leave a blank browser indefinitely.
+        handler.postDelayed({if(!ready)loadInitial(s,mine,"Gecko running; extension still initializing")},5000L)
         rt.webExtensionController.ensureBuiltIn("resource://android/assets/decoder-lab/","decoder-lab@n2k02.dev").accept({ extension ->
             if(generation==mine && session===s && extension!=null) {
                 s.webExtensionController.setMessageDelegate(extension,object : WebExtension.MessageDelegate {
@@ -195,6 +199,7 @@ internal object GeckoHost {
                                 val candidate=GeckoLyricTrack(id,name,author,duration,d.optBoolean("live"),d.optBoolean("ad"))
                                 if(candidate.title.isNotBlank()&&candidate!=lyricTrack)lyricTrack=candidate
                             }
+                            if(d.optBoolean("ad")){lyricClock=GeckoLyricClock();return null}
                             val seconds=d.optLong("position",-1)
                             if(d.optBoolean("playing") && id.isNotEmpty() && seconds in 0L..604800L){
                                 videoId=id;GeckoLibrary.record(id,d.optString("title").take(200),artist,seconds)
@@ -211,16 +216,9 @@ internal object GeckoHost {
                         return null
                     }
                 },"decoderLab")
-                status="Gecko ${BuildConfig.GECKO_VERSION}"
-                ready=true; s.loadUri(pendingUri)
-            } else if(generation==mine && session===s) {
-                status="Gecko running; diagnostics unavailable"
-                ready=true; s.loadUri(pendingUri)
-            }
-        },{ _ -> if(generation==mine && session===s) {
-            status="Gecko running; diagnostics unavailable"
-            ready=true; s.loadUri(pendingUri)
-        } })
+                loadInitial(s,mine,"Gecko ${BuildConfig.GECKO_VERSION}")
+            } else loadInitial(s,mine,"Gecko running; diagnostics unavailable")
+        },{ _ -> loadInitial(s,mine,"Gecko running; diagnostics unavailable") })
         return s
     }
     fun visibility(started: Boolean,browserVisible: Boolean) {
@@ -251,10 +249,12 @@ internal object GeckoHost {
     fun seek(ms: Long) { if(supports(MediaSession.Feature.SEEK_TO)) GeckoPolicy.seek(ms,durationMs)?.let { media?.seekTo(it / 1000.0,false) } }
     fun stopPlayback() { pauseRequested=true;stalls=0;media?.stop(); updatePlaying(false); GeckoPlaybackService.instance?.finishPlayback() }
     fun quit() {
-        GeckoSleep.cancel();fullscreen=false;lyricTrack=null;lyricClock=GeckoLyricClock();videoId="";lastPageVideoId="";generation++; ready=false; handler.removeCallbacks(thermalSample);media?.stop(); media=null; resetMediaState(); playing=false
+        GeckoSleep.cancel();fullscreen=false;lyricTrack=null;lyricClock=GeckoLyricClock();videoId="";lastPageVideoId="";generation++; ready=false; handler.removeCallbacks(thermalSample)
+        val oldSession=session;val oldMedia=media
+        session=null;media=null;resetMediaState();playing=false
         screenVisible=false;browserVisible=false;foreground=false;thermalLevel=0;thermalChanged=0;thermalCalm=Long.MIN_VALUE/2
         GeckoPlaybackService.instance?.finishPlayback()
-        session?.close(); session=null; status="Stopped"
+        oldMedia?.stop();oldSession?.close();status="Stopped"
     }
     private fun updatePlaying(value: Boolean) {
         if(value && GeckoPolicy.pauseForVisibility(backgroundAudio,screenVisible,true)) {

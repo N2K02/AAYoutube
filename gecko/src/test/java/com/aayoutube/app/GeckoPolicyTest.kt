@@ -36,6 +36,15 @@ class GeckoPolicyTest {
         assertFalse(GeckoPolicy.canEnterPip(true,true,false,true,true))
         assertFalse(GeckoPolicy.canEnterPip(true,true,false,false,false))
     }
+    @Test fun navigationAndPausedControls(){
+        assertTrue(GeckoPolicy.allowedNavigation("https://music.youtube.com/watch?v=12345678901"))
+        assertTrue(GeckoPolicy.allowedNavigation("https://accounts.google.com/"))
+        for(url in listOf("http://youtube.com","https://youtube.com.evil.test","https://youtube.com@evil.test","https://youtube.com:444","https://youtube.com:443","https://user@youtube.com","javascript:alert(1)","https://youtube.com%2f.evil.test"))
+            assertFalse(url,GeckoPolicy.allowedNavigation(url))
+        assertEquals(300100L,GeckoPolicy.pausedDeadline(false,-1L,100L))
+        assertEquals(300100L,GeckoPolicy.pausedDeadline(false,300100L,300101L))
+        assertEquals(-1L,GeckoPolicy.pausedDeadline(true,300100L,300101L))
+    }
     @Test fun proof(){
         assertEquals("zero-browser-frames-unverified",GeckoPolicy.evidence(30000,30000,0,1.0,true,false))
         assertEquals("zero-frames-observed",GeckoPolicy.evidence(30000,30000,0,1.0,true))

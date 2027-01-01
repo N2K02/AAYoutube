@@ -13,6 +13,7 @@ import android.media.session.PlaybackState
 import android.media.MediaMetadata
 import android.os.Bundle
 import android.os.Process
+import android.os.SystemClock
 import android.media.MediaDescription
 import android.media.browse.MediaBrowser
 import android.service.media.MediaBrowserService
@@ -34,6 +35,8 @@ class GeckoPlaybackService : MediaBrowserService() {
     private var stopping=false
     private var lastBrowseTitle=""
     private var receiverRegistered=false
+    private var pauseDeadline=-1L
+    private var hadPlayback=false
     private val idle=Runnable { if(!GeckoHost.playing) finishPlayback() }
     private val noisy=object:BroadcastReceiver(){
         override fun onReceive(context:Context?,intent:Intent?){
@@ -81,12 +84,14 @@ class GeckoPlaybackService : MediaBrowserService() {
         if(GeckoHost.supports(GeckoMediaSession.Feature.NEXT_TRACK) || GeckoPreferences.skipSeeks && GeckoHost.supports(GeckoMediaSession.Feature.SEEK_TO)) actions=actions or PlaybackState.ACTION_SKIP_TO_NEXT
         if(GeckoHost.supports(GeckoMediaSession.Feature.PREVIOUS_TRACK) || GeckoPreferences.skipSeeks && GeckoHost.supports(GeckoMediaSession.Feature.SEEK_TO)) actions=actions or PlaybackState.ACTION_SKIP_TO_PREVIOUS
         if(GeckoHost.supports(GeckoMediaSession.Feature.SEEK_TO)) actions=actions or PlaybackState.ACTION_SEEK_TO
-        controls.setPlaybackState(PlaybackState.Builder().setActions(actions)
-            .setState(if(playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,GeckoHost.positionMs,if(playing) GeckoHost.speed else 0f).build())
+        controls.setPlaybackState(PlaybackState.Builder().setActions(if(GeckoHost.hasMedia)actions else 0L)
+            .setState(if(playing) PlaybackState.STATE_PLAYING else if(GeckoHost.hasMedia) PlaybackState.STATE_PAUSED else PlaybackState.STATE_NONE,GeckoHost.positionMs,if(playing) GeckoHost.speed else 0f).build())
     }
     internal fun refresh(requireForeground:Boolean=false) {
         if(!::controls.isInitialized || stopping && !GeckoHost.playing && !requireForeground) return
-        if(GeckoHost.playing) stopping=false
+        if(GeckoHost.playing){stopping=false;hadPlayback=true}
+        // Android Auto may bind merely to browse. Never create an idle notification for that.
+        if(!hadPlayback && !requireForeground){refreshState();return}
         val browseTitle=if(GeckoHost.hasMedia) GeckoHost.title else ""
         if(browseTitle!=lastBrowseTitle){lastBrowseTitle=browseTitle;notifyChildrenChanged("root")}
         refreshState()
@@ -104,18 +109,21 @@ class GeckoPlaybackService : MediaBrowserService() {
         val compact=IntArray(minOf(3,count)) { it }
         val notification=builder.setStyle(Notification.MediaStyle().setMediaSession(controls.sessionToken).setShowActionsInCompactView(*compact)).build()
         handler.removeCallbacks(idle)
+        val now=SystemClock.elapsedRealtime()
+        pauseDeadline=GeckoPolicy.pausedDeadline(playing,pauseDeadline,now)
         try {
             if(playing || requireForeground){startForeground(ID,notification);foreground=true}
             if(!playing){
                 if(foreground){stopForeground(STOP_FOREGROUND_DETACH);foreground=false}
                 getSystemService(NotificationManager::class.java).notify(ID,notification)
-                handler.postDelayed(idle,GeckoPolicy.PAUSED_CONTROLS_MS)
+                val remaining=(pauseDeadline-SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+                if(remaining==0L) finishPlayback() else handler.postDelayed(idle,remaining)
             }
         } catch(_:RuntimeException){GeckoHost.pause();finishPlayback()}
     }
     internal fun finishPlayback(){
         handler.removeCallbacks(idle)
-        stopping=true
+        stopping=true;pauseDeadline=-1L;hadPlayback=false
         stopForeground(STOP_FOREGROUND_REMOVE);foreground=false
         getSystemService(NotificationManager::class.java).cancel(ID)
         stopSelf()

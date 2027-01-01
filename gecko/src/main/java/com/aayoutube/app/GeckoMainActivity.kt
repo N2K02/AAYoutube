@@ -49,7 +49,7 @@ class GeckoMainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         GeckoUpdater.init(this)
-        autoPip=prefs.getBoolean("auto_pip",false)
+        autoPip=prefs.getBoolean("auto_pip",getSharedPreferences("aay_features",MODE_PRIVATE).getBoolean("autoPip",false))
         pip=isInPictureInPictureMode
         settings=savedInstanceState?.getBoolean("settings")==true && !pip
         subpage=savedInstanceState?.getString("subpage").orEmpty()
@@ -103,7 +103,7 @@ class GeckoMainActivity : ComponentActivity() {
                                 Text("Automatic picture-in-picture")
                                 Text("Off keeps hidden playback eligible for audio-only mode.",style=MaterialTheme.typography.bodySmall)
                             }
-                            Switch(checked=autoPip,onCheckedChange={autoPip=it;prefs.edit().putBoolean("auto_pip",it).apply();updatePip()})
+                            Switch(checked=autoPip,onCheckedChange={autoPip=it;prefs.edit().putBoolean("auto_pip",it).apply();getSharedPreferences("aay_features",MODE_PRIVATE).edit().putBoolean("autoPip",it).apply();updatePip()})
                         }
                         dev.n2k02.theme.N2K02SettingsToggleRow(title="Background audio",subtitle="Continue sound when the app is hidden.",checked=GeckoHost.backgroundAudio,onCheckedChange={GeckoHost.changeBackgroundAudio(it)})
                         dev.n2k02.theme.N2K02SettingsToggleRow(title="Recover stalled playback",subtitle="One bounded resume attempt; never restart a user-paused video.",checked=GeckoHost.recoveryEnabled,onCheckedChange={GeckoHost.changeRecoveryEnabled(it)})
