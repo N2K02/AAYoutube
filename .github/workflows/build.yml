@@ -159,7 +159,7 @@ jobs:
           chmod +x gradlew
           set -o pipefail
           if [ "${GECKO_ONLY:-}" = true ]; then
-            tasks=(:gecko:testDebugUnitTest :gecko:assembleRelease -PgeckoOnly=true)
+            tasks=(:gecko:testDebugUnitTest :gecko:assembleRelease -PgeckoOnly=true -PgeckoCompressNative=true)
             suffix="$VERSION_SUFFIX-gecko"
           else
             tasks=(:app:testDebugUnitTest ":app:assemble$BUILD_VARIANT")
@@ -187,7 +187,7 @@ jobs:
           rm -rf "$K"
           "$BT/apksigner" verify --print-certs "${APK_NAME:-$APP-$VERSION}.apk" | grep -E "Signer.*(DN|SHA-256 digest)"
           if [ "${GECKO_ONLY:-}" = true ]; then
-            python3 .github/scripts/verify_gecko_apk.py "${APK_NAME:-$APP-$VERSION}.apk"
+            python3 .github/scripts/verify_gecko_apk.py "${APK_NAME:-$APP-$VERSION}.apk" --native-packaging compressed
           else
             python3 .github/scripts/verify_timed_text_apk.py "${APK_NAME:-$APP-$VERSION}.apk"
           fi

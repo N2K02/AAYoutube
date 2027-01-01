@@ -38,7 +38,17 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
-    packaging { jniLibs { useLegacyPackaging = false } }
+    // Direct APK downloads benefit from deflated native libraries. Android
+    // extracts them during installation; no engine is downloaded at runtime.
+    // Use -PgeckoCompressNative=false only for controlled mmap/storage comparisons.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = providers.gradleProperty("geckoCompressNative").map {
+                require(it == "true" || it == "false") { "geckoCompressNative must be true or false" }
+                it.toBooleanStrict()
+            }.orElse(true).get()
+        }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
