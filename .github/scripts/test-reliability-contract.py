@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 import unittest
 import struct
-from emulator_check import PACKAGE, active_jobs, launch_times, pss_kb, service_records, status_bar_contrast
+from emulator_check import PACKAGE, active_jobs, launch_times, pss_kb, service_records, status_bar_contrast, title_matches
 
 class ReliabilityParserTest(unittest.TestCase):
     def test_cold_start(self):
@@ -31,6 +31,12 @@ class ReliabilityParserTest(unittest.TestCase):
         self.assertFalse(status_bar_contrast(fake(20,0,16),True))
         self.assertFalse(status_bar_contrast(fake(245,255,12),False))
         with self.assertRaises(ValueError): status_bar_contrast(b"broken",True)
+
+    def test_grouped_title_merge_does_not_confuse_about_update_row(self):
+        self.assertTrue(title_matches("About, App information", "About"))
+        self.assertTrue(title_matches("About & updates", "About & updates"))
+        self.assertFalse(title_matches("About & updates, Update check", "About"))
+        self.assertFalse(title_matches("Playback & video", "Playback"))
 
 if __name__ == "__main__":
     unittest.main()

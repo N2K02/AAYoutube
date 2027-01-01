@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.FilledTonalIconButton
@@ -39,6 +38,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.shape.RoundedCornerShape
+import dev.n2k02.theme.N2K02DashboardPanel
+import dev.n2k02.theme.N2K02DashboardStatusChip
+import dev.n2k02.theme.N2K02DashboardTone
 
 @Composable
 fun SleepTimerPage() {
@@ -69,79 +71,81 @@ fun SleepTimerPage() {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text("Sleep timer", style = MaterialTheme.typography.titleLarge)
-        Text("Automatically quit AAYouTube when the countdown ends, stopping playback and releasing app resources. Works while the app is in the background or on Android Auto as long as the app process is running.")
-        Text("Duration", style = MaterialTheme.typography.titleMedium)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-        ) {
-            val current = amount.toLongOrNull()
-            val minimum = 1L
-            val maximum = if (hours) 24L else SleepTimerPolicy.MAX_MINUTES
-            FilledTonalIconButton(
-                onClick = { amount = SleepTimerPolicy.adjustAmount(current, -1, hours).toString() },
-                enabled = current == null || current > minimum,
-            ) { Icon(Icons.Filled.Remove, contentDescription = "Decrease duration") }
-            OutlinedTextField(
-                value = amount,
-                onValueChange = { value ->
-                    if (value.length <= 5 && value.all(Char::isDigit)) amount = value
-                },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                textStyle = MaterialTheme.typography.headlineMedium.copy(textAlign = TextAlign.Center),
-                shape = RoundedCornerShape(20.dp),
-                modifier = Modifier.weight(1f),
-                isError = duration == null,
-            )
-            FilledTonalIconButton(
-                onClick = { amount = SleepTimerPolicy.adjustAmount(current, 1, hours).toString() },
-                enabled = current == null || current < maximum,
-            ) { Icon(Icons.Filled.Add, contentDescription = "Increase duration") }
-        }
-        Text(
-            "1 to 1,440 minutes or 1 to 24 hours",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-            listOf("Minutes", "Hours").forEachIndexed { index, label ->
-                SegmentedButton(
-                    selected = hours == (index == 1),
-                    onClick = {
-                        val selectedHours = index == 1
-                        if (hours != selectedHours) {
-                            val current = amount.toLongOrNull()
-                            val nextAmount = current?.coerceIn(
-                                1L, if (selectedHours) 24L else SleepTimerPolicy.MAX_MINUTES
-                            ) ?: if (selectedHours) 1L else SleepTimerPolicy.DEFAULT_MINUTES
-                            hours = selectedHours
-                            amount = nextAmount.toString()
-                        }
+        N2K02DashboardPanel(Modifier.fillMaxWidth()) {
+            Text("Automatically quit AAYouTube when the countdown ends, stopping playback and releasing app resources. Works while the app is in the background or on Android Auto as long as the app process is running.")
+            Text("Duration", style = MaterialTheme.typography.titleMedium)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            ) {
+                val current = amount.toLongOrNull()
+                val minimum = 1L
+                val maximum = if (hours) 24L else SleepTimerPolicy.MAX_MINUTES
+                FilledTonalIconButton(
+                    onClick = { amount = SleepTimerPolicy.adjustAmount(current, -1, hours).toString() },
+                    enabled = current == null || current > minimum,
+                ) { Icon(Icons.Filled.Remove, contentDescription = "Decrease duration") }
+                OutlinedTextField(
+                    value = amount,
+                    onValueChange = { value ->
+                        if (value.length <= 5 && value.all(Char::isDigit)) amount = value
                     },
-                    shape = SegmentedButtonDefaults.itemShape(index, 2),
-                    label = { Text(label) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    textStyle = MaterialTheme.typography.headlineMedium.copy(textAlign = TextAlign.Center),
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier.weight(1f),
+                    isError = duration == null,
                 )
+                FilledTonalIconButton(
+                    onClick = { amount = SleepTimerPolicy.adjustAmount(current, 1, hours).toString() },
+                    enabled = current == null || current < maximum,
+                ) { Icon(Icons.Filled.Add, contentDescription = "Increase duration") }
             }
-        }
-        Button(
-            onClick = { SleepTimer.start(amount.toLongOrNull() ?: 0L, hours) },
-            enabled = duration != null,
-            modifier = Modifier.fillMaxWidth(),
-        ) { Text(if (remaining == null) "Start timer" else "Restart timer") }
-        HorizontalDivider()
-        if (remaining != null) {
-            Text("Time remaining", style = MaterialTheme.typography.titleMedium)
-            Text(SleepTimerPolicy.formatRemaining(remaining!!), style = MaterialTheme.typography.headlineLarge)
-            OutlinedButton(onClick = { SleepTimer.cancel() }, modifier = Modifier.fillMaxWidth()) {
-                Text("Cancel timer")
+            Text(
+                "1 to 1,440 minutes or 1 to 24 hours",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                listOf("Minutes", "Hours").forEachIndexed { index, label ->
+                    SegmentedButton(
+                        selected = hours == (index == 1),
+                        onClick = {
+                            val selectedHours = index == 1
+                            if (hours != selectedHours) {
+                                val current = amount.toLongOrNull()
+                                val nextAmount = current?.coerceIn(
+                                    1L, if (selectedHours) 24L else SleepTimerPolicy.MAX_MINUTES
+                                ) ?: if (selectedHours) 1L else SleepTimerPolicy.DEFAULT_MINUTES
+                                hours = selectedHours
+                                amount = nextAmount.toString()
+                            }
+                        },
+                        shape = SegmentedButtonDefaults.itemShape(index, 2),
+                        label = { Text(label) },
+                    )
+                }
             }
-        } else {
-            Text("No active sleep timer", style = MaterialTheme.typography.bodyLarge)
+            Button(
+                onClick = { SleepTimer.start(amount.toLongOrNull() ?: 0L, hours) },
+                enabled = duration != null,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text(if (remaining == null) "Start timer" else "Restart timer") }
         }
-        Text("When time expires, AAYouTube quits and stops video, music and its background services. Changing the duration and starting again replaces the countdown.",
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        N2K02DashboardPanel(Modifier.fillMaxWidth()) {
+            if (remaining != null) {
+                Text("Time remaining", style = MaterialTheme.typography.titleMedium)
+                Text(SleepTimerPolicy.formatRemaining(remaining!!), style = MaterialTheme.typography.headlineLarge)
+                OutlinedButton(onClick = { SleepTimer.cancel() }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Cancel timer")
+                }
+            } else {
+                N2K02DashboardStatusChip("No active sleep timer", N2K02DashboardTone.NEUTRAL)
+            }
+            Text("When time expires, AAYouTube quits and stops video, music and its background services. Changing the duration and starting again replaces the countdown.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }

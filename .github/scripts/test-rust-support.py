@@ -3,10 +3,10 @@ import struct
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from zipfile import ZipFile
+from zipfile import ZipFile, ZIP_DEFLATED
 from profile_rust_memory import parse_native_maps, rust_zip_span
 from verify_profile_controls import verify
-from verify_timed_text_apk import load_alignments
+from verify_timed_text_apk import load_alignments, inspect, ABIS
 from measure_rust_baseline import parse_cpu_stat
 
 class RustSupportTest(unittest.TestCase):
@@ -24,6 +24,36 @@ class RustSupportTest(unittest.TestCase):
                 struct.pack_into("<Q", elf, 64+48, 16384)
             struct.pack_into("<I", elf, 64, 1)
             self.assertEqual([16384], load_alignments(elf))
+    def test_complete_shared_updater_and_arne_abi_sets(self):
+        def elf(abi):
+            bits, machine = {"arm64-v8a":(2,183),"armeabi-v7a":(1,40),"x86_64":(2,62),"x86":(1,3)}[abi]
+            data = bytearray(160)
+            data[:6] = b"\x7fELF" + bytes((bits,1))
+            struct.pack_into("<H", data, 18, machine)
+            if bits == 1:
+                struct.pack_into("<I", data, 28, 64)
+                struct.pack_into("<HH", data, 42, 32, 1)
+                struct.pack_into("<I", data, 64+28, 16384)
+            else:
+                struct.pack_into("<Q", data, 32, 64)
+                struct.pack_into("<HH", data, 54, 56, 1)
+                struct.pack_into("<Q", data, 64+48, 16384)
+            struct.pack_into("<I", data, 64, 1)
+            return data
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "app.apk"
+            def fixture(missing=False):
+                with ZipFile(path, "w", compression=ZIP_DEFLATED) as z:
+                    for lib in ("libaay_timed_text.so", "libn2k02_network_jni.so", "libn2k02_updater_metadata.so"):
+                        for abi in ABIS:
+                            if missing and lib == "libn2k02_updater_metadata.so" and abi == "x86":
+                                continue
+                            z.writestr(f"lib/{abi}/{lib}", elf(abi))
+            fixture()
+            self.assertEqual(12, len(inspect(path)))
+            fixture(missing=True)
+            with self.assertRaisesRegex(ValueError, "wrong native ABI entries libn2k02_updater_metadata.so"):
+                inspect(path)
     def test_generated_jni_uses_variant_api(self):
         build = (Path(__file__).resolve().parents[2] / "app/build.gradle.kts").read_text()
         self.assertIn("addGeneratedSourceDirectory(task, BuildRustTimedTextTask::jniOutput)", build)

@@ -13,7 +13,7 @@ import re
 import struct
 import xml.etree.ElementTree as ET
 
-from emulator import (OUT, CheckFailed, alive, back, become_root, focused, install, launch, nodes, ok, run, screenshot, see, shell, tap,
+from emulator import (OUT, CheckFailed, adb, alive, back, become_root, focused, install, launch, nodes, ok, run, screenshot, see, shell, tap,
                       texts, wait_for)
 
 from profile_rust_memory import snapshot_after_about
@@ -60,19 +60,41 @@ def status_bar_contrast(raw, dark):
 
 def check_status_bar_contrast(dark):
     wait_for("light clock glyphs in dark mode" if dark else "dark clock glyphs in light mode",
-             lambda: status_bar_contrast(adb("exec-out", "screencap", binary=True), dark), 15)
+             lambda: status_bar_contrast(adb("exec-out", "screencap", binary=True, timeout=15), dark), 15)
 
+
+
+def title_matches(text, title):
+    return text == title or any(text.startswith(title + sep) for sep in (",", "\n", "; "))
 
 
 def find_setting(label):
-    """Real scrollable native menu, including a compact and large-font layout."""
+    """Real scrollable native menu, including merged grouped row accessibility."""
     for direction in ((700,1700), (1700,700)):
         for _ in range(7):
-            if label in texts():
+            if any(title_matches(text, label) for text in texts()):
                 return
             shell(f"input swipe 540 {direction[0]} 540 {direction[1]} 300")
             time.sleep(.7)
     raise CheckFailed(f"menu never shows {label!r}")
+
+
+def tap_setting(label):
+    find_setting(label)
+    matches = [n for n in nodes() if title_matches(n[0], label)]
+    # Select exact title if present, otherwise its uniquely labelled merged action.
+    exact = [n for n in matches if n[0] == label]
+    choices = exact or matches
+    if not choices:
+        raise CheckFailed("No actionable setting " + label)
+    _, x, y = choices[0]
+    shell(f"input tap {x} {y}")
+    time.sleep(1.2)
+
+
+def menu_visible():
+    visible = texts()
+    return "Settings" in visible and any(section in visible for section in ("Playback", "Tools", "App"))
 
 
 def dashboard_toggle():
@@ -81,8 +103,13 @@ def dashboard_toggle():
     def node():
         nodes()  # refresh the live hierarchy
         root = ET.fromstring(shell("cat /sdcard/ui.xml"))
-        value = next((x for x in root.iter("node") if x.get("checkable") == "true"
-                      and x.get("content-desc") == "Smart Song Mode"), None)
+        choices = [x for x in root.iter("node") if x.get("checkable") == "true" and x.get("clickable") == "true"
+                   and x.get("enabled") == "true" and any(
+                   title_matches(child.get(key, ""), "Smart Song Mode")
+                   for child in x.iter("node") for key in ("text", "content-desc"))]
+        if len(choices) > 1:
+            raise CheckFailed("Duplicate grouped Smart Song switch")
+        value = choices[0] if choices else None
         if value is None: return None
         bounds = [int(x) for x in re.findall(r"-?\d+", value.get("bounds", ""))]
         return (bounds, value.get("checked") == "true") if len(bounds) == 4 else None
@@ -110,7 +137,7 @@ def settings():
         # Tap at once, before they hide again.
         shell(f"input tap {button[0][1]} {button[0][2]}")
         time.sleep(1.5)
-        return any("Make watching your own" in t for t in texts())
+        return menu_visible()
     wait_for("the controls appear on touch and lead to Settings", shown, 60)
 
 
@@ -132,17 +159,42 @@ def starts():
 def pages():
     """every settings page opens, and Back returns to Settings"""
     settings()
+    see("Playback")
+    see("Tools")
     screenshot("3-settings")
     if any("native audio" in t.lower() for t in texts()):
         raise CheckFailed("the native audio page was removed, but Settings still lists it")
     for number, (row, inside) in enumerate((("Sleep timer", None),
                                             ("Android Auto installation", None), ("Lyrics", "Enable lyrics"),
                                             ("About", "Under the hood"), ("About & updates", None))):
-        find_setting(row)
-        tap(row)
+        tap_setting(row)
         time.sleep(2)
         if inside:
             see(inside)
+        if row == "Sleep timer":
+            def amount():
+                nodes()
+                root = ET.fromstring(shell("cat /sdcard/ui.xml"))
+                return next((int(n.get("text")) for n in root.iter("node")
+                             if n.get("class") == "android.widget.EditText" and n.get("text", "").isdigit()), None)
+            initial = wait_for("timer duration field", amount, 20)
+            if initial < 24:
+                tap("Increase duration")
+                wait_for("timer adjustment", lambda: amount() == initial + 1, 15)
+                tap("Decrease duration")
+            else:
+                tap("Decrease duration")
+                wait_for("timer adjustment", lambda: amount() == initial - 1, 15)
+                tap("Increase duration")
+            wait_for("original timer duration restored", lambda: amount() == initial, 15)
+            see("Duration")
+        if row == "About & updates":
+            find("Experimental updates")
+            logs = shell("logcat -d -s N2K02Updater:I", check=False)
+            native = "Rust metadata object scan active" in logs or "Rust metadata array scan active" in logs
+            with open(os.path.join(OUT, "updater-native-metadata.json"), "w") as output:
+                json.dump({"actual_native_metadata_scan": native}, output)
+            print("Actual public updater native metadata scan: " + str(native), flush=True)
         if row == "About":
             # Actual release APK, actual JNI symbol + synthetic native parse.
             # About is deliberately the first load point for this diagnostic.
@@ -151,28 +203,26 @@ def pages():
             snapshot_after_about(sys.argv[1], "candidate-after-about")
         screenshot(f"4-{number}-{row.lower().replace(' ', '-')}")
         back()
-        see("Make watching your own")
+        wait_for("Back returns to grouped Settings", menu_visible, 20)
 
 
 def control_fallback():
     """Same-source Rust-omitted throwaway APK retains actual Kotlin fallback."""
     settings()
-    find_setting("About")
-    tap("About")
+    tap_setting("About")
     see("Under the hood")
     find("Kotlin fallback")
     ok("Rust-omitted control APK uses Kotlin fallback")
     snapshot_after_about(sys.argv[1], "native-omitted-after-about")
     back()
-    see("Make watching your own")
+    wait_for("Back returns to grouped Settings", menu_visible, 20)
     back()
 
 
 def quality():
     """the video quality can be chosen for Wi-Fi and for mobile data"""
     become_root()
-    find_setting("Features")
-    tap("Features")
+    tap_setting("Features")
     dashboard_toggle()
     find("Video quality on mobile data")
     swipe()
@@ -211,14 +261,13 @@ def large_text():
     try:
         shell("settings put system font_scale 1.3; cmd uimode night yes")
         time.sleep(3)
-        if not any("Make watching your own" in text for text in texts()):
+        if not menu_visible():
             settings()
-        see("Make watching your own")
-        see("Features")
+        wait_for("Back returns to grouped Settings", menu_visible, 20)
+        find_setting("Features")
         screenshot("9-dark-large-settings")
         check_status_bar_contrast(True)
-        find_setting("About")
-        tap("About")
+        tap_setting("About")
         see("Under the hood")
         screenshot("10-dark-large-about")
         back()

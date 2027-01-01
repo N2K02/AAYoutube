@@ -1,5 +1,6 @@
 import java.net.URL
 import java.security.MessageDigest
+import java.util.zip.ZipFile
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.LocalState
@@ -146,11 +147,11 @@ dependencies {
 
 // Shared theme and updater are real pinned runtime dependencies.
 // Exact public experimental dashboard artifact independently verified before adoption.
-val themeVersion = "0.1.0-exp-05d6fd1ad0ba"
-val themeChecksum = "f49514f8d1e2e0577afd8ff29dd0026645ccf683a47d8cf51ed0befb343c660a"
+val themeVersion = "0.1.0-exp-3139415ce1d1"
+val themeChecksum = "426a6b5dd71dda1f6a7221676200f83f42cdf63e02c12fad1928fc01744403e5"
 dependencies {
     implementation("dev.n2k02:theme:$themeVersion") { version { strictly(themeVersion) } }
-    implementation("dev.n2k02:updater:0.1.0-exp-a75ac468a5bf")
+    implementation("dev.n2k02:updater:0.1.0-exp-c34ddeea1260") { version { strictly("0.1.0-exp-c34ddeea1260") } }
     implementation("dev.n2k02:networkcore:0.1.0-exp-0da0bf8b156e")
 }
 
@@ -173,7 +174,7 @@ val verifySharedUpdaterVersion = tasks.register("verifySharedUpdaterVersion") {
             val version = dependency.version ?: error("dev.n2k02:updater must have a pinned version >= 0.1.19")
             // Only the independently verified immutable experimental artifact is exempt;
             // verifyUpdaterArtifact still checks its SHA and all resolved classpaths.
-            if (version == "0.1.0-exp-a75ac468a5bf") return@forEach
+            if (version == "0.1.0-exp-c34ddeea1260") return@forEach
             check(Regex("""\d+(?:\.\d+){2,}""").matches(version)) { "Updater must be a pinned numeric release or the exact verified experiment." }
             val segments = version.split('.').map { it.toIntOrNull() }
             check(segments.size >= 3 && segments.all { it != null }) {
@@ -200,7 +201,7 @@ val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3Run
     description = "Verify resolved Material 3 ABI and published shared-library pins in debug and release"
     doLast {
         val expected = requireNotNull(v["material3"])
-        val shared = mapOf("theme" to themeVersion, "updater" to "0.1.0-exp-a75ac468a5bf")
+        val shared = mapOf("theme" to themeVersion, "updater" to "0.1.0-exp-c34ddeea1260")
         listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath")
             .forEach { name ->
                 val resolved = configurations.getByName(name).incoming.resolutionResult.allComponents
@@ -292,8 +293,8 @@ val verifyNetworkCoreArtifact = tasks.register("verifyNetworkCoreArtifact") {
 tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach { dependsOn(verifyNetworkCoreArtifact) }
 
 // Verified exact immutable Maven artifact; no dynamic or general experimental version exception.
-val verifiedUpdaterVersion = "0.1.0-exp-a75ac468a5bf"
-val verifiedUpdaterChecksum = "f3377ae899420df89815a68bd5febd8afcdb9c44ee3825d44e728d3f9254cbb1"
+val verifiedUpdaterVersion = "0.1.0-exp-c34ddeea1260"
+val verifiedUpdaterChecksum = "54e84552dbb1dc94c08c0e51deb7ce790ce5b721b00e136792d73d21cf82ba94"
 val verifyUpdaterArtifact = tasks.register("verifyUpdaterArtifact") {
     group = "verification"
     doLast {
@@ -306,6 +307,12 @@ val verifyUpdaterArtifact = tasks.register("verifyUpdaterArtifact") {
         }
         val sha = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
         check(sha == verifiedUpdaterChecksum) { "Updater AAR checksum mismatch" }
+        ZipFile(original).use { aar ->
+            for (abi in listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")) {
+                val entry = aar.getEntry("jni/$abi/libn2k02_updater_metadata.so")
+                check(entry != null && entry.size > 0) { "Updater AAR missing $abi native metadata" }
+            }
+        }
         for (name in listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath")) {
             val result = configurations.getByName(name).incoming.resolutionResult
             val components = result.allComponents.mapNotNull { it.moduleVersion }

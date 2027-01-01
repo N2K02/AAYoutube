@@ -86,7 +86,10 @@ import dev.n2k02.theme.N2K02DashboardAction
 import dev.n2k02.theme.N2K02DashboardSectionHeader
 import dev.n2k02.theme.N2K02DashboardTone
 import dev.n2k02.theme.N2K02DashboardStatusChip
-import dev.n2k02.theme.N2K02DashboardToggle
+import dev.n2k02.theme.N2K02SettingsGroup
+import dev.n2k02.theme.N2K02SettingsRow
+import dev.n2k02.theme.N2K02SettingsToggleRow
+import dev.n2k02.theme.N2K02SettingsDivider
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.foundation.layout.heightIn
@@ -1075,43 +1078,41 @@ private fun AAYoutubeSettingsMenu(
         Column(
             Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
                 .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(
-                "Make watching your own",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 16.dp, top = 6.dp, bottom = 12.dp),
-            )
             if (webView.needsAction) WebViewHealthCard(webView)
-            listOf(Tab.Features, Tab.SleepTimer, Tab.InstallationHelp, Tab.Lyrics, Tab.Info, Tab.Update).forEach { destination ->
-                if (destination == Tab.Update) HorizontalDivider()
-                val title = if (destination == Tab.Update) "About & updates" else destination.label
-                val detail = when (destination) {
-                    Tab.Features -> "Playback, video and display preferences"
-                    Tab.InstallationHelp -> "Video not showing? Installation methods and updates"
-                    Tab.SleepTimer -> "Pause playback after a set number of minutes or hours"
-                    Tab.Lyrics -> "Lyrics provider and overlay preferences"
-                    Tab.Info -> "App information"
-                    Tab.Update -> "Version, experimental releases and update checks"
-                    else -> ""
-                }
-                val needsUpdate = destination == Tab.Info && webView.needsAction
-                val updateBadge: (@Composable () -> Unit)? =
-                    if (destination == Tab.Update && updateStatus != null) {
-                        { dev.n2k02.updater.N2K02UpdateBadge(updateStatus) }
-                    } else null
-                N2K02DashboardPanel(
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(24.dp)).clickable { onSelect(destination) },
-                    compact = true,
-                ) {
-                    N2K02DashboardSectionHeader(
-                        title = title, icon = destination.icon,
-                        tone = if (needsUpdate) N2K02DashboardTone.WARN else N2K02DashboardTone.INFO,
-                        subtitle = detail, status = if (needsUpdate) "WebView needs an update" else null,
-                        compact = true, trailingAction = updateBadge,
-                    )
+            val groups = listOf(
+                "Playback" to listOf(Tab.Features, Tab.SleepTimer),
+                "Tools" to listOf(Tab.InstallationHelp, Tab.Lyrics),
+                "App" to listOf(Tab.Info, Tab.Update),
+            )
+            groups.forEach { (section, destinations) ->
+                N2K02SettingsGroup(section) {
+                    destinations.forEachIndexed { index, destination ->
+                        if (index > 0) N2K02SettingsDivider()
+                        val title = if (destination == Tab.Update) "About & updates" else destination.label
+                        val detail = when (destination) {
+                            Tab.Features -> "Playback, video and display preferences"
+                            Tab.InstallationHelp -> "Video not showing? Installation methods and updates"
+                            Tab.SleepTimer -> "Pause playback after a set number of minutes or hours"
+                            Tab.Lyrics -> "Lyrics provider and overlay preferences"
+                            Tab.Info -> "App information"
+                            Tab.Update -> "Version, experimental releases and update checks"
+                            else -> ""
+                        }
+                        val needsUpdate = destination == Tab.Info && webView.needsAction
+                        val badge: (@Composable () -> Unit)? = when {
+                            destination == Tab.Update && updateStatus != null -> {
+                                { dev.n2k02.updater.N2K02UpdateBadge(updateStatus) }
+                            }
+                            needsUpdate -> {
+                                { N2K02DashboardStatusChip("WebView needs an update", N2K02DashboardTone.WARN, compact = true) }
+                            }
+                            else -> null
+                        }
+                        N2K02SettingsRow(title = title, icon = destination.icon, subtitle = detail,
+                            trailing = badge, onClick = { onSelect(destination) })
+                    }
                 }
             }
         }
@@ -1128,15 +1129,8 @@ fun FeaturesPage() {
 
     @Composable
     fun Toggle(title: String, text: String, value: Boolean, enabled: Boolean = true, change: (FeatureFlags, Boolean) -> FeatureFlags) {
-        ListItem(
-            headlineContent = { Text(title) },
-            supportingContent = { Text(text) },
-            trailingContent = {
-                N2K02DashboardToggle(checked = value, enabled = enabled, accessibilityLabel = title,
-                    onCheckedChange = { on -> Features.update { change(it, on) } })
-            },
-            colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        )
+        N2K02SettingsToggleRow(title = title, subtitle = text, checked = value, enabled = enabled,
+            onCheckedChange = { on -> Features.update { change(it, on) } })
     }
 
     @Composable
@@ -1163,48 +1157,48 @@ fun FeaturesPage() {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        OutlinedCard(
-            shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        ) {
+        N2K02SettingsGroup("Playback & video") {
             Toggle("Block ads", "Strips ads from video data and skips what remains.", f.blockAds) { s, v -> s.copy(blockAds = v) }
+            N2K02SettingsDivider()
             Toggle("Hide Shorts", "Removes Shorts shelves; Shorts links open as normal videos.", f.hideShorts) { s, v -> s.copy(hideShorts = v) }
+            N2K02SettingsDivider()
             Toggle("Hide promos", "Removes banners that ask you to install or upgrade.", f.hidePromos) { s, v -> s.copy(hidePromos = v) }
+            N2K02SettingsDivider()
             Toggle("Background play", "The sound goes on when you leave the app or turn the screen off. The unseen video is not decoded, which saves battery, and the picture is back when you return.", f.backgroundPlay) { s, v -> s.copy(backgroundPlay = v) }
+            N2K02SettingsDivider()
             Toggle("Smart Song Mode", "When you leave the app, turn the screen off or use music mode in the car, the same video goes on with its smallest picture (144p) and the same sound, without a gap. It uses much less data, sooner for music, and the full picture is back when you look.", f.smartSongMode, enabled = f.backgroundPlay) { s, v -> s.copy(smartSongMode = v) }
+            N2K02SettingsDivider()
             Choice("Video quality", "Used for every video. A quality picked in YouTube's menu is saved here.",
                 VideoQualityPolicy.choices, f.preferredQuality, VideoQualityPolicy::label) { v ->
                 Features.update { it.copy(preferredQuality = v) }
             }
+            N2K02SettingsDivider()
             Choice("Video quality on mobile data", "Switches by itself when you leave Wi-Fi. A quality picked while on mobile data is saved here.",
                 listOf("") + VideoQualityPolicy.choices, f.mobileQuality, VideoQualityPolicy::label) { v ->
                 Features.update { it.copy(mobileQuality = v) }
             }
+            N2K02SettingsDivider()
             Toggle("Picture in picture", "Shrink to a floating player when you leave the app. Not while Android Auto plays.", f.autoPip) { s, v -> s.copy(autoPip = v) }
+            N2K02SettingsDivider()
             Toggle("Keep watching", "Attempts to dismiss YouTube's inactivity prompts.", f.autoContinue) { s, v -> s.copy(autoContinue = v) }
         }
-        OutlinedCard(
-            shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        ) {
+        N2K02SettingsGroup("Page options") {
             Toggle("SponsorBlock", "Skips sponsors, self-promotion and interaction reminders.", f.sponsorBlock) { s, v -> s.copy(sponsorBlock = v) }
+            N2K02SettingsDivider()
             Toggle("Also skip intros and outros", "Adds introductions and end segments to SponsorBlock.", f.sponsorExtra, enabled = f.sponsorBlock) { s, v -> s.copy(sponsorExtra = v) }
+            N2K02SettingsDivider()
             Toggle("Return YouTube Dislike", "Shows the dislike count again.", f.returnDislike) { s, v -> s.copy(returnDislike = v) }
+            N2K02SettingsDivider()
             Toggle("Desktop site", "Use desktop YouTube. Switching returns to Home and interrupts the current video.", f.desktopSite) { s, v -> s.copy(desktopSite = v) }
         }
-        Text("Player", style = MaterialTheme.typography.titleMedium)
-        OutlinedCard(
-            shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        ) {
+        N2K02SettingsGroup("Player") {
             Choice("Playback speed", "Every video starts at this speed.",
                 PlayerPrefsPolicy.speeds, f.playbackSpeed, PlayerPrefsPolicy::speedLabel) { v ->
                 Features.update { it.copy(playbackSpeed = v) }
             }
+            N2K02SettingsDivider()
             Toggle("Remember speed", "A speed picked in YouTube's menu is used again next time.", f.rememberSpeed) { s, v -> s.copy(rememberSpeed = v) }
+            N2K02SettingsDivider()
             Toggle("Learn the speed per channel",
                 "A speed picked while watching is used for that channel only" +
                     (if (learned.size > 0) ". Learned for ${learned.size} channel${if (learned.size == 1) "" else "s"}." else "."),
@@ -1212,26 +1206,28 @@ fun FeaturesPage() {
             if (learned.size > 0) TextButton(onClick = { PlaybackHabits.forget() }, Modifier.padding(horizontal = 8.dp)) {
                 Text("Forget learned speeds")
             }
+            N2K02SettingsDivider()
             Choice("Double-tap seek", "How far a double tap on the video jumps. 10s is YouTube's own gesture.",
                 PlayerPrefsPolicy.seekSeconds, f.seekSeconds, { "${it}s" }) { v ->
                 Features.update { it.copy(seekSeconds = v) }
             }
+            N2K02SettingsDivider()
             Choice("Captions", "Default leaves YouTube's own choice alone.",
                 PlayerPrefsPolicy.captions, f.captions, { o -> o.replaceFirstChar { c -> c.uppercase() } }) { v ->
                 Features.update { it.copy(captions = v) }
             }
+            N2K02SettingsDivider()
             Toggle("Loop video", "Repeats the current video instead of playing the next one.", f.loopVideo) { s, v -> s.copy(loopVideo = v) }
+            N2K02SettingsDivider()
             Toggle("Skip buttons seek 10 seconds", "Next and Previous on Android Auto's player, the notification and headsets jump 10 seconds inside the video instead of changing video.", f.skipSeeks) { s, v -> s.copy(skipSeeks = v) }
+            N2K02SettingsDivider()
             Toggle("Hide comments", "Removes the comments section from video pages.", f.hideComments) { s, v -> s.copy(hideComments = v) }
+            N2K02SettingsDivider()
             Toggle("Hide end-screen cards", "Removes suggested-video cards over the end of a video.", f.hideEndCards) { s, v -> s.copy(hideEndCards = v) }
         }
-        Text("Display", style = MaterialTheme.typography.titleMedium)
-        OutlinedCard(
-            shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        ) {
+        N2K02SettingsGroup("Display") {
             Toggle("Resume where you left off", "Reopens your last page when starting the app; playback does not automatically resume.", f.resumeLast) { s, v -> s.copy(resumeLast = v) }
+            N2K02SettingsDivider()
             Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp, top = 8.dp)) {
                 Text("Video controls auto-hide", style = MaterialTheme.typography.labelLarge)
                 Text(
@@ -1258,6 +1254,7 @@ fun FeaturesPage() {
                     }
                 }
             }
+            N2K02SettingsDivider()
             Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp, top = 4.dp)) {
                 val sideEnabled = ControlsSidePolicy.sideSettingEnabled(
                     LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -1282,6 +1279,7 @@ fun FeaturesPage() {
                     }
                 }
             }
+            N2K02SettingsDivider()
             Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp, top = 4.dp)) {
                 Text("Text size", style = MaterialTheme.typography.labelLarge)
                 Text(
@@ -1291,35 +1289,30 @@ fun FeaturesPage() {
                 )
                 Spacer(Modifier.height(8.dp))
                 val zooms = listOf(80, 90, 100, 115, 130)
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    zooms.forEachIndexed { i, z ->
-                        SegmentedButton(
-                            selected = f.pageZoom == z,
-                            onClick = { Features.update { it.copy(pageZoom = z) } },
-                            shape = SegmentedButtonDefaults.itemShape(index = i, count = zooms.size),
-                        ) { Text("$z%") }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    zooms.forEach { z ->
+                        if (f.pageZoom == z) Button(onClick = { Features.update { it.copy(pageZoom = z) } }) { Text("$z%") }
+                        else OutlinedButton(onClick = { Features.update { it.copy(pageZoom = z) } }) { Text("$z%") }
                     }
                 }
             }
         }
-        Text("Android Auto", style = MaterialTheme.typography.titleMedium)
-        OutlinedCard(
-            shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        ) {
+        N2K02SettingsGroup("Android Auto") {
             Toggle("Map over the car's video", "Shows the Google Maps or Waze that is already running on this phone, in a card on the car's screen while a video plays. You can move it, resize it and close it there.", f.mapCard) { s, v -> s.copy(mapCard = v) }
-            if (f.mapCard) MapCardSetup()
+            if (f.mapCard) { N2K02SettingsDivider(); MapCardSetup() }
         }
+        N2K02SettingsGroup("Maintenance") {
         // Account action is shown only after YouTube's own configuration confirms login.
         // Wrap the controls on narrow screens rather than clipping a third button.
-        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+        FlowRow(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             AppButton("Reload", Icons.Filled.Refresh) { WebHost.reload() }
             AppButton("Clear cache", Icons.Filled.DeleteSweep) { WebHost.clearCache() }
             if (account == YouTubeAccountState.SIGNED_IN) {
                 AppButton("Sign out", Icons.AutoMirrored.Filled.Logout) { WebHost.clearSession() }
             }
+        }
         }
         Text(
             "Ad blocking, dislikes and background play rely on how YouTube's website works today, and may need an update when it changes.",
@@ -1352,7 +1345,7 @@ private fun MapCardSetup() {
                 if (map.sharing) RunningMap.stop("Settings", byUser = true) else context.startActivity(MapShare.askIntent(context))
             }) { Text(if (map.sharing) "Stop" else "Share") }
         },
-        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
     )
 }
 

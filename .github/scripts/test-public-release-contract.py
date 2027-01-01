@@ -5,8 +5,8 @@ import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-VERIFIED_EXP = "0.1.0-exp-a75ac468a5bf"
-VERIFIED_SHA = "f3377ae899420df89815a68bd5febd8afcdb9c44ee3825d44e728d3f9254cbb1"
+VERIFIED_EXP = "0.1.0-exp-c34ddeea1260"
+VERIFIED_SHA = "54e84552dbb1dc94c08c0e51deb7ce790ce5b721b00e136792d73d21cf82ba94"
 CORE_PIN = "0.1.0-exp-0da0bf8b156e"
 CORE_SHA = "274d5549e4918b3be87618b368bcd51a68c9b189e5e4a87ead7b5eaf1c52bcb7"
 
@@ -24,8 +24,8 @@ class PublicReleaseContract(unittest.TestCase):
         self.assertTrue(allowed_updater(VERIFIED_EXP, (0, 1, 54)))
         self.assertTrue(allowed_updater("0.1.54", (0, 1, 54)))
         self.assertTrue(allowed_updater("0.2.0", (0, 1, 54)))
-        for bad in ("0.1.53", "0.1.0", "0.1.0-exp-15094e780544", "0.1.0-exp-a75ac468a5be",
-                    "0.1.0-exp-a75ac468a5bf-SNAPSHOT", "0.1.+", "latest.release", ""):
+        for bad in ("0.1.53", "0.1.0", "0.1.0-exp-15094e780544", "0.1.0-exp-a75ac468a5be", "0.1.0-exp-a75ac468a5bf",
+                    "0.1.0-exp-c34ddeea1260-SNAPSHOT", "0.1.+", "latest.release", ""):
             self.assertFalse(allowed_updater(bad, (0, 1, 54)), bad)
 
     def test_token_free_source(self):
@@ -42,6 +42,10 @@ class PublicReleaseContract(unittest.TestCase):
         self.assertTrue(all(allowed_updater(v, (0, 1, 34)) for v in versions))
         if VERIFIED_EXP in versions:
             self.assertIn(VERIFIED_SHA, build)
+            self.assertIn('jni/$abi/libn2k02_updater_metadata.so', build)
+            self.assertIn('0.1.0-exp-3139415ce1d1', build)
+            self.assertIn('426a6b5dd71dda1f6a7221676200f83f42cdf63e02c12fad1928fc01744403e5', build)
+            self.assertIn('dependsOn(verifyDashboardThemeArtifact)', build)
             self.assertIn(CORE_PIN, build)
             self.assertIn(CORE_SHA, build)
             self.assertIn('dependsOn(verifyUpdaterArtifact, verifyNetworkCoreArtifact)', build)
