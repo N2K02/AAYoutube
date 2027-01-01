@@ -37,3 +37,6 @@ Restores original preference keys for speed, loop, quality, fit, captions, text 
 
 ## Feature parity batch: fullscreen and settings organization
 Gecko fullscreen delegate now drives immersive phone UI and Back exits fullscreen first. Settings use separate feature/library/timer/Android Auto/info/logs/update subpages with the shared theme and consistent header. Desktop user agent plus viewport and metered-network quality choices reuse old preferences. Seek-mode media notification controls are exposed when seek is supported. These ports need CI and device testing; the old draggable floating rail, full car presentation and exact layout still require parity work.
+
+## Lyrics parity batch
+Original seven provider implementations, ordering/enabled preferences, LRCLIB lookup and Rust-first timed-text parser are restored. The Gecko overlay displays timed/plain lyrics and retains sync offset. A bounded direct visible-page clock drives synchronization without a second player. Network lookup is scoped to a current video and visible overlay; no hidden UI loop. The original draggable overlay geometry and exact clock/timing behavior still need device validation.

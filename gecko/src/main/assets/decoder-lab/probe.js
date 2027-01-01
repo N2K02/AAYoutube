@@ -10,12 +10,21 @@
     const playing = !!(valid && v && !v.paused && !v.ended && v.readyState >= 2 && !document.querySelector(".ad-showing"));
     if (playing) playedId=valid;
     const position = v && Number.isFinite(v.currentTime) ? Math.floor(v.currentTime) : -1;
-    browser.runtime.sendNativeMessage("decoderLab",{kind:"playerState",id:valid,playing,played:!!valid&&playedId===valid&&!document.querySelector(".ad-showing"),position,title:document.title.slice(0,200)}).catch(()=>{});
+    browser.runtime.sendNativeMessage("decoderLab",{kind:"playerState",id:valid,playing,played:!!valid&&playedId===valid&&!document.querySelector(".ad-showing"),position,title:document.title.slice(0,200),artist:String(navigator.mediaSession?.metadata?.artist||"").slice(0,200),durationMs:v&&Number.isFinite(v.duration)?Math.floor(v.duration*1000):-1,live:!!v&&v.duration===Infinity,ad:!!document.querySelector(".ad-showing")}).catch(()=>{});
   }
   window.addEventListener("play",reportPlayer,true);
   window.addEventListener("pause",reportPlayer,true);
   window.addEventListener("seeked",reportPlayer,true);
   setInterval(reportPlayer,5000);
+  function reportClock(){
+    if(document.hidden||!playedId)return;
+    const v=document.querySelector("video");
+    if(!v||document.querySelector(".ad-showing"))return;
+    const u=new URL(location.href);
+    if(u.pathname!=="/watch"||u.searchParams.get("v")!==playedId)return;
+    browser.runtime.sendNativeMessage("decoderLab",{kind:"lyricClock",id:playedId,positionMs:Math.floor(v.currentTime*1000),rate:v.playbackRate,moving:!v.paused&&!v.ended&&!v.seeking&&v.readyState>=3}).catch(()=>{});
+  }
+  setInterval(reportClock,1000);
   function sample() {
     const v = document.querySelector("video");
     if (!v || v.paused || v.ended || v.seeking || v.readyState < 3 || v.muted || v.volume === 0) { previous = null; return; }

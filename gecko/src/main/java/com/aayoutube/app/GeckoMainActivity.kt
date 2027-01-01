@@ -88,7 +88,7 @@ class GeckoMainActivity : ComponentActivity() {
                     if(settings && !pip) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                         when(subpage){
                         "" -> {
-                            for((section,pages) in listOf("Playback" to listOf("Features","Library","Sleep timer"),"Tools" to listOf("Android Auto","Logs"),"App" to listOf("Info","About & updates"))){
+                            for((section,pages) in listOf("Playback" to listOf("Features","Library","Sleep timer"),"Tools" to listOf("Android Auto","Lyrics","Logs"),"App" to listOf("Info","About & updates"))){
                                 dev.n2k02.theme.N2K02SettingsGroup(section){pages.forEachIndexed{index,page->
                                     if(index>0)dev.n2k02.theme.N2K02SettingsDivider()
                                     TextButton(onClick={subpage=page},modifier=Modifier.fillMaxWidth()){Text(page)}
@@ -111,6 +111,7 @@ class GeckoMainActivity : ComponentActivity() {
                         }
                         "Library" -> GeckoLibraryPanel { id,seconds -> changeSettings(false);GeckoHost.openSaved(id,seconds) }
                         "Sleep timer" -> GeckoSleepPanel()
+                        "Lyrics" -> GeckoLyricsPanel()
                         "About & updates" -> GeckoUpdaterPanel()
                         "Android Auto" -> Text("Media controls and saved-video folders are available for a connected Android Auto host. Parked video projection has not been restored yet.")
                         "Info" -> {Text(GeckoHost.status);Text("ARM64 · Embedded Gecko · No WebView fallback");Text("Thermal policy level: ${GeckoHost.thermalLevel}");Text("Decoder evidence: ${GeckoHost.evidence}")}
@@ -119,9 +120,13 @@ class GeckoMainActivity : ComponentActivity() {
                     } else {
                         if(!pip&&!immersive && GeckoHost.videoId.isNotEmpty()) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){
                             TextButton(onClick={if(GeckoHost.playing)GeckoHost.pause() else GeckoHost.play()}){Text(if(GeckoHost.playing)"Pause" else "Play")}
+                            if(LyricsPrefs.enabled)TextButton(onClick={LyricsPrefs.set(this@GeckoMainActivity,"show",!LyricsPrefs.shown)}){Text("Lyrics")}
                             TextButton(onClick={GeckoHost.favourite()}){Text(if(GeckoLibrary.favourites.any{it.id==GeckoHost.videoId})"Remove favourite" else "Favourite")}
                         }
-                        AndroidView(factory={browser},modifier=Modifier.weight(1f).fillMaxWidth())
+                        Box(Modifier.weight(1f).fillMaxWidth()){
+                            AndroidView(factory={browser},modifier=Modifier.fillMaxSize())
+                            if(started&&!pip)GeckoLyricsOverlay(Modifier.align(Alignment.BottomCenter))
+                        }
                     }
                 }
             }

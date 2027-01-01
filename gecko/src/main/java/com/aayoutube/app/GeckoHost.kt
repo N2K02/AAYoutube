@@ -26,6 +26,10 @@ internal object GeckoHost {
     val hasMedia get() = media != null
     var fullscreen by mutableStateOf(false)
         private set
+    var lyricTrack by mutableStateOf<GeckoLyricTrack?>(null)
+        private set
+    var lyricClock=GeckoLyricClock()
+        private set
     var videoId by mutableStateOf("")
         private set
     private var lastPageVideoId=""
@@ -119,6 +123,7 @@ internal object GeckoHost {
         context=ctx.applicationContext
         GeckoLibrary.init(context)
         GeckoPreferences.init(context)
+        LyricsPrefs.init(context)
         status="Starting Gecko"
         val prefs=context.getSharedPreferences("gecko_settings",Context.MODE_PRIVATE)
         backgroundAudio=prefs.getBoolean("background_audio",context.getSharedPreferences("aay_features",Context.MODE_PRIVATE).getBoolean("backgroundPlay",true));recoveryEnabled=prefs.getBoolean("recovery_enabled",true)
@@ -174,10 +179,22 @@ internal object GeckoHost {
                     override fun onMessage(nativeApp: String,message: Any,sender: WebExtension.MessageSender): GeckoResult<Any>? {
                         if(generation!=mine || sender.session!==s || nativeApp!="decoderLab") return null
                         val d=message as? JSONObject ?: return null
+                        if(d.optString("kind")=="lyricClock"){
+                            val id=d.optString("id");val pos=d.optLong("positionMs",-1);val rate=d.optDouble("rate")
+                            if(id==videoId&&id.isNotEmpty()&&pos in 0L..604800000L&&rate.isFinite()&&rate in 0.25..4.0){lyricClock=GeckoLyricClock(id,pos,d.optBoolean("moving"),rate.toFloat(),SystemClock.elapsedRealtime())}
+                            return null
+                        }
                         if(d.optString("kind")=="preferences") return GeckoResult.fromValue(GeckoPreferences.json() as Any)
                         if(d.optString("kind")=="playerState"){
                             val id=d.optString("id").takeIf(GeckoLibrary::validId).orEmpty()
-                            if(id!=lastPageVideoId){lastPageVideoId=id;videoId="";resetRecovery()}
+                            if(id!=lastPageVideoId){lastPageVideoId=id;videoId="";lyricTrack=null;lyricClock=GeckoLyricClock();resetRecovery()}
+                            if(id.isNotEmpty() && d.optBoolean("played")){
+                                val duration=d.optLong("durationMs",-1)
+                                val name=d.optString("title").take(200).removeSuffix(" - YouTube")
+                                val author=d.optString("artist").take(200).ifBlank{artist}
+                                val candidate=GeckoLyricTrack(id,name,author,duration,d.optBoolean("live"),d.optBoolean("ad"))
+                                if(candidate.title.isNotBlank()&&candidate!=lyricTrack)lyricTrack=candidate
+                            }
                             val seconds=d.optLong("position",-1)
                             if(d.optBoolean("playing") && id.isNotEmpty() && seconds in 0L..604800L){
                                 videoId=id;GeckoLibrary.record(id,d.optString("title").take(200),artist,seconds)
@@ -217,7 +234,7 @@ internal object GeckoHost {
     private fun syncPriority(){
         session?.setPriorityHint(if(GeckoPolicy.highPriority(foreground,playing)) GeckoSession.PRIORITY_HIGH else GeckoSession.PRIORITY_DEFAULT)
     }
-    fun open(url: String) { if(allowed(url)) { videoId="";lastPageVideoId="";resetRecovery();pendingUri=url; if(ready) session?.loadUri(url) } }
+    fun open(url: String) { if(allowed(url)) { videoId="";lyricTrack=null;lyricClock=GeckoLyricClock();lastPageVideoId="";resetRecovery();pendingUri=url; if(ready) session?.loadUri(url) } }
     fun home()=open(HOME)
     fun back() { if(fullscreen) session?.exitFullScreen() else session?.goBack() }
     fun exitFullscreen(){if(fullscreen) session?.exitFullScreen()}
@@ -234,7 +251,7 @@ internal object GeckoHost {
     fun seek(ms: Long) { if(supports(MediaSession.Feature.SEEK_TO)) GeckoPolicy.seek(ms,durationMs)?.let { media?.seekTo(it / 1000.0,false) } }
     fun stopPlayback() { pauseRequested=true;stalls=0;media?.stop(); updatePlaying(false); GeckoPlaybackService.instance?.finishPlayback() }
     fun quit() {
-        GeckoSleep.cancel();fullscreen=false;videoId="";lastPageVideoId="";generation++; ready=false; handler.removeCallbacks(thermalSample);media?.stop(); media=null; resetMediaState(); playing=false
+        GeckoSleep.cancel();fullscreen=false;lyricTrack=null;lyricClock=GeckoLyricClock();videoId="";lastPageVideoId="";generation++; ready=false; handler.removeCallbacks(thermalSample);media?.stop(); media=null; resetMediaState(); playing=false
         screenVisible=false;browserVisible=false;foreground=false;thermalLevel=0;thermalChanged=0;thermalCalm=Long.MIN_VALUE/2
         GeckoPlaybackService.instance?.finishPlayback()
         session?.close(); session=null; status="Stopped"
