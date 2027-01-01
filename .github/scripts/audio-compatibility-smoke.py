@@ -6,12 +6,82 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = Path(os.environ.get("CHECK_OUT", "/tmp/aay-audio-compatibility"))
 OUT.mkdir(parents=True, exist_ok=True)
 ASSET = ROOT / "app/src/main/assets/aay.js"
+
+
+def await_browser(chrome, page, profile, timeout=45):
+    """Wait for the real asynchronous decoder, not a virtual-time DOM snapshot."""
+    result = []
+    payload = page.read_bytes()
+
+    class Fixture(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_GET(self):
+            if self.path != "/fixture":
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def do_POST(self):
+            if self.path != "/result":
+                self.send_error(404)
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "-1"))
+                if not 0 < length <= 65536:
+                    raise ValueError("invalid result size")
+                value = json.loads(self.rfile.read(length))
+                if not isinstance(value, dict):
+                    raise ValueError("invalid result object")
+            except (ValueError, OSError) as exc:
+                value = {"ok": False, "error": str(exc)}
+            result.append(value)
+            self.send_response(204)
+            self.end_headers()
+
+    with HTTPServer(("127.0.0.1", 0), Fixture) as server, tempfile.TemporaryFile(mode="w+b") as logs:
+        server.timeout = 0.25
+        url = f"http://127.0.0.1:{server.server_port}/fixture"
+        process = subprocess.Popen([chrome, "--headless=new", "--no-sandbox", "--disable-gpu",
+            "--disable-background-networking", "--disable-component-update", "--no-first-run",
+            "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+            f"--user-data-dir={profile}", url], stdout=subprocess.DEVNULL, stderr=logs,
+            start_new_session=True)
+        deadline = time.monotonic() + timeout
+        try:
+            while not result and time.monotonic() < deadline and process.poll() is None:
+                server.handle_request()
+        finally:
+            # Kill the private browser process group even if a child is still decoding.
+            import signal
+            try:
+                os.killpg(process.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait(timeout=5)
+        if not result:
+            logs.seek(max(0, logs.seek(0, os.SEEK_END) - 3000))
+            raise AssertionError(("decoder completion timed out or browser exited", logs.read().decode(errors="replace")))
+        if result[0].get("ok") is not True:
+            raise AssertionError(("browser audio smoke failed", result[0]))
+        return result[0]["evidence"]
 
 
 def run():
@@ -55,35 +125,27 @@ const data=""" + json.dumps(samples) + """;
   check(can===(shouldRestrict&&preferred.can==='probably'?'':original.can),'unexpected canPlayType answer: '+k);
   evidence.actual[k]={ms,can};
  }
- // Real decoder of our own short tone, via browser APIs. Require at least
- // one supported decode and verify samples are actually present/nonzero.
+ // Decode both actual local samples. This is a Chromium codec regression
+ // test, not merely a capability-query test.
  const context=new OfflineAudioContext(1,12000,48000);
  for(const [file,kind] of [['tone.m4a','aac-lc'],['tone.webm','opus']]){
-  try{
-   const bytes=Uint8Array.from(atob(data[file]),x=>x.charCodeAt(0));
-   const decoded=await context.decodeAudioData(bytes.buffer);
-   const signal=decoded.getChannelData(0);
-   check(decoded.duration>0.15&&signal.some(x=>Math.abs(x)>0.001),'empty synthetic audio '+kind);
-   evidence.decoded[kind]=decoded.duration;
-  } catch(e){
-   if(originals[kind].can==='probably')throw e;
-  }
+  const bytes=Uint8Array.from(atob(data[file]),x=>x.charCodeAt(0));
+  const decoded=await context.decodeAudioData(bytes.buffer);
+  const signal=decoded.getChannelData(0);
+  check(decoded.duration>0.15&&signal.some(x=>Math.abs(x)>0.001),'empty synthetic audio '+kind);
+  evidence.decoded[kind]=decoded.duration;
  }
- check(Object.keys(evidence.decoded).length>0,'no synthetic decoder available');
+ check(Object.keys(evidence.decoded).length===2,'AAC and Opus must both decode');
  document.getElementById('result').textContent='AUDIO-COMPATIBILITY-REAL-OK '+JSON.stringify(evidence);
-})().catch(e=>document.getElementById('result').textContent='AUDIO-COMPATIBILITY-FAIL '+e);
+ await fetch('/result',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ok:true,evidence})});
+})().catch(async e=>{
+ document.getElementById('result').textContent='AUDIO-COMPATIBILITY-FAIL '+e;
+ await fetch('/result',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ok:false,error:String(e)})});
+});
 </script>""")
-            result = subprocess.run([chrome, "--headless=new", "--no-sandbox", "--disable-gpu",
-                "--disable-background-networking", "--disable-component-update", "--no-first-run",
-                "--host-resolver-rules=MAP * ~NOTFOUND", "--virtual-time-budget=10000",
-                "--run-all-compositor-stages-before-draw", f"--user-data-dir={tmp / ('profile-' + choice)}",
-                "--dump-dom", page.as_uri()], capture_output=True, text=True, timeout=60)
-            # Script includes the marker literal; only accept the actual rendered result.
-            import re
-            actual = re.search(r'<pre id="result">AUDIO-COMPATIBILITY-REAL-OK ([^<]+)</pre>', result.stdout)
-            if result.returncode or not actual:
-                raise AssertionError((choice, re.search(r'<pre id="result">([^<]+)</pre>', result.stdout), result.stderr[-1500:]))
-            evidence = json.loads(actual.group(1))
+            evidence = await_browser(chrome, page, tmp / ("profile-" + choice))
+            if evidence.get("choice") != choice or set(evidence.get("decoded", {})) != {"aac-lc", "opus"}:
+                raise AssertionError(("incomplete decoder evidence", evidence))
             (OUT / ("audio-compatibility-" + choice + ".json")).write_text(json.dumps(evidence, indent=2))
             print("AUDIO-COMPATIBILITY-REAL-OK", evidence, flush=True)
 
