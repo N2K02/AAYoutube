@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "AAYouTube decoder diagnostics",
-  "version": "1.0",
+  "version": "1.1",
   "browser_specific_settings": {
     "gecko": {
       "id": "decoder-lab@n2k02.dev"
@@ -12,7 +12,8 @@
       "matches": [
         "https://www.youtube.com/*",
         "https://m.youtube.com/*",
-        "https://youtube.com/*"
+        "https://youtube.com/*",
+        "https://music.youtube.com/*"
       ],
       "js": [
         "probe.js",

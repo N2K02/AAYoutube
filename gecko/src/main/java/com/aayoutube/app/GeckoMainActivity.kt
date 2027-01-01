@@ -58,7 +58,7 @@ class GeckoMainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         GeckoUpdater.init(this)
-        autoPip=prefs.getBoolean("auto_pip",getSharedPreferences("aay_features",MODE_PRIVATE).getBoolean("autoPip",false))
+        autoPip=prefs.getBoolean("auto_pip",getSharedPreferences("aay_features",MODE_PRIVATE).getBoolean("autoPip",true))
         pip=isInPictureInPictureMode
         settings=savedInstanceState?.getBoolean("settings")==true && !pip
         subpage=savedInstanceState?.getString("subpage").orEmpty()
@@ -73,7 +73,7 @@ class GeckoMainActivity : ComponentActivity() {
                 if(GeckoHost.fullscreen&&!settings&&!pip)bars.hide(WindowInsetsCompat.Type.systemBars()) else bars.show(WindowInsetsCompat.Type.systemBars())
             }
             BackHandler(enabled=!pip) { if(settings&&subpage.isNotEmpty())subpage="" else if(settings)changeSettings(false) else GeckoHost.back() }
-            val watch= !settings && (GeckoHost.hasMedia || GeckoHost.videoId.isNotEmpty() || GeckoHost.fullscreen)
+            val watch= !settings && (GeckoHost.watchSelected || GeckoHost.videoId.isNotEmpty() || GeckoHost.fullscreen)
             LaunchedEffect(watch,started,pip){if(watch && started && !pip)revealRail()}
             LaunchedEffect(watch,started,pip,railEpoch,railVisible,GeckoPreferences.menuTimeout){
                 val timeout=GeckoPolicy.menuTimeoutMs(GeckoPreferences.menuTimeout)

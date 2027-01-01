@@ -33,6 +33,7 @@ jobs:
             python3 .github/scripts/gecko_version.py --self-test
             python3 .github/scripts/gecko_version.py --check
             node --check gecko/src/main/assets/decoder-lab/probe.js
+            node --check gecko/src/main/assets/decoder-lab/features.js
             chmod +x ./gradlew
             ./gradlew --no-daemon :gecko:testDebugUnitTest :gecko:assembleRelease -PgeckoOnly=true
           elif [ -f ./gradlew ]; then

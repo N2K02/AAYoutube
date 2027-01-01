@@ -31,7 +31,8 @@ internal object GeckoHost {
         private set
     var videoId by mutableStateOf("")
         private set
-    private var lastPageVideoId=""
+    private var lastPageVideoId by mutableStateOf("")
+    val watchSelected get()=lastPageVideoId.isNotEmpty()
     fun favourite(){GeckoLibrary.toggle(videoId,title,artist)}
     fun openSaved(id:String,seconds:Long=0){GeckoLibrary.url(id,seconds)?.let(::open)}
     var backgroundAudio by mutableStateOf(true)
@@ -87,9 +88,9 @@ internal object GeckoHost {
             retryUsed=true;lastRecovery=now;log("bounded recovery requested");media?.play()
         }
     }
-    var features: Long = 0L
+    var features by mutableLongStateOf(0L)
         private set
-    var positionMs = -1L
+    var positionMs by mutableLongStateOf(-1L)
         private set
     var durationMs = -1L
         private set

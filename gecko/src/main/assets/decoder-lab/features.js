@@ -61,7 +61,7 @@
   }
   function tick(){
     if(!cfg)return;
-    const v=document.querySelector("video");
+    const v=document.querySelector(".html5-main-video")||document.querySelector("#movie_player video")||document.querySelector("video");
     if(v){
       if(cfg.blockAds&&ad()){const b=document.querySelector(".ytp-skip-ad-button,.ytp-ad-skip-button,.ytp-ad-skip-button-modern");if(b)b.click();}
       if(!ad()&&cfg.sponsorBlock&&sbKey.startsWith(id()+":")&&!v.paused&&Number.isFinite(v.duration)){
