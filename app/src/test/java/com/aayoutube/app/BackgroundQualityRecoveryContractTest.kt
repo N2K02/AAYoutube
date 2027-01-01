@@ -55,7 +55,16 @@ class BackgroundQualityRecoveryContractTest {
         assertTrue(protocol.contains("putBoolean(\"userPaused\", userPaused)"))
         assertTrue(protocol.contains("userPaused = b.getBoolean(\"userPaused\")"))
         assertTrue(js.contains("userPaused: !!(bgWatch && bgWatch.explicitPause && v.paused)"))
-        assertTrue(web.contains("userPaused = o.optBoolean(\"userPaused\")"))
+        val parser = source("app/src/main/java/com/aayoutube/app/StateReportParser.kt")
+        assertTrue(web.contains("StateReportParser.decode(json)"))
+        assertTrue(parser.contains("userPaused=o.optBoolean(\"userPaused\")"))
+        assertTrue(parser.contains("userPaused=flag(1)"))
+        val report = """{"id":"synthetic","userPaused":true,"playing":false,"queue":["""+
+            (0..20).joinToString(","){"""{"id":"$it","t":"Fixture title $it"}"""}+"]}"
+        assertTrue(StateReportParser.decode(report)?.report?.userPaused==true)
+        assertTrue(StateReportParser.managed(report)?.report?.userPaused==true)
+        if(System.getProperty("aay.requireNativeTimedText")=="true")
+            assertTrue(StateReportParser.native(report)?.report?.userPaused==true)
         assertTrue(web.contains("publish(snapshot.value.copy(playing = false, buffering = false, userPaused = true))"))
         assertTrue(service.contains("if (fresh.userPaused) recovery.cancel()"))
     }
