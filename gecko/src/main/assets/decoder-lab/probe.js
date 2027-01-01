@@ -2,7 +2,7 @@
   "use strict";
   let previous = null, playedId = "";
   const isAd = () => !!document.querySelector(".html5-video-player.ad-showing");
-  const mainVideo = () => document.querySelector(".html5-main-video") || document.querySelector("#movie_player video") || mainVideo();
+  const mainVideo = () => document.querySelector(".html5-main-video") || document.querySelector("#movie_player video") || document.querySelector("video");
   function reportPlayer() {
     const v = mainVideo();
     const u = new URL(location.href);
