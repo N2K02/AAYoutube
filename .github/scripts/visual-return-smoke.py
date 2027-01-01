@@ -84,7 +84,7 @@ const old=()=>pending.values().next().value;
 showSharpLook(()=>v,{key:'synthetic',minHeight:720,image:scenario==='loading'?null:still,
   ready:()=>ready,onReady:()=>{revealed++;document.title='revealed';}},()=>true);
 let stale=old();
-setTimeout(()=>{v.currentSrc='new-low';v.videoWidth=256;v.videoHeight=144;ready=false;if(stale)stale(performance.now(),{width:1280,height:720});},25);
+setTimeout(()=>{v.currentSrc='new-low';v.videoWidth=256;v.videoHeight=144;ready=false;if(stale){for(const [id,fn] of pending) if(fn===stale)pending.delete(id);stale(performance.now(),{width:1280,height:720});}},25);
 if(scenario==='fresh'){
  setTimeout(()=>{v.currentSrc='new-hd';v.videoWidth=1280;v.videoHeight=720;ready=true;
   v.style.width='400px';v.style.height='240px';v.style.background='#1450b4';},230);
