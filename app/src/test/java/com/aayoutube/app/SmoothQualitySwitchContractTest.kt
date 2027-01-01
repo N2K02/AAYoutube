@@ -33,7 +33,9 @@ class SmoothQualitySwitchContractTest {
 
     @Test fun sameVideoReloadReappliesSavedQualityWithoutLoop() {
         assertTrue(js.contains("['emptied', 'loadstart'].forEach"))
-        assertTrue(js.contains("if (Date.now() - qualityApply.at < 3000) return;"))
+        assertTrue(js.contains("qualityPolicy(29, sameRequest ? 1 : 0"))
+        assertTrue(NativeMediaPolicy.qualityTransition(29, 1, 5000, 11999) == 1)
+        assertTrue(NativeMediaPolicy.qualityTransition(29, 1, 5000, 12000) == 0)
         assertTrue(js.contains("qualityApply.at = Date.now();"))
     }
 
@@ -54,8 +56,8 @@ class SmoothQualitySwitchContractTest {
         assertTrue(js.contains("return tooLarge(t);"))
         assertFalse(js.contains("if (c === 'h264')"))
         assertFalse(js.contains("if (c === 'vp9')"))
-        assertTrue(js.contains("var chosen = owed || availableQuality(p, desiredQuality());"))
-        assertTrue(js.contains("var adaptive = savedQuality() === 'auto' && !bgSaverActive() && !small && !owed;"))
+        assertTrue(js.contains("var chosen = restoring ? restoreTier(p) : availableQuality(p, desiredQuality());"))
+        assertTrue(js.contains("var adaptive = savedQuality() === 'auto' && !bgSaverActive() && !small && !restoring;"))
     }
 
     @Test fun positionRestoreWaitsForYouTubeFirst() {

@@ -8,7 +8,7 @@ import org.junit.Test
 import java.io.File
 import java.lang.reflect.Proxy
 
-/** Background play without decoding the video is how the app works, not a setting. */
+/** Background playback defaults to a single stream with a lower picture tier. */
 class BackgroundAudioDefaultTest {
     private var root = File(System.getProperty("user.dir")!!)
         .let { if (File(it, "app/src/main").isDirectory) it else it.parentFile }
@@ -49,19 +49,22 @@ class BackgroundAudioDefaultTest {
         assertEquals("nothing is written once they are gone", 1, old.writes)
     }
 
-    @Test fun aNewInstallPlaysOnInTheBackgroundWithoutDecoding() {
+    @Test fun aNewInstallPlaysOnInTheBackgroundWithLowQuality() {
         assertTrue(FeatureFlags().backgroundPlay)
+        assertTrue(FeatureFlags().smartSongMode)
         assertTrue(UnseenVideoPolicy.mayHide(shown = false, inPip = false, car = false, FeatureFlags().backgroundPlay))
         val json = FeatureFlags().toJson()
         for (gone in listOf("lowQuality", "nativeAudio", "localSabr")) assertFalse(gone, json.has(gone))
     }
 
-    @Test fun noOptionTurnsItOff() {
+    @Test fun backgroundQualityKeepsOnePlayerAndRetiresOldAudioOptions() {
         val screens = src("java/com/aayoutube/app/Screens.kt")
         for (gone in listOf("Native audio", "SABR", "Save battery in background", "Media3")) assertFalse(gone, screens.contains(gone))
-        assertTrue(screens.contains("The unseen video is not decoded"))
+        assertTrue(screens.contains("Low background video quality"))
+        assertFalse(screens.contains("The unseen video is not decoded"))
         val host = src("java/com/aayoutube/app/WebHost.kt")
-        assertTrue(host.contains("UnseenVideoPolicy.mayHide(shown, inPip.value, carDisplay || carProjectionActive(), Features.current.backgroundPlay)"))
+        assertTrue(host.contains("!Features.current.smartSongMode && UnseenVideoPolicy.mayHide(shown, inPip.value, carDisplay || carProjectionActive(), Features.current.backgroundPlay)"))
+        assertFalse(host.contains("asset(\"cover.js\")"))
         assertTrue(src("java/com/aayoutube/app/Features.kt").contains("RetiredSettings.clean(prefs)"))
         assertFalse(src("assets/aay.js").contains("CFG.lowQuality"))
     }
