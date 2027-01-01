@@ -17,6 +17,17 @@ internal object GeckoHost {
     var session: GeckoSession? = null
         private set
     private var media: MediaSession? = null
+    var features: Long = 0L
+        private set
+    var positionMs = -1L
+        private set
+    var durationMs = -1L
+        private set
+    var speed = 1f
+        private set
+    var artist = ""
+        private set
+    private fun resetMediaState() { features=0; positionMs=-1; durationMs=-1; speed=1f; artist="" }
     private var foreground = false
     private var generation = 0
     private var ready = false
@@ -59,8 +70,24 @@ internal object GeckoHost {
                 if(allowed(request.uri)) GeckoResult.allow() else GeckoResult.deny()
         }
         s.mediaSessionDelegate=object : MediaSession.Delegate {
-            override fun onActivated(session: GeckoSession,mediaSession: MediaSession) { if(GeckoHost.session===session) media=mediaSession }
-            override fun onDeactivated(session: GeckoSession,mediaSession: MediaSession) { if(GeckoHost.session===session && media===mediaSession) { media=null; updatePlaying(false) } }
+            override fun onActivated(session: GeckoSession,mediaSession: MediaSession) { if(GeckoHost.session===session) { if(media!==mediaSession) resetMediaState(); media=mediaSession } }
+            override fun onFeatures(session: GeckoSession,mediaSession: MediaSession,features: Long) { if(GeckoHost.session===session && media===mediaSession) { GeckoHost.features=features; GeckoPlaybackService.instance?.refresh() } }
+            override fun onPositionState(session: GeckoSession,mediaSession: MediaSession,state: MediaSession.PositionState) {
+                if(GeckoHost.session===session && media===mediaSession) {
+                    durationMs=GeckoPolicy.milliseconds(state.duration)
+                    positionMs=GeckoPolicy.position(state.position,durationMs)
+                    speed=GeckoPolicy.rate(state.playbackRate)
+                    GeckoPlaybackService.instance?.refreshState()
+                }
+            }
+            override fun onMetadata(session: GeckoSession,mediaSession: MediaSession,meta: MediaSession.Metadata) {
+                if(GeckoHost.session===session && media===mediaSession) {
+                    title=meta.title?.take(200)?.ifBlank { "AAYouTube" } ?: "AAYouTube"
+                    artist=meta.artist?.take(200).orEmpty()
+                    GeckoPlaybackService.instance?.refresh()
+                }
+            }
+            override fun onDeactivated(session: GeckoSession,mediaSession: MediaSession) { if(GeckoHost.session===session && media===mediaSession) { media=null; resetMediaState(); updatePlaying(false) } }
             override fun onPlay(session: GeckoSession,mediaSession: MediaSession) { if(GeckoHost.session===session) { media=mediaSession; updatePlaying(true) } }
             override fun onPause(session: GeckoSession,mediaSession: MediaSession) { if(GeckoHost.session===session && media===mediaSession) updatePlaying(false) }
             override fun onStop(session: GeckoSession,mediaSession: MediaSession) { if(GeckoHost.session===session && media===mediaSession) updatePlaying(false) }
@@ -101,9 +128,13 @@ internal object GeckoHost {
     fun back() { session?.goBack() }
     fun play() { media?.play() }
     fun pause() { media?.pause() }
+    fun supports(feature: Long) = features and feature != 0L
+    fun next() { if(supports(MediaSession.Feature.NEXT_TRACK)) media?.nextTrack() }
+    fun previous() { if(supports(MediaSession.Feature.PREVIOUS_TRACK)) media?.previousTrack() }
+    fun seek(ms: Long) { if(supports(MediaSession.Feature.SEEK_TO)) GeckoPolicy.seek(ms,durationMs)?.let { media?.seekTo(it / 1000.0,false) } }
     fun stopPlayback() { media?.stop(); updatePlaying(false) }
     fun quit() {
-        generation++; ready=false; media?.stop(); media=null; playing=false
+        generation++; ready=false; media?.stop(); media=null; resetMediaState(); playing=false
         GeckoPlaybackService.instance?.finishPlayback()
         session?.close(); session=null; status="Stopped"
     }

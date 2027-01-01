@@ -5,6 +5,7 @@ import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.media.MediaMetadata
 import android.os.IBinder
+import org.mozilla.geckoview.MediaSession as GeckoMediaSession
 
 /** Foreground lifetime and Android media controls for the one Gecko player. */
 class GeckoPlaybackService : Service() {
@@ -23,26 +24,46 @@ class GeckoPlaybackService : Service() {
                 override fun onPlay()=GeckoHost.play()
                 override fun onPause()=GeckoHost.pause()
                 override fun onStop()=GeckoHost.stopPlayback()
+                override fun onSkipToNext()=GeckoHost.next()
+                override fun onSkipToPrevious()=GeckoHost.previous()
+                override fun onSeekTo(pos: Long)=GeckoHost.seek(pos)
             }); isActive=true
         }
     }
     override fun onStartCommand(intent: Intent?,flags: Int,startId: Int): Int {
-        when(intent?.action) { "play"->GeckoHost.play(); "pause"->GeckoHost.pause(); "stop"->{GeckoHost.stopPlayback();return START_NOT_STICKY} }
+        when(intent?.action) { "play"->GeckoHost.play(); "pause"->GeckoHost.pause(); "next"->GeckoHost.next(); "previous"->GeckoHost.previous(); "stop"->{GeckoHost.stopPlayback();return START_NOT_STICKY} }
         refresh(); return START_NOT_STICKY
     }
     private fun action(name:String,request:Int)=PendingIntent.getService(this,request,Intent(this,GeckoPlaybackService::class.java).setAction(name),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-    internal fun refresh() {
+    internal fun refreshState() {
         if(!::controls.isInitialized) return
         val playing=GeckoHost.playing
-        controls.setMetadata(MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE,GeckoHost.title).build())
-        controls.setPlaybackState(PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP)
-            .setState(if(playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,PlaybackState.PLAYBACK_POSITION_UNKNOWN,if(playing) 1f else 0f).build())
-        val notification=Notification.Builder(this,CHANNEL).setSmallIcon(com.aayoutube.app.R.drawable.ic_stat_app).setContentTitle(GeckoHost.title).setContentText("AAYouTube · Gecko")
+        val metadata=MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE,GeckoHost.title).putString(MediaMetadata.METADATA_KEY_ARTIST,GeckoHost.artist)
+        if(GeckoHost.durationMs>=0) metadata.putLong(MediaMetadata.METADATA_KEY_DURATION,GeckoHost.durationMs)
+        controls.setMetadata(metadata.build())
+        var actions=PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP
+        if(GeckoHost.supports(GeckoMediaSession.Feature.NEXT_TRACK)) actions=actions or PlaybackState.ACTION_SKIP_TO_NEXT
+        if(GeckoHost.supports(GeckoMediaSession.Feature.PREVIOUS_TRACK)) actions=actions or PlaybackState.ACTION_SKIP_TO_PREVIOUS
+        if(GeckoHost.supports(GeckoMediaSession.Feature.SEEK_TO)) actions=actions or PlaybackState.ACTION_SEEK_TO
+        controls.setPlaybackState(PlaybackState.Builder().setActions(actions)
+            .setState(if(playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,GeckoHost.positionMs,if(playing) GeckoHost.speed else 0f).build())
+    }
+    internal fun refresh() {
+        if(!::controls.isInitialized) return
+        refreshState()
+        val playing=GeckoHost.playing
+        val next=GeckoHost.supports(GeckoMediaSession.Feature.NEXT_TRACK)
+        val previous=GeckoHost.supports(GeckoMediaSession.Feature.PREVIOUS_TRACK)
+        val builder=Notification.Builder(this,CHANNEL).setSmallIcon(com.aayoutube.app.R.drawable.ic_stat_app).setContentTitle(GeckoHost.title).setContentText("AAYouTube · Gecko")
             .setContentIntent(PendingIntent.getActivity(this,1,Intent(this,GeckoMainActivity::class.java),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
             .setOngoing(playing).setVisibility(Notification.VISIBILITY_PUBLIC)
-            .addAction(Notification.Action.Builder(if(playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,if(playing) "Pause" else "Play",action(if(playing) "pause" else "play",2)).build())
-            .addAction(Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel,"Stop",action("stop",3)).build())
-            .setStyle(Notification.MediaStyle().setMediaSession(controls.sessionToken).setShowActionsInCompactView(0,1)).build()
+        if(previous) builder.addAction(Notification.Action.Builder(android.R.drawable.ic_media_previous,"Previous",action("previous",4)).build())
+        builder.addAction(Notification.Action.Builder(if(playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,if(playing) "Pause" else "Play",action(if(playing) "pause" else "play",2)).build())
+        if(next) builder.addAction(Notification.Action.Builder(android.R.drawable.ic_media_next,"Next",action("next",5)).build())
+        builder.addAction(Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel,"Stop",action("stop",3)).build())
+        val count=2 + (if(previous) 1 else 0) + (if(next) 1 else 0)
+        val compact=IntArray(minOf(3,count)) { it }
+        val notification=builder.setStyle(Notification.MediaStyle().setMediaSession(controls.sessionToken).setShowActionsInCompactView(*compact)).build()
         // Meet startForegroundService's deadline even if playback paused before service startup.
         startForeground(ID,notification)
         if(!playing) finishPlayback()
