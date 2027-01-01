@@ -1,7 +1,8 @@
 ## Experimental
-- Improved: Earlier sustained device pressure reduces optional screen and preview work.
-- Improved: Invisible playback suspends unnecessary page controls and frame diagnostics while preserving audio recovery.
-- Fixed: Hidden-to-visible transitions resume only current visual checks without stale frame callbacks.
+
+- Added: Playback diagnostics list hardware support for AVC, HEVC, VP9 and AV1 on Android 10 and later.
+- Changed: The decoder check runs once per app process after sustained frame drops.
+- Improved: The check runs off the playback thread without changing video quality or selecting a decoder.
 
 ## Stable
 - Improved: Smart Song Mode and sharp video restoration when returning from background playback.
