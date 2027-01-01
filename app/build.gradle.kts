@@ -30,7 +30,15 @@ val v = mapOf(
     "coroutines" to "1.11.0",
 )
 
+val enableGeckoLab = providers.gradleProperty("enableGeckoLab").orNull == "true"
 android {
+    if (enableGeckoLab) {
+        sourceSets.getByName("debug").apply {
+            java.srcDir("src/geckoLab/java")
+            assets.srcDir("src/geckoLab/assets")
+            manifest.srcFile("src/geckoLab/AndroidManifest.xml")
+        }
+    }
     namespace = "com.aayoutube.app"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
     ndkVersion = "28.2.13676358"
@@ -368,4 +376,13 @@ val verifyDashboardThemeArtifact = tasks.register("verifyDashboardThemeArtifact"
 }
 tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
     dependsOn(verifyDashboardThemeArtifact)
+}
+
+if (enableGeckoLab) {
+    dependencies {
+        add("debugImplementation", "org.mozilla.geckoview:geckoview:162.0.20261218144139")
+        add("debugImplementation", "androidx.media3:media3-exoplayer:1.11.1")
+        add("debugImplementation", "androidx.media3:media3-ui:1.11.1")
+        add("debugImplementation", "com.google.guava:guava:33.7.2-android")
+    }
 }

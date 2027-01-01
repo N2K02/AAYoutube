@@ -1183,6 +1183,15 @@ fun FeaturesPage() {
             N2K02SettingsDivider()
             Toggle("Keep watching", "Attempts to dismiss YouTube's inactivity prompts.", f.autoContinue) { s, v -> s.copy(autoContinue = v) }
         }
+        val labContext = androidx.compose.ui.platform.LocalContext.current
+        val labIntent = android.content.Intent().setClassName(labContext, "com.aayoutube.app.DecoderLabActivity")
+        if (BuildConfig.DEBUG && labIntent.resolveActivity(labContext.packageManager) != null) {
+            N2K02SettingsGroup("Experimental browser engine") {
+                N2K02SettingsRow(title = "Decoder lab", icon = Icons.Default.OndemandVideo,
+                    subtitle = "Compare GeckoView and native Media3. Pauses the current phone player.",
+                    onClick = { labContext.startActivity(labIntent) })
+            }
+        }
         N2K02SettingsGroup("Page options") {
             Toggle("SponsorBlock", "Skips sponsors, self-promotion and interaction reminders.", f.sponsorBlock) { s, v -> s.copy(sponsorBlock = v) }
             N2K02SettingsDivider()

@@ -1,0 +1,9 @@
+# Optional embedded engine lab
+
+Build with `./gradlew -PenableGeckoLab=true assembleDebug testDebugUnitTest`. Existing project credentials and toolchains are required. Standard debug and release APKs exclude Gecko and Media3. Open Settings → Features → Experimental browser engine → Decoder lab; disconnect Android Auto. The lab pauses the normal player and closes if it detects competing playback or projection. No cookies or credentials are transferred. There is no lab foreground service; Android may stop playback.
+
+GeckoView 162.0.20261218144139 is a pinned Mozilla binary, not a source-built fork. The private runtime configuration requests native background video suspension after 1 second; verify the settings are actually loaded. Session visibility is reported through setActive. A read-only YouTube-origin extension logs aggregate frame/clock deltas and identifies the counter; missing samples are not proof. No media extraction is involved. Media3 accepts directly playable HTTPS media, not YouTube watch URLs; it disables the video track on background or manually, logs codec release and clock progression.
+
+Compare repeated foreground, background, screen-off and return windows against the standard engine; require valid zero decoded frames and advancing audio. Native tests also require observed video decoder release and selected audio. Use ADB for actual CPU, thermal and RAM measurements. No Android Auto, PiP, notification or production media-service integration is claimed.
+
+A source-built Gecko fork, custom Chromium embedder, complete production handoff, security update pipeline and distribution/license review remain separate work. Review transitive vulnerabilities and native alignment before distributing. See https://source.firefox.dev/docs/mobile/android/geckoview/consumer/geckoview-quick-start.html and https://source.firefox.dev/docs/mobile/android/geckoview/consumer/automation.html.

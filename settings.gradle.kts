@@ -11,6 +11,9 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        if (providers.gradleProperty("enableGeckoLab").orNull == "true") {
+            maven { url = uri("https://maven.mozilla.org/maven2/"); content { includeGroup("org.mozilla.geckoview") } }
+        }
         run {
             val token = providers.environmentVariable("N2K02_PACKAGES_TOKEN").orNull
             require(!token.isNullOrBlank()) { "N2K02_PACKAGES_TOKEN is required" }
