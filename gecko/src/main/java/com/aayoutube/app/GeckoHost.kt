@@ -17,6 +17,7 @@ internal object GeckoHost {
     var session: GeckoSession? = null
         private set
     private var media: MediaSession? = null
+    val hasMedia get() = media != null
     var features: Long = 0L
         private set
     var positionMs = -1L
@@ -141,7 +142,10 @@ internal object GeckoHost {
     private fun updatePlaying(value: Boolean) {
         playing=value
         session?.setPriorityHint(if(foreground || playing) GeckoSession.PRIORITY_HIGH else GeckoSession.PRIORITY_DEFAULT)
-        GeckoPlaybackService.instance?.let { it.refresh(); return }
+        GeckoPlaybackService.instance?.let {
+            if(value && foreground) runCatching { context.startForegroundService(Intent(context,GeckoPlaybackService::class.java)) }
+            it.refresh(); return
+        }
         if(value && foreground) {
             try { context.startForegroundService(Intent(context,GeckoPlaybackService::class.java)) }
             catch(_:RuntimeException) { media?.pause(); playing=false; log("Media service unavailable") }

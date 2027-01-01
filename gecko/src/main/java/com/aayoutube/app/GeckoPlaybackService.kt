@@ -11,11 +11,17 @@ import android.os.Looper
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.media.MediaMetadata
-import android.os.IBinder
+import android.os.Bundle
+import android.os.Process
+import android.media.MediaDescription
+import android.media.browse.MediaBrowser
+import android.service.media.MediaBrowserService
+import android.content.pm.PackageManager
+import android.content.pm.ApplicationInfo
 import org.mozilla.geckoview.MediaSession as GeckoMediaSession
 
 /** Foreground lifetime and Android media controls for the one Gecko player. */
-class GeckoPlaybackService : Service() {
+class GeckoPlaybackService : MediaBrowserService() {
     companion object {
         internal var instance: GeckoPlaybackService?=null
             private set
@@ -25,6 +31,8 @@ class GeckoPlaybackService : Service() {
     private lateinit var controls: MediaSession
     private val handler=Handler(Looper.getMainLooper())
     private var foreground=false
+    private var stopping=false
+    private var lastBrowseTitle=""
     private var receiverRegistered=false
     private val idle=Runnable { if(!GeckoHost.playing) finishPlayback() }
     private val noisy=object:BroadcastReceiver(){
@@ -41,7 +49,8 @@ class GeckoPlaybackService : Service() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(CHANNEL,"AAYouTube playback",NotificationManager.IMPORTANCE_LOW))
         controls=MediaSession(this,"AAYouTube").apply {
             setCallback(object : MediaSession.Callback() {
-                override fun onPlay()=GeckoHost.play()
+                override fun onPlay() { if(GeckoHost.hasMedia){stopping=false;GeckoHost.play()} }
+                override fun onPlayFromMediaId(mediaId:String?,extras:Bundle?){if(mediaId=="current" && GeckoHost.hasMedia){stopping=false;GeckoHost.play()}}
                 override fun onPause()=GeckoHost.pause()
                 override fun onStop()=GeckoHost.stopPlayback()
                 override fun onSkipToNext()=GeckoHost.next()
@@ -49,12 +58,15 @@ class GeckoPlaybackService : Service() {
                 override fun onSeekTo(pos: Long)=GeckoHost.seek(pos)
             }); isActive=true
         }
+        sessionToken=controls.sessionToken
     }
     override fun onStartCommand(intent: Intent?,flags: Int,startId: Int): Int {
-        when(intent?.action) { "play"->GeckoHost.play(); "pause"->GeckoHost.pause(); "next"->GeckoHost.next(); "previous"->GeckoHost.previous(); "stop"->{GeckoHost.stopPlayback();return START_NOT_STICKY} }
+        // Start intents never dispatch media commands; only the private receiver and media session do.
+        if (intent?.action != null || GeckoHost.session == null) { if (!GeckoHost.playing) stopSelf(startId); return START_NOT_STICKY }
+        stopping=false
         refresh(requireForeground=intent?.action==null); return START_NOT_STICKY
     }
-    private fun action(name:String,request:Int)=PendingIntent.getService(this,request,Intent(this,GeckoPlaybackService::class.java).setAction(name),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    private fun action(name:String,request:Int)=PendingIntent.getBroadcast(this,request,Intent(this,GeckoMediaActionReceiver::class.java).setAction(name),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     internal fun refreshState() {
         if(!::controls.isInitialized) return
         val playing=GeckoHost.playing
@@ -69,7 +81,10 @@ class GeckoPlaybackService : Service() {
             .setState(if(playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,GeckoHost.positionMs,if(playing) GeckoHost.speed else 0f).build())
     }
     internal fun refresh(requireForeground:Boolean=false) {
-        if(!::controls.isInitialized) return
+        if(!::controls.isInitialized || stopping && !GeckoHost.playing && !requireForeground) return
+        if(GeckoHost.playing) stopping=false
+        val browseTitle=if(GeckoHost.hasMedia) GeckoHost.title else ""
+        if(browseTitle!=lastBrowseTitle){lastBrowseTitle=browseTitle;notifyChildrenChanged("root")}
         refreshState()
         val playing=GeckoHost.playing
         val next=GeckoHost.supports(GeckoMediaSession.Feature.NEXT_TRACK)
@@ -96,6 +111,7 @@ class GeckoPlaybackService : Service() {
     }
     internal fun finishPlayback(){
         handler.removeCallbacks(idle)
+        stopping=true
         stopForeground(STOP_FOREGROUND_REMOVE);foreground=false
         getSystemService(NotificationManager::class.java).cancel(ID)
         stopSelf()
@@ -104,7 +120,25 @@ class GeckoPlaybackService : Service() {
         if(!GeckoHost.playing) GeckoHost.quit()
         super.onTaskRemoved(rootIntent)
     }
-    override fun onBind(intent:Intent?):IBinder?=null
+    override fun onGetRoot(clientPackageName:String,clientUid:Int,rootHints:Bundle?):BrowserRoot? {
+        val verified=packageManager.getPackagesForUid(clientUid)?.contains(clientPackageName)==true
+        if(!verified) return null
+        val trusted=clientUid==Process.myUid() || clientUid==Process.SYSTEM_UID ||
+            (clientPackageName=="com.google.android.projection.gearhead" && runCatching {
+                val app=packageManager.getApplicationInfo(clientPackageName,0)
+                app.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)!=0 ||
+                    packageManager.checkSignatures(clientPackageName,"com.google.android.gms")==PackageManager.SIGNATURE_MATCH
+            }.getOrDefault(false))
+        return if(trusted) BrowserRoot("root",null) else null
+    }
+    override fun onLoadChildren(parentId:String,result:Result<MutableList<MediaBrowser.MediaItem>>){
+        val items=mutableListOf<MediaBrowser.MediaItem>()
+        if(parentId=="root" && GeckoHost.hasMedia) {
+            items.add(MediaBrowser.MediaItem(MediaDescription.Builder().setMediaId("current")
+                .setTitle(GeckoHost.title).setSubtitle(GeckoHost.artist).build(),MediaBrowser.MediaItem.FLAG_PLAYABLE))
+        }
+        result.sendResult(items)
+    }
     override fun onDestroy(){
         handler.removeCallbacks(idle)
         if(receiverRegistered){unregisterReceiver(noisy);receiverRegistered=false}
