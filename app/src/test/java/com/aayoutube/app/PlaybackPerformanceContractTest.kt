@@ -16,7 +16,7 @@ class PlaybackPerformanceContractTest {
         val script = source("assets/aay.js")
         assertTrue(script.contains("tickTimer = setTimeout(tick, ((A.isBg || A.audioOnly) && !A.inPip && !A.isCar) ? 12000 : 1800 * (A.isCar ? 1 : workScale()))"))
         assertFalse(script.contains("setTimeout(tick, 300)"))
-        assertTrue(script.contains("setInterval(reportAccount, 30000)"))
+        assertTrue(script.contains("setInterval(function () { if (!pageHidden()) reportAccount(); }, 30000)"))
         // Retain explicit playback event reporting instead of replacing it with slow polling.
         assertTrue(script.contains("v.addEventListener('timeupdate'"))
         assertTrue(script.contains("setInterval(backgroundWatchdog, 5000)"))

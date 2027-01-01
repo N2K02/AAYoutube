@@ -430,15 +430,15 @@
     layoutChanges: 0, refits: 0, paintRecoveries: 0, longTasks: 0, lastAt: Date.now(),
     lastFrames: -1, lastDropped: -1, dupReports: 0, stalls: 0, stallMs: 0, stallAt: 0,
     lastClock: -1, lastClockSrc: null, rvfcTotal: -1, rvfcPrev: -1,
-    rvfcSrc: null, rvfcHandle: 0, rvfcPending: false, rvfcAt: 0, rvfcPrevAt: 0,
+    rvfcSrc: null, rvfcHandle: 0, rvfcPending: false, rvfcAt: 0, rvfcPrevAt: 0, rvfcEpoch: 0,
     frameWindow: null, confirmedDropPct: -1, confirmedDropAt: 0, confirmedDropSrc: null, confirmedDropId: '' };
   /* Adaptive performance level from the app (0 normal, 1 elevated, 2 high, 3 severe):
    * scales nonessential DOM work, sets a primary quality ceiling (high 1080p, severe 720p;
    * Auto stays adaptive under it) and the diagnostics window. Playback events stay immediate. */
   var PERF_CAP_H = [0, 0, 1080, 720], PERF_WORK_SCALE = [1, 2, 2, 3];
   var perfState = { level: Math.max(0, Math.min(3, parseInt(CFG.perfLevel, 10) || 0)),
-    diagMs: Math.max(30000, Math.min(120000, parseInt(CFG.diagMs, 10) || 30000)) };
-  function workScale() { return PERF_WORK_SCALE[perfState.level] || 1; }
+    diagMs: Math.max(30000, Math.min(120000, parseInt(CFG.diagMs, 10) || 30000)), optional: !!CFG.optionalWorkPressure };
+  function workScale() { return Math.max(PERF_WORK_SCALE[perfState.level] || 1, perfState.optional ? 2 : 1); }
   A.perf = function () { return perf; };
   var H = A.H; // media session action handlers YouTube registers (nexttrack, previoustrack, ...)
   // YouTube provides a real login flag in its page configuration. Generic Google
@@ -465,7 +465,7 @@
     window.addEventListener('yt-navigate-finish', reportAccount);
     window.addEventListener('pageshow', reportAccount);
     // Navigation/events handle normal updates; use a slow fallback while a tab stays open.
-    setInterval(reportAccount, 30000);
+    setInterval(function () { if (!pageHidden()) reportAccount(); }, 30000);
   }
 
   function later(fn, ms) { return setTimeout(function () { try { fn(); } catch (e) {} }, ms || 0); }
@@ -830,6 +830,7 @@
     return control && typeof control.matches === 'function' && control.matches(MOBILE_CENTER) ? control : null;
   }
   function updateCenterTransport(v) {
+    if (pageHidden()) return; // no visual DOM queries or style writes off-screen
     var root = document.documentElement;
     if (!root) return;
     var active = !BROWSE && !A.audioOnly && !isAd() && !!v && !v.ended && /^\/(watch|live\/)/.test(location.pathname);
@@ -2811,7 +2812,7 @@
   ['waiting', 'stalled', 'playing', 'loadstart'].forEach(function (type) {
     window.addEventListener(type, function (e) { if (e.target === getVideo()) dryCheck(); }, true);
   });
-  setInterval(dryCheck, 5000);
+  setInterval(function () { if (!dry.timer) dryCheck(); }, 5000); // never duplicate the active 1 s recovery check
 
   // Capturing media events arrive for a newly-created <video> even if the
   // background DOM scan is throttled. Bind once, before its own event handler
@@ -2950,12 +2951,12 @@
     try {
       var v = getVideo();
       if (v) bind(v);
-      updateCenterTransport(v);
       // Background audio still needs player bindings and quality recovery,
       // but visual DOM work is unnecessary when the phone is hidden.
       if (v && !BROWSE && (!A.audioOnly || A.backgroundAudioMode || songWanted()) && A.applyQuality) A.applyQuality();
       // Hidden phone, or an audio-only renderer in no window: no visual DOM work.
       if ((A.isBg || A.audioOnly) && !A.inPip && !A.isCar) return;
+      updateCenterTransport(v);
       // Playback and ad handling stay responsive. Heavier noncritical UI
       // traversals run at most every 8 s despite YouTube's frequent mutations.
       skipAd();
@@ -2982,7 +2983,7 @@
   // Coalesce those mutations to avoid repeated DOM traversal and layout work.
   // Playback, source and route event listeners remain immediate.
   function schedTick() {
-    if (tickTimer) return;
+    if (tickTimer || (pageHidden() && hiddenTickTimer)) return;
     // Huawei/EMUI WebView pages can mutate constantly even while idle.
     // Coalesce expensive full-page traversals without changing immediate media events.
     // The car layout stays responsive; phone-side nonessential work slows down under pressure.
@@ -2994,18 +2995,45 @@
    * whole subtree. A slow keep-alive tick still binds the player and applies quality. */
   var pageObserver = null, pageObserved = false, hiddenTickTimer = 0;
   function pageHidden() { return (A.isBg || A.audioOnly) && !A.inPip && !A.isCar; }
+  function stopFrameProbe() {
+    ++perf.rvfcEpoch;
+    if (perf.rvfcHandle > 0 && perf.rvfcSrc && typeof perf.rvfcSrc.cancelVideoFrameCallback === 'function')
+      try { perf.rvfcSrc.cancelVideoFrameCallback(perf.rvfcHandle); } catch (e) {}
+    perf.rvfcHandle = 0; perf.rvfcPending = false;
+    perf.rvfcTotal = -1; perf.rvfcPrev = -1; perf.rvfcAt = 0; perf.rvfcPrevAt = 0;
+    if (perf.frameWindow) perf.frameWindow.visible = false;
+    perf.confirmedDropPct = -1; perf.confirmedDropSrc = null;
+  }
+  function updateOptionalVisualWork(hidden) {
+    // Keep media recovery independent of visual diagnostics, geometry and picture retry.
+    if (hidden) {
+      if (perf.rvfcHandle || perf.rvfcPending || (perf.frameWindow && perf.frameWindow.visible)) stopFrameProbe();
+      if (placeTimer) { clearTimeout(placeTimer); placeTimer = 0; }
+      if (songRetry) { clearInterval(songRetry); songRetry = 0; }
+      if (pipTimer) { clearInterval(pipTimer); pipTimer = 0; pipLast = null; }
+    } else if (!BROWSE && (A.isMini || A.inPip) && !pipTimer) {
+      pipLast = null; pipFixAt = 0; pipShowReset();
+      pipTimer = setInterval(pipCheck, 2000);
+    }
+  }
   function refreshPageObserver() {
     if (seenChanged()) applyPreferredQuality();
     if (!pageObserver || !document.documentElement) return;
     var hidden = pageHidden();
     markUnseen(hidden && A.isBg);
+    updateOptionalVisualWork(hidden);
     if (hidden && pageObserved) {
       pageObserver.disconnect(); pageObserved = false;
-      if (!hiddenTickTimer) hiddenTickTimer = setInterval(schedTick, 12000);
+      if (tickTimer) { clearTimeout(tickTimer); tickTimer = 0; }
+      if (!hiddenTickTimer) hiddenTickTimer = setInterval(tick, 12000); // one media/quality keepalive, not a second delayed timer
+
     } else if (!hidden && !pageObserved) {
       if (hiddenTickTimer) { clearInterval(hiddenTickTimer); hiddenTickTimer = 0; }
       pageObserver.observe(document.documentElement, { childList: true, subtree: true });
       pageObserved = true;
+      if (tickTimer) { clearTimeout(tickTimer); tickTimer = 0; }
+      lastNonCriticalDomAt = 0;
+      schedTick(); // one prompt visual catch-up, not a stale hidden-period timeout
       if (searchOpen || searchPainted.size || Date.now() < searchProbeUntil) scheduleSearchRepair();
     }
   }
@@ -3076,9 +3104,7 @@
       // presentedFrames belongs to one element: a new element cancels the old request and
       // invalidates its readings.
       if (perf.rvfcSrc !== (v || null)) {
-        if (perf.rvfcHandle && perf.rvfcSrc && typeof perf.rvfcSrc.cancelVideoFrameCallback === 'function')
-          try { perf.rvfcSrc.cancelVideoFrameCallback(perf.rvfcHandle); } catch (e) {}
-        perf.rvfcHandle = 0; perf.rvfcTotal = -1; perf.rvfcPrev = -1; perf.rvfcAt = 0; perf.rvfcPrevAt = 0; perf.rvfcSrc = v || null;
+        stopFrameProbe(); perf.rvfcSrc = v || null;
       }
       var displayed = perf.rvfcTotal >= 0 && perf.rvfcPrev >= 0 && perf.rvfcTotal >= perf.rvfcPrev ?
         perf.rvfcTotal - perf.rvfcPrev : -1;
@@ -3125,11 +3151,11 @@
       perf.rvfcPrev = perf.rvfcTotal; perf.rvfcPrevAt = perf.rvfcAt;
       // At most one outstanding request: a hidden or paused video never fires it, and requests
       // must not pile up window after window.
-      if (playing && !perf.rvfcHandle && typeof v.requestVideoFrameCallback === 'function') try {
-        var src = v;
+      if (playing && visible && !pageHidden() && !perf.rvfcHandle && typeof v.requestVideoFrameCallback === 'function') try {
+        var src = v, epoch = perf.rvfcEpoch;
         perf.rvfcPending = true;
         var handle = v.requestVideoFrameCallback(function (t, md) {
-          if (src !== perf.rvfcSrc) return; // obsolete element
+          if (src !== perf.rvfcSrc || epoch !== perf.rvfcEpoch || pageHidden()) return; // obsolete or hidden element
           perf.rvfcHandle = 0; perf.rvfcPending = false;
           if (md && isFinite(md.presentedFrames)) { perf.rvfcTotal = md.presentedFrames; perf.rvfcAt = Date.now(); }
         });
@@ -3144,7 +3170,7 @@
   setInterval(function () {
     // Media element events and the background watchdog keep audio state
     // current; a hidden phone does not need periodic UI position reports.
-    if (BROWSE || (A.isBg && !A.inPip && !A.isCar)) return;
+    if (BROWSE || pageHidden()) return;
     var v = getVideo();
     // Buffering or seeking: the clock is not moving, media events report the change.
     if (v && !v.paused && !v.seeking && v.readyState >= 3) schedReport(0);
@@ -3571,6 +3597,7 @@
     window.dispatchEvent(new Event('resize'));
   }
   function pipCheck() {
+    if (pageHidden()) { pipLast = null; return; }
     var v = getVideo();
     if (!v) return;
     // Hidden (Home, screen off): Chromium stops decoding frames on purpose. Restarting
@@ -3698,12 +3725,13 @@
   }
   function reportPlace() {
     placeTimer = 0;
+    if (pageHidden()) return;
     var p = videoPlace(), text = p ? p.join() : '';
     if (!p || text === placeSent || !N || typeof N.place !== 'function') return;
     placeSent = text;
     try { N.place(p[0], p[1], p[2], p[3], p[4], p[5], BRIDGE_TOKEN); } catch (e) {}
   }
-  function schedPlace(ms) { if (!BROWSE && !placeTimer) placeTimer = later(reportPlace, ms === undefined ? 250 : ms); }
+  function schedPlace(ms) { if (!BROWSE && !pageHidden() && !A.isMini && !A.inPip && !A.isCar && !placeTimer) placeTimer = later(reportPlace, ms === undefined ? 250 : ms); }
   if (!BROWSE) {
     window.addEventListener('scroll', function () { schedPlace(); }, true);
     window.addEventListener('resize', function () { schedPlace(); });
@@ -3985,7 +4013,7 @@
     document.documentElement.classList.toggle('aay-mini', !!A.isMini && !A.inPip);
     document.documentElement.classList.toggle('aay-pip', !!A.inPip);
     // Clear YouTube's cached video dimensions when Android resizes into PiP.
-    if (on && !pipTimer) { pipLast = null; pipFixAt = 0; pipShowReset(); pipTimer = setInterval(pipCheck, 2000); }
+    if (on && !pageHidden() && !pipTimer) { pipLast = null; pipFixAt = 0; pipShowReset(); pipTimer = setInterval(pipCheck, 2000); }
     if (!on && pipTimer) { clearInterval(pipTimer); pipTimer = 0; pipLast = null; pipShowReset(); }
     if (on) {
       document.documentElement.classList.remove('aay-fit');
@@ -4393,7 +4421,9 @@
   }
   // The app's adaptive performance level (see AdaptivePerformance.kt). Only a change of
   // the quality ceiling touches quality; repeated equal levels do nothing.
-  A.perfLevel = function (level, diagMs) {
+  A.perfLevel = function (level, diagMs, optional) {
+    // Earlier main CPU/memory pressure slows optional work only. No quality cap.
+    if (typeof optional === 'boolean') perfState.optional = optional;
     var next = Math.max(0, Math.min(3, parseInt(level, 10) || 0));
     var ms = parseInt(diagMs, 10);
     if (ms >= 30000 && ms <= 120000 && ms !== perfState.diagMs) {
@@ -4586,7 +4616,7 @@
   }
   /** Back from song mode it waits only until enough is loaded, and asks again for as long as somebody looks. */
   function askAgain() {
-    if (!songRetry) songRetry = setInterval(function () {
+    if (!pageHidden() && !songRetry) songRetry = setInterval(function () {
       if (pictureOwed(ytPlayer(), qualityVideoId())) return applyPreferredQuality();
       clearInterval(songRetry); songRetry = 0;
     }, 2000);

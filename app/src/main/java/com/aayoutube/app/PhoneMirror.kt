@@ -193,6 +193,7 @@ internal object PhoneMirror {
             // Under pressure the unused renderer goes sooner (adaptive performance engine).
             hiddenAt = SystemClock.elapsedRealtime()
             hiddenReleaseMs = AdaptivePerformancePolicy.hiddenSecondaryReleaseMs(PerformanceMonitor.evaluate())
+            if (PerformanceMonitor.optionalWorkPressure) hiddenReleaseMs = minOf(hiddenReleaseMs, 30_000L)
             releaseDeadline = hiddenAt + hiddenReleaseMs
             main.postDelayed(idleRelease, hiddenReleaseMs)
         }
@@ -206,6 +207,11 @@ internal object PhoneMirror {
      * The engine's level rose while the renderer is hidden: an already scheduled release moves
      * earlier (never later). Called on level transitions only.
      */
+    internal fun onOptionalWorkPressure() {
+        if (visible || web == null || releaseDeadline == 0L) return
+        onPerformanceLevel(PerfLevel.ELEVATED) // hidden release only, never visible mirror cap
+    }
+
     internal fun onPerformanceLevel(level: PerfLevel) {
         if (visible || web == null || releaseDeadline == 0L) return
         val next = HiddenReleasePolicy.deadline(hiddenAt, releaseDeadline, level)
@@ -617,6 +623,13 @@ internal object PhoneMirror {
     @Volatile private var trimLevel = 0
     private var memoryCheckedAt = 0L
     private var memoryCached = MemoryLevel.OK
+    // More conservative 10% available / 12% recovery, two distinct 10s samples.
+    private val optionalMemory = OptionalPressureSignal(900, 880, 35_000L)
+    internal fun optionalMemoryPressure(): Boolean {
+        if (!::app.isInitialized) return false
+        memoryLevel()
+        return optionalMemory.active(SystemClock.elapsedRealtime())
+    }
 
     /** Android asked the app to trim while running: its own judgement of memory pressure. */
     fun onTrimMemory(level: Int) {
@@ -640,6 +653,8 @@ internal object PhoneMirror {
         val info = android.app.ActivityManager.MemoryInfo()
         runCatching { (app.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(info) }
         memoryCached = PhoneMirrorPolicy.memoryLevel(info.availMem, info.totalMem, info.lowMemory, recentTrim)
+        optionalMemory.update(OptionalMemoryPressure.usedPermille(info.availMem, info.totalMem), now,
+            urgent = info.lowMemory || recentTrim >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)
         return memoryCached
     }
 

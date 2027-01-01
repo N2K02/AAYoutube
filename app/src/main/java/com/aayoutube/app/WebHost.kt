@@ -583,6 +583,7 @@ object WebHost {
         val cfg = Features.current.toJson().put("decodeCaps", DecoderCapabilities.json())
             .put("thermal", thermalStatus())
             .put("perfLevel", PerformanceMonitor.level.value.ordinal)
+            .put("optionalWorkPressure", PerformanceMonitor.optionalWorkPressure)
             .put("diagMs", PerformanceMonitor.diagnosticsIntervalMs())
         PlaybackHabits.adapt(cfg, Features.current)
         return "if(window.top===window.self)window.__AAY_BRIDGE_TOKEN=" +
@@ -1486,6 +1487,7 @@ object WebHost {
     private val recentWebCpu = ArrayDeque<Int>()
     private val previewPressure = ProcessPressurePolicy()
     internal fun underProcessPressure(): Boolean = previewPressure.active(SystemClock.elapsedRealtime())
+    internal fun underOptionalProcessPressure(): Boolean = previewPressure.optionalActive(SystemClock.elapsedRealtime())
 
     internal fun onJsPerformance(payload: String, generation: Int) {
         if (payload.length > 1024) return
@@ -1539,7 +1541,7 @@ object WebHost {
 
     /** Adaptive performance level changed: page-side work, quality ceiling and diagnostics window follow. */
     internal fun applyPerformanceLevel(level: PerfLevel) {
-        js("window.__aay&&window.__aay.perfLevel&&window.__aay.perfLevel(${level.ordinal},${PerformanceMonitor.diagnosticsIntervalMs()})")
+        js("window.__aay&&window.__aay.perfLevel&&window.__aay.perfLevel(${level.ordinal},${PerformanceMonitor.diagnosticsIntervalMs()},${PerformanceMonitor.optionalWorkPressure})")
     }
 
     /** Called only for explicit player-quality menu picks, never for adaptive playback changes. */

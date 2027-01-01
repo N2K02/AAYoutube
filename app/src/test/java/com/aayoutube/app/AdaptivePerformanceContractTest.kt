@@ -51,7 +51,7 @@ class AdaptivePerformanceContractTest {
     @Test fun engineLogsTransitionsAndRecoversWithoutOtherActivity() {
         val monitor = kt("PerformanceMonitor.kt")
         assertTrue(monitor.contains("AppLog.add(\"PERF-STATE\""))
-        assertTrue(monitor.contains("if (result.needsRecoveryTick) main.postDelayed(recoveryTick, RECOVERY_TICK_MS)"))
+        assertTrue(monitor.contains("if (result.needsRecoveryTick || optionalWorkPressure) main.postDelayed(recoveryTick, RECOVERY_TICK_MS)"))
         assertTrue(monitor.contains("main.removeCallbacks(recoveryTick)"))
         // Battery comes from the sticky broadcast: no receiver stays registered.
         assertTrue(monitor.contains("registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))"))
@@ -132,9 +132,10 @@ class AdaptivePerformanceContractTest {
 
     @Test fun frameCallbacksAreSelfContained() {
         val js = read("assets/aay.js")
-        assertTrue(js.contains("if (playing && !perf.rvfcHandle && typeof v.requestVideoFrameCallback === 'function')"))
+        assertTrue(js.contains("if (playing && visible && !pageHidden() && !perf.rvfcHandle && typeof v.requestVideoFrameCallback === 'function')"))
         assertTrue(js.contains("perf.rvfcSrc.cancelVideoFrameCallback(perf.rvfcHandle)"))
-        assertTrue(js.contains("if (src !== perf.rvfcSrc) return; // obsolete element"))
+        assertTrue(js.contains("++perf.rvfcEpoch"))
+        assertTrue(js.contains("if (src !== perf.rvfcSrc || epoch !== perf.rvfcEpoch || pageHidden()) return; // obsolete or hidden element"))
     }
 
     @Test fun positionPersistenceUsesThePolicyAndQuitStillSavesAtOnce() {
@@ -181,10 +182,10 @@ class AdaptivePerformanceContractTest {
         val js = read("assets/aay.js")
         // Level handler and ceilings.
         assertTrue(js.contains("var PERF_CAP_H = [0, 0, 1080, 720], PERF_WORK_SCALE = [1, 2, 2, 3];"))
-        assertTrue(js.contains("A.perfLevel = function (level, diagMs)"))
+        assertTrue(js.contains("A.perfLevel = function (level, diagMs, optional)"))
         // Hidden page: observer disconnected, slow keep-alive tick instead.
         assertTrue(js.contains("pageObserver.disconnect(); pageObserved = false;"))
-        assertTrue(js.contains("hiddenTickTimer = setInterval(schedTick, 12000)"))
+        assertTrue(js.contains("hiddenTickTimer = setInterval(tick, 12000)"))
         // No repeated identical bridge reports; changes still immediate.
         assertTrue(js.contains("if (json === lastStateJson && sentAt - lastStateAt < STATE_REPEAT_MS)"))
         // Periodic position report pauses while buffering/seeking.

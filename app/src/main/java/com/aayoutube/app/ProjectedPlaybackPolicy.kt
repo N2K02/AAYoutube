@@ -155,15 +155,19 @@ internal object FrameDarkness {
 /** Rate-limited main-process pressure, not renderer CPU or hardware GPU utilisation. */
 internal class ProcessPressurePolicy {
     private var streak = 0
+    private val optional = OptionalPressureSignal(80, 55, 150_000L)
     private var sampledAt = Long.MIN_VALUE / 2
     fun update(cpuPercent: Int, nowMs: Long) {
+        optional.update(cpuPercent, nowMs)
         if (cpuPercent < 0) return
         if (nowMs - sampledAt > 75_000L) streak = 0
         sampledAt = nowMs
         streak = if (cpuPercent >= 120) (streak + 1).coerceAtMost(2) else 0
     }
     fun active(nowMs: Long): Boolean = streak >= 2 && nowMs - sampledAt in 0..75_000L
-    fun reset() { streak = 0; sampledAt = Long.MIN_VALUE / 2 }
+    /** Earlier pressure only affects optional work, never the existing playback ceiling. */
+    fun optionalActive(nowMs: Long): Boolean = optional.active(nowMs)
+    fun reset() { streak = 0; sampledAt = Long.MIN_VALUE / 2; optional.reset() }
 }
 
 internal object CaptureBudget {

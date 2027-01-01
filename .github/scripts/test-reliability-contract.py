@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 import unittest
 import struct
-from emulator_check import PACKAGE, active_jobs, launch_times, pss_kb, service_records, status_bar_contrast, title_matches, mobile_quality_target
+from emulator_check import PACKAGE, active_jobs, launch_times, pss_kb, service_records, status_bar_contrast, title_matches, mobile_quality_target, audio_compatibility_target
 
 class ReliabilityParserTest(unittest.TestCase):
     def test_cold_start(self):
@@ -37,6 +37,14 @@ class ReliabilityParserTest(unittest.TestCase):
         self.assertTrue(title_matches("About & updates", "About & updates"))
         self.assertFalse(title_matches("About & updates, Update check", "About"))
         self.assertFalse(title_matches("Playback & video", "Playback"))
+
+    def test_audio_compatibility_targets_exact_button_not_explanatory_text(self):
+        points = [("Audio compatibility", 80, 400),
+                  ("Prefer AAC-LC or Opus only when supported", 80, 600)]
+        self.assertIsNone(audio_compatibility_target(points, "Prefer AAC-LC"))
+        self.assertEqual((160, 800), audio_compatibility_target(points + [("Prefer AAC-LC",160,800)], "Prefer AAC-LC"))
+        self.assertIsNone(audio_compatibility_target(points + [("Prefer AAC-LC",160,800),("Prefer AAC-LC",320,800)], "Prefer AAC-LC"))
+        self.assertIsNone(audio_compatibility_target([("Auto",160,800)], "Auto (default)"))
 
     def test_mobile_quality_target_rejects_same_wifi_label_and_overscroll(self):
         points = [("Video quality", 100, 100), ("480p", 150, 200),

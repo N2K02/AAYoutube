@@ -92,13 +92,11 @@ jobs:
           fi
           echo "Version: $ver (previous: ${last:-none})"
 
-          # Release notes = commit titles since the previous release (or the last old-style build).
-          prev=""
-          if [ -n "$last" ] && git rev-parse -q --verify "refs/tags/$last" >/dev/null; then prev="$last"; fi
-          [ -n "$prev" ] || prev=$(git tag -l 'build-*' | sort -V | tail -1 || true)
-          if [ -n "$prev" ]; then range="$prev..HEAD"; else range="HEAD"; fi
-          changes=$(git log --no-merges --pretty='- %s' $range | head -40)
-          [ -n "$changes" ] || changes="- Rebuild, no code changes"
+          # User-facing notes are curated independently for each APK channel.
+          channel=Stable
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then channel=Experimental; fi
+          python3 .github/scripts/test-curated-release-notes.py
+          changes=$(python3 .github/scripts/curated_release_notes.py "$channel")
           {
             echo "## $APP $ver"
             echo "Version code: $VERSION_CODE"
@@ -109,7 +107,7 @@ jobs:
             echo "### Install"
             echo "Download the APK below and install it on your phone."
             echo
-            echo "_Built from \`${BUILD_COMMIT::7}\`${prev:+ · changes since \`$prev\`}_"
+            echo "_Built from \`${BUILD_COMMIT::7}\`_"
           } > release-notes.md
           cat release-notes.md
 

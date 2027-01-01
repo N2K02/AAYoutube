@@ -253,6 +253,32 @@ def select_mobile_quality(wanted):
     raise CheckFailed("Cannot find uniquely labelled mobile resolution " + wanted)
 
 
+def audio_compatibility_target(points, wanted):
+    """The explanation describes each label too. Only a unique exact button is actionable."""
+    if wanted not in ("Auto (default)", "Prefer AAC-LC", "Prefer Opus"):
+        return None
+    hits = [(x, y) for label, x, y in points if label == wanted]
+    return hits[0] if len(hits) == 1 else None
+
+
+def select_audio_compatibility(wanted, click=True):
+    # A long paragraph can be visible while the wrapping buttons are below it.
+    if not audio_compatibility_target(nodes(), wanted):
+        if not any("Audio compatibility" in text for text in texts()):
+            find_setting("Audio compatibility")
+    for direction in ((1550,1250), (1250,1550)):
+        for _ in range(12):
+            target = audio_compatibility_target(nodes(), wanted)
+            if target:
+                if click:
+                    shell(f"input tap {target[0]} {target[1]}")
+                    time.sleep(1.2)
+                return
+            shell(f"input swipe 540 {direction[0]} 540 {direction[1]} 350")
+            time.sleep(.8)
+    raise CheckFailed("Cannot find unique audio compatibility button " + wanted)
+
+
 def quality():
     """the video quality can be chosen for Wi-Fi and for mobile data"""
     become_root()
@@ -261,10 +287,8 @@ def quality():
     select_mobile_quality("480p")
     wait_for("the choice for mobile data is saved", lambda: 'name="mobileQuality">large' in shell(f"cat {PREFS}"), 15)
     # Actual installed minified Settings controls, persisted on-device.
-    find("Audio compatibility")
     for label, value in (("Prefer AAC-LC", "aac-lc"), ("Prefer Opus", "opus")):
-        find(label)
-        tap(label)
+        select_audio_compatibility(label)
         wait_for("audio compatibility saves " + value, lambda:
                  f'name="audioCompatibility">{value}<' in shell(f"cat {PREFS}"), 15)
     screenshot("audio-compatibility-opus")
@@ -276,10 +300,9 @@ def quality():
              'name="audioCompatibility">opus<' in shell(f"cat {PREFS}"), 20)
     settings()
     tap_setting("Features")
-    find("Prefer Opus")
+    select_audio_compatibility("Prefer Opus", click=False)
     screenshot("audio-compatibility-reopened")
-    find("Auto (default)")
-    tap("Auto (default)")
+    select_audio_compatibility("Auto (default)")
     wait_for("audio compatibility restores Auto", lambda:
              'name="audioCompatibility">auto<' in shell(f"cat {PREFS}"), 15)
     screenshot("audio-compatibility-settings")

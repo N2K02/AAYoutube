@@ -24,6 +24,7 @@ function playerPage(options = {}) {
   const perfReports = [];
   const observers = [];
   const frames = [];
+  let centerQueries = 0;
   const localStorage = {
     getItem(key) { return qualityStorage.get(key) || null; },
     setItem(key, value) { qualityStorage.set(key, String(value)); },
@@ -85,7 +86,7 @@ function playerPage(options = {}) {
         return options.noVideo ? null : activeVideo;
       return dom ? dom.querySelectorAll(selector)[0] || null : null;
     }
-    querySelectorAll(selector) { return dom ? dom.querySelectorAll(selector) : []; }
+    querySelectorAll(selector) { if (selector.includes(".player-control-play-pause-icon")) centerQueries++; return dom ? dom.querySelectorAll(selector) : []; }
     getElementById(id) {
       if (dom && dom.byId(id)) return dom.byId(id);
       if ((options.quality || options.skipPlayer) && id === 'movie_player') {
@@ -196,6 +197,8 @@ function playerPage(options = {}) {
     runFrame() { for (const fn of frames.splice(0)) fn(); },
     window, navigator, video, seekBar, document, location, classNames, styleElements, stateReports, accountReports, lyricReports, requests, qualityCalls, selectedQualities, selectedSpeeds, qualityStorage, perfReports,
     runIntervals() { for (const fn of intervals) if (fn) fn(); },
+    get centerQueries() { return centerQueries; },
+    get activeIntervals() { return intervals.filter(Boolean).length; },
     advance(ms) { clock.t += ms; },
     setRealHidden(on) { pageState.hidden = !!on; },
     emitWindow(type, event) {
@@ -4756,4 +4759,41 @@ test('MediaCapabilities returns original audio result unless preferred native co
   assert.equal(mixed.supported,true);
   const unavailable=playerPage({cfg:{audioCompatibility:'opus',decodeCaps:{}},audioDecodingInfo:x=>Promise.resolve({supported:x.audio.contentType!==OPUS_AUDIO,smooth:true})});
   assert.equal((await unavailable.navigator.mediaCapabilities.decodingInfo(cfg)).supported,true);
+});
+
+
+test('optional pressure never changes already selected video quality', () => {
+  const p=playerPage({quality:true,cfg:{preferredQuality:'hd1080'}});
+  p.flush();
+  const calls=p.qualityCalls.length;
+  p.window.__aay.perfLevel(0,30000,true);
+  p.advance(31000);p.runIntervals();p.flush();
+  p.window.__aay.perfLevel(0,30000,false);
+  assert.equal(p.qualityCalls.length,calls);
+});
+
+test('hidden audio suspends visual DOM and compositor probes, visible PiP restores them', () => {
+  const p=playerPage(), a=p.window.__aay, requests=[], cancelled=[];
+  let next=0;
+  p.video.requestVideoFrameCallback=fn=>{requests.push({fn,id:++next});return next;};
+  p.video.cancelVideoFrameCallback=id=>cancelled.push(id);
+  p.flush();p.advance(31000);p.runIntervals();
+  assert.equal(requests.length,1);
+  a.setBg(true);p.flush();
+  assert.deepEqual(cancelled,[1]);assert.equal(a.pageObserved(),false);
+  const before=p.centerQueries, count=p.activeIntervals;
+  for(let i=0;i<3;i++){
+    p.video.currentTime+=31;p.advance(31000);p.video.trigger('playing');p.runIntervals();p.flush();
+  }
+  assert.equal(p.centerQueries,before,'zero hidden centre-control DOM traversal');
+  assert.equal(requests.length,1,'no fresh hidden compositor callbacks');
+  assert.equal(p.activeIntervals,count,'hidden intervals remain bounded');
+  assert.equal(p.perfReports.at(-1).displayed,-1);
+  a.pip(true);p.flush();p.advance(31000);p.runIntervals();
+  assert.equal(a.pageObserved(),true);assert.ok(requests.length>=2);
+  requests[0].fn(0,{presentedFrames:200000});
+  assert.ok(a.perf().rvfcHandle>0,'obsolete request must not clear new callback');
+  a.pip(false);a.setBg(true);p.flush();
+  assert.equal(a.pageObserved(),false);
+  a.setBg(false);p.flush();assert.equal(a.pageObserved(),true);
 });
