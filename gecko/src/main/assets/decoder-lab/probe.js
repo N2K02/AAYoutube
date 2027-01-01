@@ -1,6 +1,21 @@
 (() => {
   "use strict";
-  let previous = null;
+  let previous = null, playedId = "";
+  function reportPlayer() {
+    const v = document.querySelector("video");
+    const u = new URL(location.href);
+    const id = u.pathname === "/watch" ? u.searchParams.get("v") : (u.pathname.match(/^\/(?:shorts|live)\/([A-Za-z0-9_-]{11})\/?$/)||[])[1];
+    const valid = /^[A-Za-z0-9_-]{11}$/.test(id||"") ? id : "";
+    if (!valid || playedId !== valid) playedId = "";
+    const playing = !!(valid && v && !v.paused && !v.ended && v.readyState >= 2 && !document.querySelector(".ad-showing"));
+    if (playing) playedId=valid;
+    const position = v && Number.isFinite(v.currentTime) ? Math.floor(v.currentTime) : -1;
+    browser.runtime.sendNativeMessage("decoderLab",{kind:"playerState",id:valid,playing,played:!!valid&&playedId===valid&&!document.querySelector(".ad-showing"),position,title:document.title.slice(0,200)}).catch(()=>{});
+  }
+  window.addEventListener("play",reportPlayer,true);
+  window.addEventListener("pause",reportPlayer,true);
+  window.addEventListener("seeked",reportPlayer,true);
+  setInterval(reportPlayer,5000);
   function sample() {
     const v = document.querySelector("video");
     if (!v || v.paused || v.ended || v.seeking || v.readyState < 3 || v.muted || v.volume === 0) { previous = null; return; }

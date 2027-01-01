@@ -24,6 +24,11 @@ internal object GeckoHost {
         private set
     private var media: MediaSession? = null
     val hasMedia get() = media != null
+    var videoId by mutableStateOf("")
+        private set
+    private var lastPageVideoId=""
+    fun favourite(){GeckoLibrary.toggle(videoId,title,artist)}
+    fun openSaved(id:String,seconds:Long=0){GeckoLibrary.url(id,seconds)?.let(::open)}
     var backgroundAudio by mutableStateOf(true)
         private set
     var recoveryEnabled by mutableStateOf(true)
@@ -110,8 +115,9 @@ internal object GeckoHost {
     fun ensure(ctx: Context): GeckoSession {
         session?.let { return it }
         context=ctx.applicationContext
+        GeckoLibrary.init(context)
         val prefs=context.getSharedPreferences("gecko_settings",Context.MODE_PRIVATE)
-        backgroundAudio=prefs.getBoolean("background_audio",true);recoveryEnabled=prefs.getBoolean("recovery_enabled",true)
+        backgroundAudio=prefs.getBoolean("background_audio",context.getSharedPreferences("aay_features",Context.MODE_PRIVATE).getBoolean("backgroundPlay",true));recoveryEnabled=prefs.getBoolean("recovery_enabled",true)
         resetRecovery()
         val rt=runtime ?: run {
             val config=File(context.filesDir,"gecko-config.yaml")
@@ -120,7 +126,7 @@ internal object GeckoHost {
         }
         val s=GeckoSession(GeckoSessionSettings.Builder().suspendMediaWhenInactive(false).userAgentMode(GeckoSessionSettings.USER_AGENT_MODE_MOBILE).build())
         session=s
-        ready=false; pendingUri=HOME
+        ready=false; pendingUri=if(context.getSharedPreferences("aay_features",Context.MODE_PRIVATE).getBoolean("resumeLastPage",false)) GeckoLibrary.url(GeckoLibrary.lastId,GeckoLibrary.lastSeconds)?:HOME else HOME
         val mine=++generation
         s.contentDelegate=object : GeckoSession.ContentDelegate {
             override fun onTitleChange(session: GeckoSession,title: String?) {
@@ -161,6 +167,17 @@ internal object GeckoHost {
                     override fun onMessage(nativeApp: String,message: Any,sender: WebExtension.MessageSender): GeckoResult<Any>? {
                         if(generation!=mine || sender.session!==s || nativeApp!="decoderLab") return null
                         val d=message as? JSONObject ?: return null
+                        if(d.optString("kind")=="playerState"){
+                            val id=d.optString("id").takeIf(GeckoLibrary::validId).orEmpty()
+                            if(id!=lastPageVideoId){lastPageVideoId=id;videoId="";resetRecovery()}
+                            val seconds=d.optLong("position",-1)
+                            if(d.optBoolean("playing") && id.isNotEmpty() && seconds in 0L..604800L){
+                                videoId=id;GeckoLibrary.record(id,d.optString("title").take(200),artist,seconds)
+                            } else if(id.isNotEmpty() && id==videoId && seconds in 0L..604800L && d.optBoolean("played")) {
+                                GeckoLibrary.record(id,d.optString("title").take(200),artist,seconds)
+                            }
+                            return null
+                        }
                         val kind=d.optString("kind").takeIf { it=="gecko-decoded" || it=="browser-total" } ?: return null
                         val elapsed=d.optLong("elapsedMs",-1); val advance=d.optLong("advanceMs",-1); val frames=d.optLong("frames",-1)
                         evidence=GeckoPolicy.evidence(elapsed,advance,frames,d.optDouble("rate"),d.optBoolean("same"),kind=="gecko-decoded")
@@ -192,7 +209,7 @@ internal object GeckoHost {
     private fun syncPriority(){
         session?.setPriorityHint(if(GeckoPolicy.highPriority(foreground,playing)) GeckoSession.PRIORITY_HIGH else GeckoSession.PRIORITY_DEFAULT)
     }
-    fun open(url: String) { if(allowed(url)) { resetRecovery();pendingUri=url; if(ready) session?.loadUri(url) } }
+    fun open(url: String) { if(allowed(url)) { videoId="";lastPageVideoId="";resetRecovery();pendingUri=url; if(ready) session?.loadUri(url) } }
     fun home()=open(HOME)
     fun back() { session?.goBack() }
     fun play() { pauseRequested=false;media?.play() }
@@ -203,7 +220,7 @@ internal object GeckoHost {
     fun seek(ms: Long) { if(supports(MediaSession.Feature.SEEK_TO)) GeckoPolicy.seek(ms,durationMs)?.let { media?.seekTo(it / 1000.0,false) } }
     fun stopPlayback() { pauseRequested=true;stalls=0;media?.stop(); updatePlaying(false); GeckoPlaybackService.instance?.finishPlayback() }
     fun quit() {
-        generation++; ready=false; handler.removeCallbacks(thermalSample);media?.stop(); media=null; resetMediaState(); playing=false
+        GeckoSleep.cancel();videoId="";lastPageVideoId="";generation++; ready=false; handler.removeCallbacks(thermalSample);media?.stop(); media=null; resetMediaState(); playing=false
         screenVisible=false;browserVisible=false;foreground=false;thermalLevel=0;thermalChanged=0;thermalCalm=Long.MIN_VALUE/2
         GeckoPlaybackService.instance?.finishPlayback()
         session?.close(); session=null; status="Stopped"

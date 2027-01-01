@@ -42,6 +42,7 @@ class GeckoPlaybackService : MediaBrowserService() {
     }
     override fun onCreate() {
         super.onCreate(); instance=this
+        GeckoLibrary.init(this)
         val filter=IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
         if(Build.VERSION.SDK_INT>=33) registerReceiver(noisy,filter,Context.RECEIVER_NOT_EXPORTED)
         else registerReceiver(noisy,filter)
@@ -50,7 +51,10 @@ class GeckoPlaybackService : MediaBrowserService() {
         controls=MediaSession(this,"AAYouTube").apply {
             setCallback(object : MediaSession.Callback() {
                 override fun onPlay() { if(GeckoHost.hasMedia){stopping=false;GeckoHost.play()} }
-                override fun onPlayFromMediaId(mediaId:String?,extras:Bundle?){if(mediaId=="current" && GeckoHost.hasMedia){stopping=false;GeckoHost.play()}}
+                override fun onPlayFromMediaId(mediaId:String?,extras:Bundle?){
+                    if(mediaId=="current" && GeckoHost.hasMedia){stopping=false;GeckoHost.play()}
+                    else if(mediaId!=null && GeckoHost.session!=null && (GeckoLibrary.recents+GeckoLibrary.favourites).any{it.id==mediaId}) GeckoHost.openSaved(mediaId)
+                }
                 override fun onPause()=GeckoHost.pause()
                 override fun onStop()=GeckoHost.stopPlayback()
                 override fun onSkipToNext()=GeckoHost.next()
@@ -131,12 +135,18 @@ class GeckoPlaybackService : MediaBrowserService() {
             }.getOrDefault(false))
         return if(trusted) BrowserRoot("root",null) else null
     }
+    internal fun libraryChanged(){notifyChildrenChanged("recent");notifyChildrenChanged("favourites")}
     override fun onLoadChildren(parentId:String,result:Result<MutableList<MediaBrowser.MediaItem>>){
         val items=mutableListOf<MediaBrowser.MediaItem>()
         if(parentId=="root" && GeckoHost.hasMedia) {
             items.add(MediaBrowser.MediaItem(MediaDescription.Builder().setMediaId("current")
                 .setTitle(GeckoHost.title).setSubtitle(GeckoHost.artist).build(),MediaBrowser.MediaItem.FLAG_PLAYABLE))
         }
+        if(parentId=="root"){
+            for((id,label) in listOf("recent" to "Recently played","favourites" to "Favourites")) items.add(MediaBrowser.MediaItem(MediaDescription.Builder().setMediaId(id).setTitle(label).build(),MediaBrowser.MediaItem.FLAG_BROWSABLE))
+        }
+        val saved=when(parentId){"recent"->GeckoLibrary.recents;"favourites"->GeckoLibrary.favourites;else->emptyList()}
+        saved.forEach{items.add(MediaBrowser.MediaItem(MediaDescription.Builder().setMediaId(it.id).setTitle(it.title).setSubtitle(it.artist).build(),MediaBrowser.MediaItem.FLAG_PLAYABLE))}
         result.sendResult(items)
     }
     override fun onDestroy(){

@@ -50,6 +50,7 @@ class GeckoMainActivity : ComponentActivity() {
         view=browser; if(savedInstanceState==null) handle(intent)
         setContent { AAYoutubeTheme {
             LaunchedEffect(started,settings,pip,autoPip,GeckoHost.playing,GeckoHost.thermalLevel) { updatePip() }
+            LaunchedEffect(GeckoHost.status){if(GeckoHost.status=="Stopped")finishAndRemoveTask()}
             BackHandler(enabled=!pip) { if(settings) changeSettings(false) else GeckoHost.back() }
             Surface(Modifier.fillMaxSize()) {
                 Column(if(pip) Modifier.fillMaxSize() else Modifier.fillMaxSize().safeDrawingPadding()) {
@@ -79,9 +80,17 @@ class GeckoMainActivity : ComponentActivity() {
                         dev.n2k02.theme.N2K02SettingsToggleRow(title="Recover stalled playback",subtitle="One bounded resume attempt; never restart a user-paused video.",checked=GeckoHost.recoveryEnabled,onCheckedChange={GeckoHost.changeRecoveryEnabled(it)})
                         Text("Thermal policy level: ${GeckoHost.thermalLevel}")
                         Text("Decoder evidence: ${GeckoHost.evidence}")
+                        GeckoLibraryPanel { id,seconds -> changeSettings(false);GeckoHost.openSaved(id,seconds) }
+                        GeckoSleepPanel()
                         GeckoUpdaterPanel()
                         Text("Logs",style=MaterialTheme.typography.titleMedium);Text(GeckoHost.logs,style=MaterialTheme.typography.bodySmall)
-                    } else AndroidView(factory={browser},modifier=Modifier.fillMaxSize())
+                    } else {
+                        if(!pip && GeckoHost.videoId.isNotEmpty()) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){
+                            TextButton(onClick={if(GeckoHost.playing)GeckoHost.pause() else GeckoHost.play()}){Text(if(GeckoHost.playing)"Pause" else "Play")}
+                            TextButton(onClick={GeckoHost.favourite()}){Text(if(GeckoLibrary.favourites.any{it.id==GeckoHost.videoId})"Remove favourite" else "Favourite")}
+                        }
+                        AndroidView(factory={browser},modifier=Modifier.weight(1f).fillMaxWidth())
+                    }
                 }
             }
         } }
@@ -90,7 +99,7 @@ class GeckoMainActivity : ComponentActivity() {
     private fun syncVisibility(){GeckoHost.visibility(started,pip||!settings);updatePip()}
     private fun handle(intent:Intent?) {
         val url=when(intent?.action) {Intent.ACTION_VIEW->intent.dataString;Intent.ACTION_SEND->intent.getStringExtra(Intent.EXTRA_TEXT);else->null}
-        if(url!=null) { changeSettings(false); GeckoHost.open(url.trim()) }
+        if(url!=null) { changeSettings(false); val link=YouTubeSharedLink.find(url)?.replaceFirst("http://","https://");if(link!=null)GeckoHost.open(link) else if(intent?.action==Intent.ACTION_VIEW)GeckoHost.open(url.trim()) }
     }
     override fun onNewIntent(intent:Intent) {super.onNewIntent(intent);setIntent(intent);handle(intent)}
     override fun onResume(){super.onResume();GeckoUpdater.resume(this)}
