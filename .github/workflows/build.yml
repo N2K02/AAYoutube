@@ -29,6 +29,9 @@ jobs:
   build:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      version_code: ${{ steps.version.outputs.version_code }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -57,6 +60,7 @@ jobs:
         run: bash .github/scripts/test-public-version.sh
 
       - name: Work out version and release notes
+        id: version
         env:
           REQUESTED: ${{ github.event.inputs.version }}
           GH_TOKEN: ${{ github.token }}
@@ -85,6 +89,8 @@ jobs:
           echo "VERSION=$ver" >> "$GITHUB_ENV"
           VERSION_CODE=$(python3 .github/scripts/version_code.py "$GITHUB_REPOSITORY" "$GITHUB_RUN_NUMBER")
           echo "VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
           if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
             echo "VERSION_SUFFIX=-experimental.$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
           else
@@ -194,3 +200,44 @@ jobs:
               --title "$EXPERIMENTAL_TITLE" \
               --notes-file release-notes.md --prerelease --latest=false
           fi
+
+  decoder-lab:
+    # Separate optional test artifact; never publish it through the normal updater.
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: ./.github/actions/setup-timed-text
+        with:
+          host-parity: 'true'
+      - name: Build and sign optional decoder lab
+        env:
+          N2K02_PACKAGES_TOKEN: ${{ secrets.N2K02_PACKAGES_TOKEN }}
+          SIGNING_PASSPHRASE: ${{ secrets.SIGNING_PASSPHRASE }}
+          VERSION: ${{ needs.build.outputs.version }}
+          VERSION_CODE: ${{ needs.build.outputs.version_code }}
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          node --check app/src/geckoLab/assets/decoder-lab/probe.js
+          ./gradlew --no-daemon testDebugUnitTest assembleDebug -PenableGeckoLab=true -PuseN2K02Libraries=true -PappVersion="$VERSION" -PappVersionCode="$VERSION_CODE" -PappVersionSuffix="-experimental.$GITHUB_RUN_NUMBER-gecko-lab"
+          K="$RUNNER_TEMP/decoder-lab-keys"; mkdir -p "$K"; chmod 700 "$K"
+          trap 'rm -rf "$K"' EXIT
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in signing/keys.tar.enc -pass env:SIGNING_PASSPHRASE | tar -xf - -C "$K"
+          BT=$(ls -d "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/* | sort -V | tail -1)
+          export RP=$(cat "$K/release.pass")
+          "$BT/apksigner" sign --ks "$K/release.p12" --ks-pass env:RP --ks-key-alias release --key-pass env:RP --out AAYoutube-decoder-lab.apk app/build/outputs/apk/debug/app-debug.apk
+          "$BT/apksigner" verify AAYoutube-decoder-lab.apk
+          python3 .github/scripts/verify_timed_text_apk.py AAYoutube-decoder-lab.apk
+          "$BT/zipalign" -c -P 16 4 AAYoutube-decoder-lab.apk
+      - uses: actions/upload-artifact@v7
+        with:
+          name: AAYoutube-decoder-lab
+          path: AAYoutube-decoder-lab.apk
