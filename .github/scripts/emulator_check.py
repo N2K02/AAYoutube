@@ -10,6 +10,7 @@ import time
 import json
 import os
 import re
+import struct
 import xml.etree.ElementTree as ET
 
 from emulator import (OUT, CheckFailed, alive, back, become_root, focused, install, launch, nodes, ok, run, screenshot, see, shell, tap,
@@ -33,6 +34,34 @@ def find(text, swipes=8):
             return
         swipe()
     raise CheckFailed(f"never found {text!r}: {texts()}")
+
+
+def status_bar_contrast(raw, dark):
+    """Require contrasting clock glyphs on the actual opaque status bar.
+    Raw Android screencap header is 12/16 bytes followed by packed RGBA/RGBX.
+    Sample only top-left (clock), not media, battery color, or app content.
+    """
+    if len(raw) < 12: raise ValueError("missing raw screenshot")
+    width, height, fmt = struct.unpack_from("<III", raw)
+    header = len(raw) - width * height * 4
+    if not (100 <= width <= 4096 and 100 <= height <= 4096 and fmt in (1,2,5) and header in (12,16)):
+        raise ValueError("unexpected raw screenshot layout")
+    levels = []
+    for y in range(height // 20):
+        for x in range(width // 5):
+            at = header + (y * width + x) * 4
+            levels.append(sum(raw[at:at+3]) // 3)
+    levels.sort()
+    background = levels[len(levels)//2]
+    marks = sum(1 for value in levels if value >= 195) if dark else sum(1 for value in levels if value <= 65)
+    minimum = max(25, width * height // 80000)
+    return (background <= 90 if dark else background >= 165) and marks >= minimum
+
+
+def check_status_bar_contrast(dark):
+    wait_for("light clock glyphs in dark mode" if dark else "dark clock glyphs in light mode",
+             lambda: status_bar_contrast(adb("exec-out", "screencap", binary=True), dark), 15)
+
 
 
 def find_setting(label):
@@ -169,8 +198,11 @@ def comes_back():
     time.sleep(3)
     settings()
     screenshot("8-dark-settings")
+    check_status_bar_contrast(True)
     shell("cmd uimode night no")
     time.sleep(2)
+    check_status_bar_contrast(False)
+    screenshot("8-light-after-live-change")
 
 
 def large_text():
@@ -184,6 +216,7 @@ def large_text():
         see("Make watching your own")
         see("Features")
         screenshot("9-dark-large-settings")
+        check_status_bar_contrast(True)
         find_setting("About")
         tap("About")
         see("Under the hood")

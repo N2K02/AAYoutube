@@ -15,6 +15,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.mutableStateOf
+import androidx.core.view.WindowCompat
 
 /**
  * The screen. Runs in the ":web" process, next to the WebView. It also tells the media service
@@ -60,6 +61,7 @@ class MainActivity : ComponentActivity() {
         // On the car display a reopened video plays by itself; on the phone it waits for you.
         WebHost.setCarScreen(!onPhoneScreen())
         enableEdgeToEdge()
+        updatePhoneSystemBarContrast(resources.configuration)
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
@@ -286,10 +288,22 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** This activity handles uiMode changes rather than being recreated.
+     * Update appearance only: never show/hide the bars or touch the player or car window. */
+    private fun updatePhoneSystemBarContrast(config: Configuration) {
+        if (!onPhoneScreen()) return
+        val dark = (config.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !dark
+            isAppearanceLightNavigationBars = !dark
+        }
+    }
+
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         // The screen can move between the phone and the car display without being recreated.
         WebHost.setCarScreen(!onPhoneScreen())
+        updatePhoneSystemBarContrast(newConfig)
     }
 
     /** Android 15 and newer say when the move begins. */

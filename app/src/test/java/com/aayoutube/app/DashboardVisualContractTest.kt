@@ -27,4 +27,16 @@ class DashboardVisualContractTest {
         assertTrue(info.contains("N2K02DashboardStatusChip(r.value"))
         assertFalse(info.contains("Text(\"About\","))
     }
+    @Test fun liveNightModeRefreshesPhoneSystemBarAppearanceOnly() {
+        val main=source("MainActivity")
+        val update=main.substringAfter("private fun updatePhoneSystemBarContrast(")
+            .substringBefore("override fun onConfigurationChanged(")
+        assertTrue(update.contains("if (!onPhoneScreen()) return"))
+        assertTrue(update.contains("UI_MODE_NIGHT_MASK"))
+        assertTrue(update.contains("isAppearanceLightStatusBars = !dark"))
+        assertTrue(update.contains("isAppearanceLightNavigationBars = !dark"))
+        assertFalse(update.contains(".hide(") || update.contains(".show("))
+        val change=main.substringAfter("override fun onConfigurationChanged(").substringBefore("override fun onPictureInPicture")
+        assertTrue(change.contains("updatePhoneSystemBarContrast(newConfig)"))
+    }
 }

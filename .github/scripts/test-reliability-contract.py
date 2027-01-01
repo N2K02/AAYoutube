@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import unittest
-from emulator_check import PACKAGE, active_jobs, launch_times, pss_kb, service_records
+import struct
+from emulator_check import PACKAGE, active_jobs, launch_times, pss_kb, service_records, status_bar_contrast
 
 class ReliabilityParserTest(unittest.TestCase):
     def test_cold_start(self):
@@ -15,6 +16,21 @@ class ReliabilityParserTest(unittest.TestCase):
         self.assertFalse(active_jobs(f"Registered jobs:\n{PACKAGE}/.worker\nActive jobs:\nPending jobs:\n{PACKAGE}/.worker"))
         self.assertTrue(active_jobs(f"Active jobs:\n{PACKAGE}/.worker\nPending jobs:"))
         self.assertIsNone(active_jobs("unrecognized job state"))
+
+    def test_status_bar_clock_requires_contrast_in_both_themes(self):
+        w,h=400,800
+        def fake(bg,ink,header):
+            data=bytearray(bytes((bg,bg,bg,255))*(w*h))
+            for y in range(12,24):
+                for x in range(20,50):
+                    at=(y*w+x)*4
+                    data[at:at+4]=bytes((ink,ink,ink,255))
+            return struct.pack("<III",w,h,1)+bytes(header-12)+data
+        self.assertTrue(status_bar_contrast(fake(20,245,16),True))
+        self.assertTrue(status_bar_contrast(fake(245,15,12),False))
+        self.assertFalse(status_bar_contrast(fake(20,0,16),True))
+        self.assertFalse(status_bar_contrast(fake(245,255,12),False))
+        with self.assertRaises(ValueError): status_bar_contrast(b"broken",True)
 
 if __name__ == "__main__":
     unittest.main()
