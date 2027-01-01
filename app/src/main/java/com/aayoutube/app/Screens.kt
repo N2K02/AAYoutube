@@ -81,6 +81,15 @@ import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.OndemandVideo
 import dev.n2k02.updater.hasPendingUpdate
+import dev.n2k02.theme.N2K02DashboardPanel
+import dev.n2k02.theme.N2K02DashboardAction
+import dev.n2k02.theme.N2K02DashboardSectionHeader
+import dev.n2k02.theme.N2K02DashboardTone
+import dev.n2k02.theme.N2K02DashboardStatusChip
+import dev.n2k02.theme.N2K02DashboardToggle
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -1077,34 +1086,33 @@ private fun AAYoutubeSettingsMenu(
             if (webView.needsAction) WebViewHealthCard(webView)
             listOf(Tab.Features, Tab.SleepTimer, Tab.InstallationHelp, Tab.Lyrics, Tab.Info, Tab.Update).forEach { destination ->
                 if (destination == Tab.Update) HorizontalDivider()
-                ListItem(
-                    headlineContent = {
-                        Text(if (destination == Tab.Update) "About & updates" else destination.label)
-                    },
-                    supportingContent = {
-                        Text(when (destination) {
-                            Tab.Features -> "Playback, video and display preferences"
-                            Tab.InstallationHelp -> "Video not showing? Installation methods and updates"
-                            Tab.SleepTimer -> "Pause playback after a set number of minutes or hours"
-                            Tab.Lyrics -> "Lyrics provider and overlay preferences"
-                            Tab.Info -> "App information"
-                            Tab.Update -> "Version, experimental releases and update checks"
-                            else -> ""
-                        })
-                    },
-                    leadingContent = { Icon(destination.icon, contentDescription = null) },
-                    trailingContent = {
-                        if (destination == Tab.Info && webView.needsAction) {
-                            Icon(Icons.Filled.Warning, contentDescription = "WebView needs an update",
-                                tint = MaterialTheme.colorScheme.error)
-                        }
-                        if (destination == Tab.Update) {
-                            if (updateStatus != null)
-                                dev.n2k02.updater.N2K02UpdateBadge(updateStatus)
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth().clickable { onSelect(destination) },
-                )
+                val title = if (destination == Tab.Update) "About & updates" else destination.label
+                val detail = when (destination) {
+                    Tab.Features -> "Playback, video and display preferences"
+                    Tab.InstallationHelp -> "Video not showing? Installation methods and updates"
+                    Tab.SleepTimer -> "Pause playback after a set number of minutes or hours"
+                    Tab.Lyrics -> "Lyrics provider and overlay preferences"
+                    Tab.Info -> "App information"
+                    Tab.Update -> "Version, experimental releases and update checks"
+                    else -> ""
+                }
+                val needsUpdate = destination == Tab.Info && webView.needsAction
+                val updateBadge: (@Composable () -> Unit)? =
+                    if (destination == Tab.Update && updateStatus != null) {
+                        { dev.n2k02.updater.N2K02UpdateBadge(updateStatus) }
+                    } else null
+                N2K02DashboardPanel(
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(24.dp)).clickable { onSelect(destination) },
+                    compact = true,
+                ) {
+                    N2K02DashboardSectionHeader(
+                        title = title, icon = destination.icon,
+                        tone = if (needsUpdate) N2K02DashboardTone.WARN else N2K02DashboardTone.INFO,
+                        subtitle = detail, status = if (needsUpdate) "WebView needs an update" else null,
+                        compact = true, trailingAction = updateBadge,
+                    )
+                }
             }
         }
     }
@@ -1124,9 +1132,10 @@ fun FeaturesPage() {
             headlineContent = { Text(title) },
             supportingContent = { Text(text) },
             trailingContent = {
-                Switch(checked = value, enabled = enabled, onCheckedChange = { on -> Features.update { change(it, on) } })
+                N2K02DashboardToggle(checked = value, enabled = enabled, accessibilityLabel = title,
+                    onCheckedChange = { on -> Features.update { change(it, on) } })
             },
-            colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+            colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         )
     }
 
@@ -1154,7 +1163,11 @@ fun FeaturesPage() {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Card() {
+        OutlinedCard(
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        ) {
             Toggle("Block ads", "Strips ads from video data and skips what remains.", f.blockAds) { s, v -> s.copy(blockAds = v) }
             Toggle("Hide Shorts", "Removes Shorts shelves; Shorts links open as normal videos.", f.hideShorts) { s, v -> s.copy(hideShorts = v) }
             Toggle("Hide promos", "Removes banners that ask you to install or upgrade.", f.hidePromos) { s, v -> s.copy(hidePromos = v) }
@@ -1171,14 +1184,22 @@ fun FeaturesPage() {
             Toggle("Picture in picture", "Shrink to a floating player when you leave the app. Not while Android Auto plays.", f.autoPip) { s, v -> s.copy(autoPip = v) }
             Toggle("Keep watching", "Attempts to dismiss YouTube's inactivity prompts.", f.autoContinue) { s, v -> s.copy(autoContinue = v) }
         }
-        Card() {
+        OutlinedCard(
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        ) {
             Toggle("SponsorBlock", "Skips sponsors, self-promotion and interaction reminders.", f.sponsorBlock) { s, v -> s.copy(sponsorBlock = v) }
             Toggle("Also skip intros and outros", "Adds introductions and end segments to SponsorBlock.", f.sponsorExtra, enabled = f.sponsorBlock) { s, v -> s.copy(sponsorExtra = v) }
             Toggle("Return YouTube Dislike", "Shows the dislike count again.", f.returnDislike) { s, v -> s.copy(returnDislike = v) }
             Toggle("Desktop site", "Use desktop YouTube. Switching returns to Home and interrupts the current video.", f.desktopSite) { s, v -> s.copy(desktopSite = v) }
         }
         Text("Player", style = MaterialTheme.typography.titleMedium)
-        Card() {
+        OutlinedCard(
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        ) {
             Choice("Playback speed", "Every video starts at this speed.",
                 PlayerPrefsPolicy.speeds, f.playbackSpeed, PlayerPrefsPolicy::speedLabel) { v ->
                 Features.update { it.copy(playbackSpeed = v) }
@@ -1205,7 +1226,11 @@ fun FeaturesPage() {
             Toggle("Hide end-screen cards", "Removes suggested-video cards over the end of a video.", f.hideEndCards) { s, v -> s.copy(hideEndCards = v) }
         }
         Text("Display", style = MaterialTheme.typography.titleMedium)
-        Card() {
+        OutlinedCard(
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        ) {
             Toggle("Resume where you left off", "Reopens your last page when starting the app; playback does not automatically resume.", f.resumeLast) { s, v -> s.copy(resumeLast = v) }
             Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp, top = 8.dp)) {
                 Text("Video controls auto-hide", style = MaterialTheme.typography.labelLarge)
@@ -1278,7 +1303,11 @@ fun FeaturesPage() {
             }
         }
         Text("Android Auto", style = MaterialTheme.typography.titleMedium)
-        Card() {
+        OutlinedCard(
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        ) {
             Toggle("Map over the car's video", "Shows the Google Maps or Waze that is already running on this phone, in a card on the car's screen while a video plays. You can move it, resize it and close it there.", f.mapCard) { s, v -> s.copy(mapCard = v) }
             if (f.mapCard) MapCardSetup()
         }
@@ -1359,30 +1388,22 @@ fun UpdatePage() {
 @Composable
 private fun WebViewHealthCard(report: WebViewHealthPolicy.Report) {
     val context = LocalContext.current
-    val warn = report.needsAction
-    Card(
-        Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = if (warn) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainer,
-        ),
-    ) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(
-                    if (warn) Icons.Filled.Warning else Icons.Filled.Info, contentDescription = null,
-                    tint = if (warn) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.primary,
-                )
-                Text(WebViewHealthPolicy.headline(report), style = MaterialTheme.typography.titleMedium)
-            }
-            Text(
-                WebViewHealthPolicy.detail(report),
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (warn) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            androidx.compose.material3.FilledTonalButton(onClick = { WebViewHealth.act(context, report) }) {
-                Text(WebViewHealthPolicy.action(report))
-            }
-        }
+    val tone = when {
+        report.needsAction -> N2K02DashboardTone.WARN
+        report.status == WebViewHealthPolicy.Status.OK -> N2K02DashboardTone.GOOD
+        else -> N2K02DashboardTone.NEUTRAL
+    }
+    N2K02DashboardPanel(Modifier.fillMaxWidth()) {
+        N2K02DashboardSectionHeader(
+            title = WebViewHealthPolicy.headline(report),
+            icon = if (report.needsAction) Icons.Filled.Warning else Icons.Filled.Info,
+            tone = tone,
+            subtitle = WebViewHealthPolicy.detail(report),
+        )
+        N2K02DashboardAction(
+            text = WebViewHealthPolicy.action(report), onClick = { WebViewHealth.act(context, report) },
+            icon = Icons.Filled.Refresh,
+        )
     }
 }
 
@@ -1393,22 +1414,17 @@ fun InfoPage() {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Card(
-            Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        ) {
-            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("About", style = MaterialTheme.typography.labelLarge)
-                Text("AAYoutube v" + context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty(), style = MaterialTheme.typography.titleLarge)
-                Text(
-                    "A personal YouTube player for the phone and Android Auto, built on the YouTube website in a WebView. " +
-                        "It blocks ads, skips sponsors (SponsorBlock), brings back dislikes, hides Shorts and keeps playing " +
-                        "in the background and in picture in picture. In the car, on Android 15+, it shows the full screen with the video " +
-                        "on the car display. Updates come from GitHub releases (N2K02/AAYoutube).",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+        N2K02DashboardPanel(Modifier.fillMaxWidth()) {
+            N2K02DashboardSectionHeader(
+                title = "AAYoutube v" + context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty(),
+                icon = Icons.Filled.Info,
+            )
+            Text(
+                "A personal YouTube player for the phone and Android Auto, built on the YouTube website in a WebView. " +
+                    "Updates come from GitHub releases (N2K02/AAYoutube).",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
 
 
@@ -1417,26 +1433,23 @@ fun InfoPage() {
 
         // What the app runs on: device, WebView and library versions.
         val groups = remember { Versions.collect(context) }
-        Card(
-            Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        ) {
-            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Under the hood", style = MaterialTheme.typography.titleMedium)
-                groups.forEach { g ->
-                    Spacer(Modifier.height(6.dp))
-                    Text(g.title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                    g.rows.forEach { r ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text(r.label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                            Text(
-                                r.value,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = androidx.compose.ui.text.style.TextAlign.End,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
+        N2K02DashboardPanel(Modifier.fillMaxWidth()) {
+            N2K02DashboardSectionHeader("Under the hood", Icons.Filled.Info)
+            groups.forEach { g ->
+                Text(g.title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                g.rows.forEach { r ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(r.label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        if (r.label == "Timed text") {
+                            val tone = if (r.value == "Rust (verified)") N2K02DashboardTone.GOOD else N2K02DashboardTone.NEUTRAL
+                            N2K02DashboardStatusChip(r.value, tone, modifier = Modifier.weight(1f), compact = true)
+                        } else Text(
+                            r.value,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                            modifier = Modifier.weight(1f),
+                        )
                     }
                 }
             }

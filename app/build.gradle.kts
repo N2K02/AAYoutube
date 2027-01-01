@@ -145,8 +145,11 @@ dependencies {
 }
 
 // Shared theme and updater are real pinned runtime dependencies.
+// Exact public experimental dashboard artifact independently verified before adoption.
+val themeVersion = "0.1.0-exp-05d6fd1ad0ba"
+val themeChecksum = "f49514f8d1e2e0577afd8ff29dd0026645ccf683a47d8cf51ed0befb343c660a"
 dependencies {
-    implementation("dev.n2k02:theme:0.1.21")
+    implementation("dev.n2k02:theme:$themeVersion") { version { strictly(themeVersion) } }
     implementation("dev.n2k02:updater:0.1.0-exp-a75ac468a5bf")
     implementation("dev.n2k02:networkcore:0.1.0-exp-0da0bf8b156e")
 }
@@ -197,7 +200,7 @@ val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3Run
     description = "Verify resolved Material 3 ABI and published shared-library pins in debug and release"
     doLast {
         val expected = requireNotNull(v["material3"])
-        val shared = mapOf("theme" to "0.1.21", "updater" to "0.1.0-exp-a75ac468a5bf")
+        val shared = mapOf("theme" to themeVersion, "updater" to "0.1.0-exp-a75ac468a5bf")
         listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath")
             .forEach { name ->
                 val resolved = configurations.getByName(name).incoming.resolutionResult.allComponents
@@ -334,3 +337,28 @@ tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
 }
 
 verifySharedUpdaterVersion.configure { dependsOn(verifyUpdaterArtifact, verifyNetworkCoreArtifact) }
+
+// Verify the immutable dashboard AAR independently of platform transforms; the
+// existing resolved ABI guard checks this exact selected version on all four classpaths.
+val verifyDashboardThemeArtifact = tasks.register("verifyDashboardThemeArtifact") {
+    group = "verification"
+    doLast {
+        val dep = dependencies.create("dev.n2k02:theme:$themeVersion@aar")
+        val original = configurations.detachedConfiguration(dep).apply { isTransitive = false }.singleFile
+        val digest = MessageDigest.getInstance("SHA-256")
+        original.inputStream().use { input ->
+            val buf = ByteArray(65536)
+            while (true) { val n = input.read(buf); if (n < 0) break; digest.update(buf, 0, n) }
+        }
+        val sha = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+        check(sha == themeChecksum) { "Dashboard Theme AAR checksum mismatch" }
+        for (name in listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath")) {
+            val resolved = configurations.getByName(name).incoming.resolutionResult.allComponents
+                .mapNotNull { it.moduleVersion }.filter { it.group == "dev.n2k02" && it.name == "theme" }.map { it.version }.distinct()
+            check(resolved == listOf(themeVersion)) { "$name must resolve exact verified Theme version: $resolved" }
+        }
+    }
+}
+tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
+    dependsOn(verifyDashboardThemeArtifact)
+}

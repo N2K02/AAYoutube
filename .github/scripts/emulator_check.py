@@ -10,6 +10,7 @@ import time
 import json
 import os
 import re
+import xml.etree.ElementTree as ET
 
 from emulator import (OUT, CheckFailed, alive, back, become_root, focused, install, launch, nodes, ok, run, screenshot, see, shell, tap,
                       texts, wait_for)
@@ -32,6 +33,41 @@ def find(text, swipes=8):
             return
         swipe()
     raise CheckFailed(f"never found {text!r}: {texts()}")
+
+
+def find_setting(label):
+    """Real scrollable native menu, including a compact and large-font layout."""
+    for direction in ((700,1700), (1700,700)):
+        for _ in range(7):
+            if label in texts():
+                return
+            shell(f"input swipe 540 {direction[0]} 540 {direction[1]} 300")
+            time.sleep(.7)
+    raise CheckFailed(f"menu never shows {label!r}")
+
+
+def dashboard_toggle():
+    """Actual shared switch semantics and the existing preference action."""
+    find("Smart Song Mode")
+    def node():
+        nodes()  # refresh the live hierarchy
+        root = ET.fromstring(shell("cat /sdcard/ui.xml"))
+        value = next((x for x in root.iter("node") if x.get("checkable") == "true"
+                      and x.get("content-desc") == "Smart Song Mode"), None)
+        if value is None: return None
+        bounds = [int(x) for x in re.findall(r"-?\d+", value.get("bounds", ""))]
+        return (bounds, value.get("checked") == "true") if len(bounds) == 4 else None
+    bounds, initial = wait_for("labelled accessible Smart Song switch", node, 20)
+    def click(bounds):
+        shell(f"input tap {(bounds[0]+bounds[2])//2} {(bounds[1]+bounds[3])//2}")
+    click(bounds)
+    wait_for("shared switch saves the toggled preference", lambda:
+             f'name="smartSongMode" value="{str(not initial).lower()}"' in shell(f"cat {PREFS}"), 20)
+    bounds, _ = wait_for("shared switch remains accessible", node, 20)
+    click(bounds)
+    wait_for("restoring original Smart Song choice", lambda:
+             f'name="smartSongMode" value="{str(initial).lower()}"' in shell(f"cat {PREFS}"), 20)
+    screenshot("dashboard-smart-song-switch")
 
 
 def settings():
@@ -73,6 +109,7 @@ def pages():
     for number, (row, inside) in enumerate((("Sleep timer", None),
                                             ("Android Auto installation", None), ("Lyrics", "Enable lyrics"),
                                             ("About", "Under the hood"), ("About & updates", None))):
+        find_setting(row)
         tap(row)
         time.sleep(2)
         if inside:
@@ -91,6 +128,7 @@ def pages():
 def control_fallback():
     """Same-source Rust-omitted throwaway APK retains actual Kotlin fallback."""
     settings()
+    find_setting("About")
     tap("About")
     see("Under the hood")
     find("Kotlin fallback")
@@ -104,7 +142,9 @@ def control_fallback():
 def quality():
     """the video quality can be chosen for Wi-Fi and for mobile data"""
     become_root()
+    find_setting("Features")
     tap("Features")
+    dashboard_toggle()
     find("Video quality on mobile data")
     swipe()
     screenshot("5-quality")
@@ -144,7 +184,7 @@ def large_text():
         see("Make watching your own")
         see("Features")
         screenshot("9-dark-large-settings")
-        find("About")
+        find_setting("About")
         tap("About")
         see("Under the hood")
         screenshot("10-dark-large-about")
