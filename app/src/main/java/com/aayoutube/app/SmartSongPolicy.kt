@@ -72,6 +72,12 @@ internal object SmartSongPolicy {
      * Pure function: same inputs always produce the same output.
      */
     fun evaluate(signals: Signals): Decision {
+        // Preserve cold visible playback without loading a native mapping.
+        if (signals.screenOn && signals.appVisible && !signals.carMusic) return evaluateKotlin(signals)
+        return NativeSmartSong.evaluate(signals) ?: evaluateKotlin(signals)
+    }
+
+    internal fun evaluateKotlin(signals: Signals): Decision {
         // Feature must be enabled
         if (!signals.smartSongModeEnabled) {
             return Decision(false, 0, "smart song mode disabled")
@@ -200,7 +206,10 @@ internal object SmartSongPolicy {
      * @param alpha smoothing factor (0.3 = recent values weighted more)
      * @return updated EMA
      */
-    fun updateReturnAverage(currentAvg: Long, newReturnMs: Long, alpha: Double = 0.3): Long {
+    fun updateReturnAverage(currentAvg: Long, newReturnMs: Long, alpha: Double = 0.3): Long =
+        NativeSmartSong.average(currentAvg,newReturnMs,alpha) ?: updateReturnAverageKotlin(currentAvg,newReturnMs,alpha)
+
+    internal fun updateReturnAverageKotlin(currentAvg: Long, newReturnMs: Long, alpha: Double): Long {
         if (newReturnMs <= 0) return currentAvg
         val away = newReturnMs.coerceAtMost(LONGEST_RETURN_MS)
         if (currentAvg <= 0) return away

@@ -4,5 +4,7 @@ package com.aayoutube.app
 internal object NativeTimedTextBridge {
     @JvmStatic external fun performanceStep(thermal:Int,battery:Int,charging:Boolean,memory:Int,cpu:Boolean,
         dropped:Int,buffering:Long,current:Int,changed:Long,calm:Long,now:Long,window:Long,dwell:Long):Int
+    @JvmStatic external fun songDecision(flags: Int, average: Long): Long
+    @JvmStatic external fun songAverage(current: Long, latest: Long, alpha: Double): Long
     @JvmStatic external fun parsePacked(input: String, unicodeSpace: Boolean): IntArray?
 }

@@ -53,3 +53,16 @@ JNIEXPORT jint JNICALL Java_com_aayoutube_app_NativeTimedTextBridge_performanceS
     return aay_perf_step(thermal,battery,charging != JNI_FALSE,memory,cpu != JNI_FALSE,dropped,buffering,
         current,changed,calm,now,window,dwell);
 }
+
+extern int64_t aay_song_decision(int32_t, int64_t);
+extern int64_t aay_song_average(int64_t, int64_t, double);
+JNIEXPORT jlong JNICALL Java_com_aayoutube_app_NativeTimedTextBridge_songDecision(
+        JNIEnv *env,jclass type,jint flags,jlong average) {
+    (void)env; (void)type;
+    return aay_song_decision(flags,average);
+}
+JNIEXPORT jlong JNICALL Java_com_aayoutube_app_NativeTimedTextBridge_songAverage(
+        JNIEnv *env,jclass type,jlong current,jlong latest,jdouble alpha) {
+    (void)env; (void)type;
+    return aay_song_average(current,latest,alpha);
+}

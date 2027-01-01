@@ -1,6 +1,7 @@
 //! Generic bounded timestamped UTF-16 text parser; no I/O or media decoding.
 #![cfg_attr(feature = "lean", no_std)]
 mod performance;
+mod song;
 pub const MAX_UNITS: usize = 512_000;
 const FORMAT: i32 = 1;
 const ASCII_SPACE: u16 = 32;

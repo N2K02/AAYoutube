@@ -76,6 +76,6 @@ internal object NativeTimedText {
         val text = "[0:01.005][00:02]Example 🧪"
         val spacing = "[00:01]A\u00a0B\u0085C\u2028D"
         return parse(text) == listOf(LyricLine(1005, "Example 🧪"), LyricLine(2000, "Example 🧪")) &&
-            parse(spacing) == LyricsParser.parseKotlin(spacing) && NativePerformance.verified()
+            parse(spacing) == LyricsParser.parseKotlin(spacing) && NativePerformance.verified() && NativeSmartSong.verified()
     }
 }
