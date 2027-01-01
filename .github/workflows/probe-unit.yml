@@ -1,0 +1,36 @@
+name: Probe unit tests
+on:
+  push:
+    branches: [probe74-u]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: ./.github/actions/setup-timed-text
+        with:
+          host-parity: 'true'
+      - name: Verify injected JavaScript and mini-player behavior
+        run: |
+          node --check app/src/main/assets/aay.js
+          node --check app/src/main/assets/mirror.js
+          node --test .github/scripts/miniplayer.test.cjs .github/scripts/mirror.test.cjs
+      - name: Compile and test without publishing
+        env:
+          N2K02_PACKAGES_TOKEN: ${{ secrets.N2K02_PACKAGES_TOKEN }}
+        run: |
+          if [ -f ./gradlew ]; then
+            chmod +x ./gradlew
+            ./gradlew --no-daemon --refresh-dependencies testDebugUnitTest -PuseN2K02Libraries=true
+          else
+            gradle --no-daemon --refresh-dependencies testDebugUnitTest -PuseN2K02Libraries=true
+          fi
