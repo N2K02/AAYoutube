@@ -134,6 +134,8 @@ pub extern "C" fn aay_media_policy(op: i32, flags: i32, a: i64, b: i64) -> i64 {
         // a = media clock progress in permille of expected wall-clock advance; b = frame delta.
         // Frame-counter observation is evidence, not hardware proof.
         32 => i64::from(a >= 500 && (0..=2).contains(&b)),
+        // Gecko: consecutive valid stalled windows, visible and still wanted, once per session.
+        33 => i64::from(flags == 31 && (2..=3).contains(&a) && b >= 30_000),
         _ => -1,
     }
 }
@@ -414,5 +416,17 @@ mod independent_track_tests {
         for (a,b,expected) in [(499,0,0),(500,0,1),(500,2,1),(500,3,0),(500,-1,0)] {
             assert_eq!(aay_media_policy(32,0,a,b),expected);
         }
+    }
+}
+
+#[cfg(test)]
+mod gecko_recovery_tests {
+    use super::*;
+    #[test] fn bounded_visible_recovery(){
+        assert_eq!(aay_media_policy(33,31,2,30000),1);
+        for bit in 0..5 {assert_eq!(aay_media_policy(33,31^(1<<bit),2,30000),0);}
+        assert_eq!(aay_media_policy(33,31,1,30000),0);
+        assert_eq!(aay_media_policy(33,31,2,29999),0);
+        assert_eq!(aay_media_policy(33,31,4,30000),0);
     }
 }

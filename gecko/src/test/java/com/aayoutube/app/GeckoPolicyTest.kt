@@ -15,6 +15,13 @@ class GeckoPolicyTest {
         assertEquals(1000L,GeckoPolicy.seek(2000,1000)!!)
         assertEquals(2000L,GeckoPolicy.seek(2000,-1)!!)
     }
+    @Test fun recoveryFlagsDoNotConflateUserPauseOrVisibility(){
+        assertEquals(31,GeckoPolicy.recoveryFlags(true,true,true,true,true))
+        assertEquals(23,GeckoPolicy.recoveryFlags(true,true,true,false,true))
+        assertEquals(29,GeckoPolicy.recoveryFlags(true,false,true,true,true))
+        assertFalse(GeckoPolicy.recover(true,true,true,true,true,4,30000))
+        assertFalse(GeckoPolicy.recover(true,true,true,true,true,2,-1))
+    }
     @Test fun pipEligibility(){
         assertTrue(GeckoPolicy.canEnterPip(true,true,false,false,true))
         assertFalse(GeckoPolicy.canEnterPip(false,true,false,false,true))

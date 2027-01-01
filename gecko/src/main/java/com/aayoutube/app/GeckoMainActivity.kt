@@ -34,7 +34,7 @@ class GeckoMainActivity : ComponentActivity() {
     }
     private fun updatePip() {
         if (pipSupported && Build.VERSION.SDK_INT >= 31)
-            runCatching { setPictureInPictureParams(pipParams(autoPip && eligiblePip())) }
+            runCatching { setPictureInPictureParams(pipParams(autoPip && eligiblePip() && GeckoHost.thermalLevel<3)) }
     }
     private fun enterPip() {
         if (eligiblePip()) runCatching { enterPictureInPictureMode(pipParams(false)) }
@@ -49,7 +49,7 @@ class GeckoMainActivity : ComponentActivity() {
         val browser=GeckoView(this).also { it.setSession(GeckoHost.ensure(this)) }
         view=browser; if(savedInstanceState==null) handle(intent)
         setContent { AAYoutubeTheme {
-            LaunchedEffect(started,settings,pip,autoPip,GeckoHost.playing) { updatePip() }
+            LaunchedEffect(started,settings,pip,autoPip,GeckoHost.playing,GeckoHost.thermalLevel) { updatePip() }
             BackHandler(enabled=!pip) { if(settings) changeSettings(false) else GeckoHost.back() }
             Surface(Modifier.fillMaxSize()) {
                 Column(if(pip) Modifier.fillMaxSize() else Modifier.fillMaxSize().safeDrawingPadding()) {
@@ -75,6 +75,9 @@ class GeckoMainActivity : ComponentActivity() {
                             }
                             Switch(checked=autoPip,onCheckedChange={autoPip=it;prefs.edit().putBoolean("auto_pip",it).apply();updatePip()})
                         }
+                        dev.n2k02.theme.N2K02SettingsToggleRow(title="Background audio",subtitle="Continue sound when the app is hidden.",checked=GeckoHost.backgroundAudio,onCheckedChange={GeckoHost.setBackgroundAudio(it)})
+                        dev.n2k02.theme.N2K02SettingsToggleRow(title="Recover stalled playback",subtitle="One bounded resume attempt; never restart a user-paused video.",checked=GeckoHost.recoveryEnabled,onCheckedChange={GeckoHost.setRecoveryEnabled(it)})
+                        Text("Thermal policy level: ${GeckoHost.thermalLevel}")
                         Text("Decoder evidence: ${GeckoHost.evidence}")
                         GeckoUpdaterPanel()
                         Text("Logs",style=MaterialTheme.typography.titleMedium);Text(GeckoHost.logs,style=MaterialTheme.typography.bodySmall)
@@ -93,7 +96,7 @@ class GeckoMainActivity : ComponentActivity() {
     override fun onResume(){super.onResume();GeckoUpdater.resume(this)}
     override fun onStart(){super.onStart();started=true;pip=isInPictureInPictureMode;syncVisibility()}
     override fun onStop(){started=false;GeckoHost.visibility(false,false);super.onStop()}
-    override fun onUserLeaveHint(){super.onUserLeaveHint();if(Build.VERSION.SDK_INT<31 && autoPip) enterPip()}
+    override fun onUserLeaveHint(){super.onUserLeaveHint();if(Build.VERSION.SDK_INT<31 && autoPip && GeckoHost.thermalLevel<3) enterPip()}
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode:Boolean,newConfig:Configuration){
         super.onPictureInPictureModeChanged(isInPictureInPictureMode,newConfig)
         pip=isInPictureInPictureMode

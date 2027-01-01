@@ -4,6 +4,12 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.util.Log
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.os.PowerManager
+import android.os.Build
+import android.app.ActivityManager
 import androidx.compose.runtime.*
 import org.json.JSONObject
 import org.mozilla.geckoview.*
@@ -18,6 +24,57 @@ internal object GeckoHost {
         private set
     private var media: MediaSession? = null
     val hasMedia get() = media != null
+    var backgroundAudio by mutableStateOf(true)
+        private set
+    var recoveryEnabled by mutableStateOf(true)
+        private set
+    var thermalLevel by mutableIntStateOf(0)
+        private set
+    private var stalls=0
+    private var retryUsed=false
+    private var pauseRequested=false
+    private var browserVisible=false
+    private var lastRecovery=0L
+    private var thermalChanged=0L
+    private var thermalCalm=Long.MIN_VALUE/2
+    private val handler=Handler(Looper.getMainLooper())
+    private val thermalSample=object:Runnable{
+        override fun run(){
+            if(!playing || session==null) return
+            val now=SystemClock.elapsedRealtime()
+            val thermal=if(Build.VERSION.SDK_INT>=29) context.getSystemService(PowerManager::class.java).currentThermalStatus else 0
+            val memory=ActivityManager.MemoryInfo().also{context.getSystemService(ActivityManager::class.java).getMemoryInfo(it)}
+            val decision=GeckoPolicy.thermal(thermal,if(memory.lowMemory) 2 else 0,thermalLevel,thermalChanged,thermalCalm,now)
+            if(decision>=0){
+                val target=(decision/4)%4
+                val action=decision%4
+                if(target<thermalLevel && thermalCalm==Long.MIN_VALUE/2) thermalCalm=now
+                if(target>=thermalLevel) thermalCalm=Long.MIN_VALUE/2
+                if(action==1 || action==3){
+                    thermalLevel=if(action==1) target else (thermalLevel-1).coerceAtLeast(target)
+                    thermalChanged=now;thermalCalm=Long.MIN_VALUE/2
+                    log("thermal=$thermal level=$thermalLevel reason=${decision/16}")
+                }
+            }
+            handler.postDelayed(this,15000)
+        }
+    }
+    fun setBackgroundAudio(value:Boolean){
+        backgroundAudio=value;context.getSharedPreferences("gecko_settings",Context.MODE_PRIVATE).edit().putBoolean("background_audio",value).apply()
+        if(!value && !foreground) pause()
+    }
+    fun setRecoveryEnabled(value:Boolean){
+        recoveryEnabled=value;context.getSharedPreferences("gecko_settings",Context.MODE_PRIVATE).edit().putBoolean("recovery_enabled",value).apply()
+    }
+    private fun resetRecovery(){stalls=0;retryUsed=false;pauseRequested=false}
+    private fun considerRecovery(verdict:String,hidden:Boolean){
+        if(verdict!="clock-stalled" || hidden){stalls=0;return}
+        stalls=(stalls+1).coerceAtMost(3)
+        val now=SystemClock.elapsedRealtime()
+        if(GeckoPolicy.recover(playing,foreground&&browserVisible,recoveryEnabled,!pauseRequested,!retryUsed,stalls,now-lastRecovery)){
+            retryUsed=true;lastRecovery=now;log("bounded recovery requested");media?.play()
+        }
+    }
     var features: Long = 0L
         private set
     var positionMs = -1L
@@ -52,6 +109,9 @@ internal object GeckoHost {
     fun ensure(ctx: Context): GeckoSession {
         session?.let { return it }
         context=ctx.applicationContext
+        val prefs=context.getSharedPreferences("gecko_settings",Context.MODE_PRIVATE)
+        backgroundAudio=prefs.getBoolean("background_audio",true);recoveryEnabled=prefs.getBoolean("recovery_enabled",true)
+        resetRecovery()
         val rt=runtime ?: run {
             val config=File(context.filesDir,"gecko-config.yaml")
             config.writeText("prefs:\n  media.suspend-background-video.enabled: true\n  media.suspend-background-video.delay-ms: 1000\n")
@@ -71,7 +131,7 @@ internal object GeckoHost {
                 if(allowed(request.uri)) GeckoResult.allow() else GeckoResult.deny()
         }
         s.mediaSessionDelegate=object : MediaSession.Delegate {
-            override fun onActivated(session: GeckoSession,mediaSession: MediaSession) { if(GeckoHost.session===session) { if(media!==mediaSession) resetMediaState(); media=mediaSession } }
+            override fun onActivated(session: GeckoSession,mediaSession: MediaSession) { if(GeckoHost.session===session) { if(media!==mediaSession) { resetMediaState();resetRecovery() }; media=mediaSession } }
             override fun onFeatures(session: GeckoSession,mediaSession: MediaSession,features: Long) { if(GeckoHost.session===session && media===mediaSession) { GeckoHost.features=features; GeckoPlaybackService.instance?.refresh() } }
             override fun onPositionState(session: GeckoSession,mediaSession: MediaSession,state: MediaSession.PositionState) {
                 if(GeckoHost.session===session && media===mediaSession) {
@@ -89,7 +149,7 @@ internal object GeckoHost {
                 }
             }
             override fun onDeactivated(session: GeckoSession,mediaSession: MediaSession) { if(GeckoHost.session===session && media===mediaSession) { media=null; resetMediaState(); updatePlaying(false) } }
-            override fun onPlay(session: GeckoSession,mediaSession: MediaSession) { if(GeckoHost.session===session) { media=mediaSession; updatePlaying(true) } }
+            override fun onPlay(session: GeckoSession,mediaSession: MediaSession) { if(GeckoHost.session===session) { if(media!==mediaSession) {resetMediaState();resetRecovery()};media=mediaSession;pauseRequested=false;updatePlaying(true) } }
             override fun onPause(session: GeckoSession,mediaSession: MediaSession) { if(GeckoHost.session===session && media===mediaSession) updatePlaying(false) }
             override fun onStop(session: GeckoSession,mediaSession: MediaSession) { if(GeckoHost.session===session && media===mediaSession) updatePlaying(false) }
         }
@@ -103,6 +163,7 @@ internal object GeckoHost {
                         val kind=d.optString("kind").takeIf { it=="gecko-decoded" || it=="browser-total" } ?: return null
                         val elapsed=d.optLong("elapsedMs",-1); val advance=d.optLong("advanceMs",-1); val frames=d.optLong("frames",-1)
                         evidence=GeckoPolicy.evidence(elapsed,advance,frames,d.optDouble("rate"),d.optBoolean("same"),kind=="gecko-decoded")
+                        considerRecovery(evidence,d.optBoolean("hidden",true))
                         log("counter=$kind hidden=${d.optBoolean("hidden")} elapsedMs=${elapsed.coerceIn(-1,120000)} clockProgressMs=${advance.coerceIn(-1,600000)} frames=${frames.coerceIn(-1,600000)} evidence=$evidence")
                         return null
                     }
@@ -121,26 +182,30 @@ internal object GeckoHost {
     }
     fun visibility(started: Boolean,browserVisible: Boolean) {
         foreground=started
+        this.browserVisible=started&&browserVisible
+        if(!started && !backgroundAudio) pause()
         session?.setActive(GeckoPolicy.visible(started,!browserVisible))
         session?.setPriorityHint(if(started || playing) GeckoSession.PRIORITY_HIGH else GeckoSession.PRIORITY_DEFAULT)
     }
-    fun open(url: String) { if(allowed(url)) { pendingUri=url; if(ready) session?.loadUri(url) } }
+    fun open(url: String) { if(allowed(url)) { resetRecovery();pendingUri=url; if(ready) session?.loadUri(url) } }
     fun home()=open(HOME)
     fun back() { session?.goBack() }
-    fun play() { media?.play() }
-    fun pause() { media?.pause() }
+    fun play() { pauseRequested=false;media?.play() }
+    fun pause() { pauseRequested=true;stalls=0;media?.pause() }
     fun supports(feature: Long) = features and feature != 0L
     fun next() { if(supports(MediaSession.Feature.NEXT_TRACK)) media?.nextTrack() }
     fun previous() { if(supports(MediaSession.Feature.PREVIOUS_TRACK)) media?.previousTrack() }
     fun seek(ms: Long) { if(supports(MediaSession.Feature.SEEK_TO)) GeckoPolicy.seek(ms,durationMs)?.let { media?.seekTo(it / 1000.0,false) } }
-    fun stopPlayback() { media?.stop(); updatePlaying(false); GeckoPlaybackService.instance?.finishPlayback() }
+    fun stopPlayback() { pauseRequested=true;stalls=0;media?.stop(); updatePlaying(false); GeckoPlaybackService.instance?.finishPlayback() }
     fun quit() {
-        generation++; ready=false; media?.stop(); media=null; resetMediaState(); playing=false
+        generation++; ready=false; handler.removeCallbacks(thermalSample);media?.stop(); media=null; resetMediaState(); playing=false
         GeckoPlaybackService.instance?.finishPlayback()
         session?.close(); session=null; status="Stopped"
     }
     private fun updatePlaying(value: Boolean) {
+        val changed=playing!=value
         playing=value
+        if(changed){handler.removeCallbacks(thermalSample);if(value) handler.post(thermalSample) else stalls=0}
         session?.setPriorityHint(if(foreground || playing) GeckoSession.PRIORITY_HIGH else GeckoSession.PRIORITY_DEFAULT)
         GeckoPlaybackService.instance?.let {
             if(value && foreground) runCatching { context.startForegroundService(Intent(context,GeckoPlaybackService::class.java)) }
