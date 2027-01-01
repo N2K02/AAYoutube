@@ -75,8 +75,8 @@ class GeckoMainActivity : ComponentActivity() {
                             }
                             Switch(checked=autoPip,onCheckedChange={autoPip=it;prefs.edit().putBoolean("auto_pip",it).apply();updatePip()})
                         }
-                        dev.n2k02.theme.N2K02SettingsToggleRow(title="Background audio",subtitle="Continue sound when the app is hidden.",checked=GeckoHost.backgroundAudio,onCheckedChange={GeckoHost.setBackgroundAudio(it)})
-                        dev.n2k02.theme.N2K02SettingsToggleRow(title="Recover stalled playback",subtitle="One bounded resume attempt; never restart a user-paused video.",checked=GeckoHost.recoveryEnabled,onCheckedChange={GeckoHost.setRecoveryEnabled(it)})
+                        dev.n2k02.theme.N2K02SettingsToggleRow(title="Background audio",subtitle="Continue sound when the app is hidden.",checked=GeckoHost.backgroundAudio,onCheckedChange={GeckoHost.changeBackgroundAudio(it)})
+                        dev.n2k02.theme.N2K02SettingsToggleRow(title="Recover stalled playback",subtitle="One bounded resume attempt; never restart a user-paused video.",checked=GeckoHost.recoveryEnabled,onCheckedChange={GeckoHost.changeRecoveryEnabled(it)})
                         Text("Thermal policy level: ${GeckoHost.thermalLevel}")
                         Text("Decoder evidence: ${GeckoHost.evidence}")
                         GeckoUpdaterPanel()

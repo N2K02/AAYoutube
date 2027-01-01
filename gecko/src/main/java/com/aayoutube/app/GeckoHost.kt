@@ -37,6 +37,7 @@ internal object GeckoHost {
     private var lastRecovery=0L
     private var thermalChanged=0L
     private var thermalCalm=Long.MIN_VALUE/2
+    private var screenVisible=false
     private val handler=Handler(Looper.getMainLooper())
     private val thermalSample=object:Runnable{
         override fun run(){
@@ -59,11 +60,11 @@ internal object GeckoHost {
             handler.postDelayed(this,15000)
         }
     }
-    fun setBackgroundAudio(value:Boolean){
+    fun changeBackgroundAudio(value:Boolean){
         backgroundAudio=value;context.getSharedPreferences("gecko_settings",Context.MODE_PRIVATE).edit().putBoolean("background_audio",value).apply()
-        if(!value && !foreground) pause()
+        if(GeckoPolicy.pauseForVisibility(value,screenVisible,playing)) pause()
     }
-    fun setRecoveryEnabled(value:Boolean){
+    fun changeRecoveryEnabled(value:Boolean){
         recoveryEnabled=value;context.getSharedPreferences("gecko_settings",Context.MODE_PRIVATE).edit().putBoolean("recovery_enabled",value).apply()
     }
     private fun resetRecovery(){stalls=0;retryUsed=false;pauseRequested=false}
@@ -183,9 +184,13 @@ internal object GeckoHost {
     fun visibility(started: Boolean,browserVisible: Boolean) {
         foreground=started
         this.browserVisible=started&&browserVisible
-        if(!started && !backgroundAudio) pause()
+        screenVisible=started
+        if(GeckoPolicy.pauseForVisibility(backgroundAudio,screenVisible,playing)) pause()
         session?.setActive(GeckoPolicy.visible(started,!browserVisible))
-        session?.setPriorityHint(if(started || playing) GeckoSession.PRIORITY_HIGH else GeckoSession.PRIORITY_DEFAULT)
+        syncPriority()
+    }
+    private fun syncPriority(){
+        session?.setPriorityHint(if(GeckoPolicy.highPriority(foreground,playing)) GeckoSession.PRIORITY_HIGH else GeckoSession.PRIORITY_DEFAULT)
     }
     fun open(url: String) { if(allowed(url)) { resetRecovery();pendingUri=url; if(ready) session?.loadUri(url) } }
     fun home()=open(HOME)
@@ -199,14 +204,18 @@ internal object GeckoHost {
     fun stopPlayback() { pauseRequested=true;stalls=0;media?.stop(); updatePlaying(false); GeckoPlaybackService.instance?.finishPlayback() }
     fun quit() {
         generation++; ready=false; handler.removeCallbacks(thermalSample);media?.stop(); media=null; resetMediaState(); playing=false
+        screenVisible=false;browserVisible=false;foreground=false;thermalLevel=0;thermalChanged=0;thermalCalm=Long.MIN_VALUE/2
         GeckoPlaybackService.instance?.finishPlayback()
         session?.close(); session=null; status="Stopped"
     }
     private fun updatePlaying(value: Boolean) {
+        if(value && GeckoPolicy.pauseForVisibility(backgroundAudio,screenVisible,true)) {
+            pause();return
+        }
         val changed=playing!=value
         playing=value
         if(changed){handler.removeCallbacks(thermalSample);if(value) handler.post(thermalSample) else stalls=0}
-        session?.setPriorityHint(if(foreground || playing) GeckoSession.PRIORITY_HIGH else GeckoSession.PRIORITY_DEFAULT)
+        syncPriority()
         GeckoPlaybackService.instance?.let {
             if(value && foreground) runCatching { context.startForegroundService(Intent(context,GeckoPlaybackService::class.java)) }
             it.refresh(); return

@@ -136,6 +136,15 @@ pub extern "C" fn aay_media_policy(op: i32, flags: i32, a: i64, b: i64) -> i64 {
         32 => i64::from(a >= 500 && (0..=2).contains(&b)),
         // Gecko: consecutive valid stalled windows, visible and still wanted, once per session.
         33 => i64::from(flags == 31 && (2..=3).contains(&a) && b >= 30_000),
+        // Gecko session bits: started, browser visible, playing, background allowed,
+        // PiP supported, already in PiP. Result: active, high priority, pause, PiP eligible.
+        34 if (0..=63).contains(&flags) && a == 0 && b == 0 => {
+            let active = f(0) && f(1);
+            let priority = f(0) || f(2);
+            let pause = !f(0) && f(2) && !f(3);
+            let pip = active && f(2) && f(4) && !f(5);
+            i64::from(active) | (i64::from(priority)<<1) | (i64::from(pause)<<2) | (i64::from(pip)<<3)
+        },
         _ => -1,
     }
 }
@@ -428,5 +437,22 @@ mod gecko_recovery_tests {
         assert_eq!(aay_media_policy(33,31,1,30000),0);
         assert_eq!(aay_media_policy(33,31,2,29999),0);
         assert_eq!(aay_media_policy(33,31,4,30000),0);
+    }
+}
+
+#[cfg(test)]
+mod gecko_visibility_tests {
+    use super::*;
+    #[test] fn all_session_policy_combinations() {
+        for flags in 0..64 {
+            let bit = |n| flags & (1<<n) != 0;
+            let actual = aay_media_policy(34,flags,0,0);
+            assert_eq!(actual&1 != 0,bit(0)&&bit(1));
+            assert_eq!(actual&2 != 0,bit(0)||bit(2));
+            assert_eq!(actual&4 != 0,!bit(0)&&bit(2)&&!bit(3));
+            assert_eq!(actual&8 != 0,bit(0)&&bit(1)&&bit(2)&&bit(4)&&!bit(5));
+        }
+        assert_eq!(aay_media_policy(34,64,0,0),-1);
+        assert_eq!(aay_media_policy(34,0,1,0),-1);
     }
 }

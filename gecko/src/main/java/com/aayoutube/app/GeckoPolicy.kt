@@ -2,9 +2,23 @@ package com.aayoutube.app
 internal object GeckoPolicy {
     private val native by lazy { runCatching { System.loadLibrary("aay_timed_text") }.isSuccess }
     const val PAUSED_CONTROLS_MS=5*60*1000L
-    fun visible(started: Boolean, settings: Boolean) = started && !settings
-    fun canEnterPip(supported:Boolean,started:Boolean,settings:Boolean,inPip:Boolean,playing:Boolean)=
-        supported && started && !settings && !inPip && playing
+    private fun flag(value:Boolean,bit:Int)=if(value) 1 shl bit else 0
+    // Android supplies facts; Rust owns the session policy. Fail closed if JNI is unavailable.
+    private fun sessionDecision(flags:Int):Int =
+        if(!native) -1 else runCatching { NativeTimedTextBridge.mediaPolicy(34,flags,0L,0L).toInt() }.getOrDefault(-1)
+    private fun decision(flags:Int,bit:Int)=sessionDecision(flags).let{it>=0 && it and (1 shl bit)!=0}
+    fun visible(started:Boolean,settings:Boolean)=
+        if(native) decision(flag(started,0) or flag(!settings,1),0) else started&&!settings
+    fun highPriority(started:Boolean,playing:Boolean)=
+        if(native) decision(flag(started,0) or flag(playing,2),1) else started||playing
+    fun pauseForVisibility(backgroundAudio:Boolean,started:Boolean,playing:Boolean):Boolean {
+        val result=sessionDecision(flag(started,0) or flag(playing,2) or flag(backgroundAudio,3))
+        return if(result<0) !backgroundAudio&&!started&&playing else result and 4!=0
+    }
+    fun canEnterPip(supported:Boolean,started:Boolean,settings:Boolean,inPip:Boolean,playing:Boolean):Boolean {
+        val flags=flag(started,0) or flag(!settings,1) or flag(playing,2) or flag(supported,4) or flag(inPip,5)
+        return if(native) decision(flags,3) else supported&&started&&!settings&&!inPip&&playing
+    }
     fun thermal(status:Int,memory:Int,current:Int,changed:Long,calm:Long,now:Long):Int =
         if(!native) -1 else runCatching { NativeTimedTextBridge.performanceStep(status,Int.MIN_VALUE,false,memory,false,0,0L,current,changed,calm,now,20000L,10000L) }.getOrDefault(-1)
     fun recoveryFlags(playing:Boolean,visible:Boolean,enabled:Boolean,wanted:Boolean,unused:Boolean):Int =

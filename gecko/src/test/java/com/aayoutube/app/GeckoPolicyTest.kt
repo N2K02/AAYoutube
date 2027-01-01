@@ -22,6 +22,12 @@ class GeckoPolicyTest {
         assertFalse(GeckoPolicy.recover(true,true,true,true,true,4,30000))
         assertFalse(GeckoPolicy.recover(true,true,true,true,true,2,-1))
     }
+    @Test fun sessionPriorityAndBackgroundOptOut(){
+        for(started in listOf(false,true)) for(playing in listOf(false,true)) for(background in listOf(false,true)){
+            assertEquals(started||playing,GeckoPolicy.highPriority(started,playing))
+            assertEquals(!started&&playing&&!background,GeckoPolicy.pauseForVisibility(background,started,playing))
+        }
+    }
     @Test fun pipEligibility(){
         assertTrue(GeckoPolicy.canEnterPip(true,true,false,false,true))
         assertFalse(GeckoPolicy.canEnterPip(false,true,false,false,true))
