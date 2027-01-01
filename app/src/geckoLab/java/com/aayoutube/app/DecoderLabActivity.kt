@@ -34,7 +34,7 @@ class DecoderLabActivity : ComponentActivity() {
         private fun runtime(context: Context): GeckoRuntime {
             runtime?.let { return it }
             val config = File(context.filesDir, "decoder-lab-gecko.yaml")
-            config.writeText("prefs:\n  media.suspend-bkgnd-video.enabled: true\n  media.suspend-bkgnd-video.delay-ms: 1000\n")
+            config.writeText("prefs:\n  media.suspend-background-video.enabled: true\n  media.suspend-background-video.delay-ms: 1000\n")
             return GeckoRuntime.create(context.applicationContext, GeckoRuntimeSettings.Builder()
                 .configFilePath(config.absolutePath).remoteDebuggingEnabled(false).build()).also { runtime = it }
         }
@@ -105,7 +105,7 @@ class DecoderLabActivity : ComponentActivity() {
         val mine = generation
         try {
             val rt = runtime(this)
-            val session = GeckoSession()
+            val session = GeckoSession(GeckoSessionSettings.Builder().suspendMediaWhenInactive(false).build())
             gecko = session
             val view = GeckoView(this)
             geckoView = view

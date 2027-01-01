@@ -380,7 +380,7 @@ tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
 
 if (enableGeckoLab) {
     dependencies {
-        add("debugImplementation", "org.mozilla.geckoview:geckoview:162.0.20261218144139")
+        add("debugImplementation", "org.mozilla.geckoview:geckoview:${rootProject.file("gecko/gecko-version.txt").readText().trim()}")
         add("debugImplementation", "androidx.media3:media3-exoplayer:1.11.1")
         add("debugImplementation", "androidx.media3:media3-ui:1.11.1")
         add("debugImplementation", "com.google.guava:guava:33.7.2-android")

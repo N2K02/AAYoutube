@@ -1,0 +1,3 @@
+-keep class com.aayoutube.app.NativeTimedTextBridge { *; }
+-keep class org.mozilla.gecko.** { *; }
+-keep class org.mozilla.geckoview.** { *; }
