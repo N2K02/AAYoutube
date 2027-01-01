@@ -42,18 +42,21 @@ internal class CarFocus(
     private val paused: () -> Boolean,
 ) {
     private var request: AudioFocusRequest? = null
-    private var waiting = false
+    private val focusState = NativeAppState()
+    private var waiting: Boolean
+        get() = focusState.bool(0)
+        set(value) { focusState.setBool(0, value) }
 
     /** Another app wanted the sound after the pause. Android's isMusicActive counts our own player for ten seconds more. */
-    var taken = false
-        private set
+    var taken: Boolean
+        get() = focusState.bool(1)
+        private set(value) { focusState.setBool(1, value) }
     private val take = Runnable { ask() }
     private val limit = Runnable { release("no next video") }
 
     /** Until it plays again, another app wants the sound, or the car goes away. */
     fun keep() {
-        waiting = true
-        taken = false
+        focusState.dispatch(40)
         main.removeCallbacks(limit)
         if (request != null) return
         main.removeCallbacks(take)
@@ -61,7 +64,7 @@ internal class CarFocus(
     }
 
     fun bridge() {
-        waiting = false
+        focusState.dispatch(41)
         if (request != null) return
         main.removeCallbacks(take)
         main.postDelayed(take, CarFocusPolicy.AFTER_MS)

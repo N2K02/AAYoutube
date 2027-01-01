@@ -36,31 +36,14 @@ internal class PlaybackRecovery {
 // loss. Retain the last explicit terminal command until the WebView actually
 // confirms it was paused. A later Play/selection supersedes that command.
 internal class TerminalTransportIntent {
-    var pendingCommand: Int? = null
-        private set
-    var pendingId: Long? = null
-        private set
-    private var nextId = 1L
+    private val state = NativeAppState()
+    val pendingCommand: Int? get() = state.get(0).toInt().takeIf { it != 0 }
+    val pendingId: Long? get() = state.get(1).takeIf { it != 0L }
 
     /** Each NEW terminal command gets its own ID. Reconnect replays keep it. */
-    fun onCommand(command: Int): Long? {
-        when (command) {
-            Msg.PAUSE, Msg.STOP -> {
-                pendingCommand = command
-                pendingId = nextId++
-            }
-            Msg.PLAY, Msg.OPEN, Msg.SEARCH, Msg.NEXT, Msg.PREV, Msg.QUIT -> clear()
-        }
-        return pendingId
-    }
+    fun onCommand(command: Int): Long? = state.dispatch(10, command.toLong()).takeIf { it != 0L }
 
     /** An old Pause ACK must not acknowledge a newer Pause in the same epoch. */
-    fun acknowledge(command: Int, id: Long) {
-        if (pendingCommand == command && pendingId == id) clear()
-    }
-
-    fun clear() {
-        pendingCommand = null
-        pendingId = null
-    }
+    fun acknowledge(command: Int, id: Long) { state.dispatch(11, command.toLong(), id) }
+    fun clear() { state.dispatch(12) }
 }

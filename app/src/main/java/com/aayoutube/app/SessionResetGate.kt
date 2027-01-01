@@ -1,47 +1,15 @@
 package com.aayoutube.app
 
-/** Main-thread transitions; volatile phase lets background bridge readers fail closed. */
+/** Rust owns the phase and request serial. Synchronized adapter reads let
+ * background bridge callbacks observe completed transitions atomically. */
 internal class SessionResetGate {
-    private enum class Phase { IDLE, COOKIES, HOME }
-    @Volatile private var phase = Phase.IDLE
-    private var serial = 0L
-    val clearing get() = phase != Phase.IDLE
-    val cookiePending get() = phase == Phase.COOKIES
-    val homePending get() = phase == Phase.HOME
+    private val state = NativeAppState()
+    val clearing get() = state.get(0) != 0L
+    val cookiePending get() = state.get(0) == 1L
+    val homePending get() = state.get(0) == 2L
 
-    // Android callbacks retain ownership of phase publication and request serials.
-    private fun transition(event: Int, matchingSerial: Boolean = false): Phase? {
-        val result = NativeMediaPolicy.call(10, NativeMediaPolicy.flags(matchingSerial),
-            phase.ordinal.toLong(), event.toLong())
-        return if (result != null) Phase.entries.getOrNull(result.toInt())
-        else when (event) {
-            0 -> if (phase == Phase.IDLE) Phase.COOKIES else null
-            1 -> if (phase == Phase.COOKIES && matchingSerial) Phase.HOME else null
-            2 -> if (phase == Phase.HOME) Phase.IDLE else null
-            3 -> if (phase != Phase.COOKIES) Phase.IDLE else null
-            else -> null
-        }
-    }
-
-    fun begin(): Long? {
-        phase = transition(0) ?: return null
-        return ++serial
-    }
-
-    fun cookiesFinished(request: Long): Boolean {
-        phase = transition(1, request == serial) ?: return false
-        return true
-    }
-
-    fun finish(): Boolean {
-        phase = transition(2) ?: return false
-        return true
-    }
-
-    fun cancelIfSafe(): Boolean {
-        val next = transition(3) ?: return false
-        ++serial
-        phase = next
-        return true
-    }
+    fun begin(): Long? = state.dispatch(20).takeIf { it != 0L }
+    fun cookiesFinished(request: Long): Boolean = state.dispatch(21, request) == 1L
+    fun finish(): Boolean = state.dispatch(22) == 1L
+    fun cancelIfSafe(): Boolean = state.dispatch(23) == 1L
 }

@@ -2257,15 +2257,16 @@ object WebHost {
     private var userPausedAt = 0L
     // Last confirmed user/page intent; do not freeze a dropped stream that
     // should recover, even after the initial native retry window expires.
-    private var playbackWanted = false
-    private var resumeTries = 0
-    private var resumeWindowAt = 0L
-    private var unexpectedPauseRecoveryUntil = 0L
+    private val rustPlayback = NativeAppState()
+    private var playbackWanted: Boolean
+        get() = rustPlayback.bool(0)
+        set(value) { rustPlayback.setBool(0, value) }
+    private var unexpectedPauseRecoveryUntil: Long
+        get() = rustPlayback.get(3)
+        set(value) { rustPlayback.set(3, value) }
 
     private fun resetResumeBudget() {
-        resumeTries = 0
-        resumeWindowAt = 0L
-        unexpectedPauseRecoveryUntil = 0L
+        rustPlayback.dispatch(31)
     }
 
     /** The screen went to the background, into picture in picture, or came back. */
@@ -2314,15 +2315,11 @@ object WebHost {
     /** Only our own attempts count, not the pauses: another app's short videos cause many of those. */
     private fun mayResumeAgain(): Boolean {
         val now = SystemClock.elapsedRealtime()
-        if (now - resumeWindowAt > 60_000L) {
-            resumeWindowAt = now
-            resumeTries = 0
-        }
-        if (resumeTries >= 2) {
+        val resumeTries = rustPlayback.dispatch(30, now)
+        if (resumeTries == 0L) {
             AppLog.add("PLAY", "Unexpected pause: native recovery budget exhausted")
             return false
         }
-        resumeTries++
         AppLog.add("PLAY", "Native resume $resumeTries/2")
         return true
     }

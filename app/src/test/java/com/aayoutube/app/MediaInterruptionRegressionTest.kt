@@ -97,7 +97,7 @@ class MediaInterruptionRegressionTest {
     @Test fun recoveryBudgetIsNotSharedAcrossDifferentVideos() {
         val web = read("app/src/main/java/com/aayoutube/app/WebHost.kt")
         assertTrue(web.contains("if (incoming.id != previous.id) resetResumeBudget()"))
-        assertTrue(web.contains("resumeWindowAt = 0L"))
+        assertTrue(web.contains("rustPlayback.dispatch(31)"))
         assertTrue(web.contains("unregisterThermalWatch()\n        resetResumeBudget()"))
         assertTrue(web.contains("removeThermalStatusListener(listener)"))
     }

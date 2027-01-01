@@ -158,3 +158,13 @@ JNIEXPORT jintArray JNICALL Java_com_aayoutube_app_NativeTimedTextBridge_library
     free(indices);
     return result;
 }
+
+extern int64_t aay_app_dispatch(uint8_t*,size_t,int32_t,int64_t,int64_t);
+JNIEXPORT jlong JNICALL Java_com_aayoutube_app_NativeTimedTextBridge_appDispatch(
+        JNIEnv *env,jclass type,jobject state,jint op,jlong a,jlong b) {
+    (void)type;
+    if(!state||(*env)->GetDirectBufferCapacity(env,state)!=64)return INT64_MIN;
+    void *ptr=(*env)->GetDirectBufferAddress(env,state);
+    if(!ptr)return INT64_MIN;
+    return aay_app_dispatch((uint8_t*)ptr,64,op,a,b);
+}
