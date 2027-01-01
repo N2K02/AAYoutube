@@ -13,7 +13,8 @@ internal object ForegroundDemotePolicy {
     const val INTERRUPTED_GRACE_MS = 180_000L
 
     fun isInterrupted(s: Snap, recovering: Boolean): Boolean =
-        !s.playing && !recovering && !s.betweenVideos && !s.userPaused && !s.ended && s.id.isNotBlank()
+        NativeMediaPolicy.call(20, NativeMediaPolicy.flags(s.playing, recovering, s.betweenVideos, s.userPaused, s.ended, s.id.isNotBlank()))
+            ?.let { it == 1L } ?: (!s.playing && !recovering && !s.betweenVideos && !s.userPaused && !s.ended && s.id.isNotBlank())
 
     /** Delay before demotion, or null to keep foreground. [interruptedSince] is elapsed-realtime ms, 0 if unknown. */
     fun delayMs(s: Snap, recovering: Boolean, interruptedSince: Long, now: Long): Long? = when {
@@ -25,7 +26,8 @@ internal object ForegroundDemotePolicy {
 
     /** CPU wake lock only while playing, on the way to the next video or actively recovering, never while held for another app. */
     fun wantsWakeLock(s: Snap, recovering: Boolean): Boolean =
-        s.playing || ((recovering || s.betweenVideos) && !s.held)
+        NativeMediaPolicy.call(21, NativeMediaPolicy.flags(s.playing, recovering, s.betweenVideos, s.held))
+            ?.let { it == 1L } ?: (s.playing || ((recovering || s.betweenVideos) && !s.held))
 
     fun phase(s: Snap, recovering: Boolean): String = when {
         s.userPaused -> "user-paused"

@@ -9,7 +9,11 @@ package com.aayoutube.app
 internal object PlayerNavigationPolicy {
     enum class Home { ExitFullscreenThenMini, Mini, BrowseHome, OpenHome }
 
-    fun home(fullPlayer: Boolean, miniPlayer: Boolean, onWatchPage: Boolean, fullscreen: Boolean): Home = when {
+    fun home(fullPlayer: Boolean, miniPlayer: Boolean, onWatchPage: Boolean, fullscreen: Boolean): Home =
+        NativeMediaPolicy.call(22, NativeMediaPolicy.flags(fullPlayer, miniPlayer, onWatchPage, fullscreen))
+            ?.toInt()?.let { Home.entries.getOrNull(it) } ?: homeKotlin(fullPlayer, miniPlayer, onWatchPage, fullscreen)
+
+    internal fun homeKotlin(fullPlayer: Boolean, miniPlayer: Boolean, onWatchPage: Boolean, fullscreen: Boolean): Home = when {
         fullPlayer && onWatchPage && fullscreen -> Home.ExitFullscreenThenMini
         fullPlayer && onWatchPage -> Home.Mini
         miniPlayer -> Home.BrowseHome
@@ -32,7 +36,12 @@ internal object PlayerNavigationPolicy {
         onWatchTab: Boolean,
         fullPlayer: Boolean,
         onWatchPage: Boolean,
-    ): Back = when {
+    ): Back = NativeMediaPolicy.call(23, NativeMediaPolicy.flags(fullscreen, landscapeFill, onSettingsTab,
+        onWatchTab, fullPlayer, onWatchPage))?.toInt()?.let { Back.entries.getOrNull(it) }
+        ?: backKotlin(fullscreen, landscapeFill, onSettingsTab, onWatchTab, fullPlayer, onWatchPage)
+
+    internal fun backKotlin(fullscreen: Boolean, landscapeFill: Boolean, onSettingsTab: Boolean,
+        onWatchTab: Boolean, fullPlayer: Boolean, onWatchPage: Boolean): Back = when {
         fullscreen -> Back.ExitFullscreen
         landscapeFill -> Back.ShowWatchPage
         onSettingsTab -> Back.ToWatchTab

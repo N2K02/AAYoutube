@@ -25,6 +25,14 @@ internal object NativeMediaPolicy {
                 10 -> value.takeIf { it in -1L..2L }
                 11 -> value.takeIf { it in listOf(5L, 10L, 15L, 30L) }
                 12 -> value.takeIf { it in 0L..6L }
+                13, 14, 20, 21 -> value.takeIf { it in 0L..1L }
+                15, 18 -> value
+                16 -> value.takeIf { it in 0L..2L }
+                17 -> value.takeIf { it in 0L..12000L }
+                19 -> value.takeIf { it in 100L..2000L }
+                22 -> value.takeIf { it in 0L..3L }
+                23 -> value.takeIf { it in 0L..6L }
+                24 -> value.takeIf { it in 0L..4L }
                 else -> null
             }
         } catch (_: LinkageError) { null }
@@ -57,6 +65,7 @@ internal object NativeMediaPolicy {
             when (op) {
                 0 -> result
                 1 -> result.takeIf { it in 0L..1L }
+                2 -> result.takeIf { it in 0L..2L }
                 else -> null
             }
         } catch (_: LinkageError) { null }
@@ -80,6 +89,16 @@ internal object NativeMediaPolicy {
         catch (_: SecurityException) { null }
     }
 
+    fun libraryKeep(matches: IntArray, limit: Int): IntArray? {
+        if (matches.size > 4096 || limit < 0 || !NativeTimedText.available()) return null
+        return try {
+            val result = NativeTimedTextBridge.libraryKeep(matches, limit) ?: return null
+            if (result.size > limit || result.any { it !in matches.indices || matches[it] != 0 } ||
+                result.asList().zipWithNext().any { (a,b) -> a >= b }) null else result
+        } catch (_: LinkageError) { null }
+        catch (_: SecurityException) { null }
+    }
+
     fun verified(): Boolean =
         call(0, 0, 6) == 32000L && call(2, 9) == 1L &&
             call(3, 1, 0, 95000) == 95000L && call(4, 17) == 1L &&
@@ -88,5 +107,8 @@ internal object NativeMediaPolicy {
             clock(1, 2501, 1000, 1000, 1000, 1f) == 1L &&
             call(9, 1, 0, 2) == 1L && call(10, 1, 1, 1) == 2L && call(11, 0, 7) == 10L &&
             call(12, 0, 1f.toRawBits().toLong()) == 2L &&
-            uniqueQueue(listOf(QItem("a", "A", ""), QItem("a", "B", "")))?.singleOrNull()?.title == "A"
+            uniqueQueue(listOf(QItem("a", "A", ""), QItem("a", "B", "")))?.singleOrNull()?.title == "A" &&
+            libraryKeep(intArrayOf(1,0,1,0), 1)?.contentEquals(intArrayOf(1)) == true &&
+            call(16, 9) == 1L && clock(2, 1000, 2000, 2750, 2, 0f) == 1L &&
+            call(24, 7, 114, 500) == 0L
 }

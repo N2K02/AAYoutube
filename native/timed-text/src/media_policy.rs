@@ -56,6 +56,28 @@ pub extern "C" fn aay_media_policy(op: i32, flags: i32, a: i64, b: i64) -> i64 {
                 best as i64
             }
         },
+        // History ring eviction, line packing and elapsed tenths.
+        13 => i64::from(a == b),
+        14 => i64::from(a.wrapping_add(b) > 900),
+        15 => a.wrapping_sub(b) / 100,
+        // Audio interruption: CLEAR=0, DEFER=1, HOLD=2.
+        16 => if a > 0 { 2 } else if f(0) && f(1) && f(2) { 0 }
+              else if f(0) && f(3) { 1 } else if f(0) { 2 }
+              else if !f(1) && f(4) { 1 } else { 0 },
+        17 => a.wrapping_sub(b).clamp(0,12_000),
+        18 => if f(0) { 0 } else if a <= 0 { b } else { a },
+        19 => if f(0) { 2000 } else if a <= 0 { 1000 }
+              else { (if f(1) { 750i64 } else { 2000i64 }).wrapping_sub(b.wrapping_sub(a)).clamp(100,1000) },
+        // Foreground lifecycle: Android executes the service/wakelock action.
+        20 => i64::from(!f(0) && !f(1) && !f(2) && !f(3) && !f(4) && f(5)),
+        21 => i64::from(f(0) || ((f(1) || f(2)) && !f(3))),
+        22 => if f(0) && f(2) && f(3) { 0 } else if f(0) && f(2) { 1 }
+              else if f(1) { 2 } else { 3 },
+        23 => if f(0) { 0 } else if f(1) { 1 } else if f(2) { 2 }
+              else if !f(3) { 3 } else if !f(4) { 4 } else if f(5) { 5 } else { 6 },
+        // WebView health status (same order as Kotlin enum).
+        24 => if !f(0) || a <= 0 { 4 } else if a < (if f(1) {113} else {120}) { 2 }
+              else if !f(2) { 3 } else if !f(1) && b > 45 { 1 } else { 0 },
         _ => -1,
     }
 }
@@ -115,6 +137,11 @@ pub extern "C" fn aay_media_clock(op:i32, a:i64,b:i64,c:i64,d:i64,rate:f32)->i64
                 a.wrapping_sub(expected).wrapping_abs() > 1_500 ||
                 (rate > 0.0 && age >= 60_000))
         },
+        // Interruption hold: 0 keep, 1 resume, 2 give up.
+        // a=heldSince,b=quietSince,c=now; d contains active/callback bits.
+        2 => if c.wrapping_sub(a) >= 1_800_000 { 2 }
+             else if d & 1 != 0 || b <= 0 { 0 }
+             else if c.wrapping_sub(b) >= (if d & 2 != 0 {750} else {2000}) { 1 } else { 0 },
         _ => -1,
     }
 }
@@ -193,5 +220,47 @@ mod app_state_tests {
         assert_eq!(aay_media_policy(11,0,30,0),30);
         assert_eq!(aay_media_policy(12,0,1.125f32.to_bits() as i64,0),2);
         assert_eq!(aay_media_policy(12,0,f32::NAN.to_bits() as i64,0),2);
+    }
+}
+
+/// Stable filtering of a library snapshot; nonzero marks the selected ID.
+/// # Safety
+/// Input and output must be aligned, nonoverlapping and valid for their lengths.
+#[no_mangle]
+pub unsafe extern "C" fn aay_library_keep(input:*const i32,len:usize,output:*mut i32,cap:usize)->i32 {
+    if len > 4096 || cap > len || input.is_null() || output.is_null() {return -1;}
+    let input=unsafe{core::slice::from_raw_parts(input,len)};
+    let out=unsafe{core::slice::from_raw_parts_mut(output,cap)};
+    let mut n=0;
+    for (i,&matched) in input.iter().enumerate() {
+        if n==cap {break;}
+        if matched==0 {out[n]=i as i32;n+=1;}
+    }
+    n as i32
+}
+#[cfg(test)]
+mod remaining_tests {
+    use super::*;
+    #[test] fn library_keeps_order_and_duplicate_unrelated_ids() {
+        let v=[0,1,0,1,0];let mut out=[-1;5];
+        assert_eq!(unsafe{aay_library_keep(v.as_ptr(),5,out.as_mut_ptr(),2)},2);
+        assert_eq!(&out[..2],&[0,2]);
+        assert_eq!(unsafe{aay_library_keep(v.as_ptr(),5,out.as_mut_ptr(),5)},3);
+        assert_eq!(&out[..3],&[0,2,4]);
+    }
+    #[test] fn history_audio_and_navigation() {
+        assert_eq!(aay_media_policy(13,0,96,96),1);
+        assert_eq!(aay_media_policy(14,0,800,100),0);
+        assert_eq!(aay_media_policy(15,0,1500,1000),5);
+        assert_eq!(aay_media_policy(16,7,2,0),2);
+        assert_eq!(aay_media_policy(16,9,0,0),1);
+        assert_eq!(aay_media_policy(16,7,0,0),0);
+        assert_eq!(aay_media_clock(2,1000,2000,2750,2,0.0),1);
+        assert_eq!(aay_media_clock(2,1000,2000,2750,3,0.0),0);
+        assert_eq!(aay_media_clock(2,1000,2000,1801000,0,0.0),2);
+        assert_eq!(aay_media_policy(22,13,0,0),0);
+        assert_eq!(aay_media_policy(23,0,0,0),3);
+        assert_eq!(aay_media_policy(24,7,114,500),0);
+        assert_eq!(aay_media_policy(24,5,114,0),2);
     }
 }

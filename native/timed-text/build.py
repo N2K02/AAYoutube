@@ -73,7 +73,9 @@ def android(sdk, out, target_dir):
                           for line in symbols.splitlines())
         queue = any("Java_com_aayoutube_app_NativeTimedTextBridge_queueUnique" in line and " UND " not in line
                     for line in symbols.splitlines())
-        if leaked or not jni or not policy or not song or not state or not diagnostic or not media_policy or not media_clock or not queue:
+        library_keep = any("Java_com_aayoutube_app_NativeTimedTextBridge_libraryKeep" in line and " UND " not in line
+                           for line in symbols.splitlines())
+        if leaked or not jni or not policy or not song or not state or not diagnostic or not media_policy or not media_clock or not queue or not library_keep:
             raise SystemExit("Rust native loader symbol contract failed: " + abi)
         print(f"RUST-APK-LIB {abi} bytes={library.stat().st_size} LOAD alignment>=16KiB", flush=True)
 

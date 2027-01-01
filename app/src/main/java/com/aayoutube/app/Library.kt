@@ -32,6 +32,14 @@ object Library {
         }
     }
 
+    internal fun withoutId(items: List<Item>, id: String, limit: Int): List<Item> {
+        if (items.size <= 4096) {
+            val matches = IntArray(items.size) { if (items[it].id == id) 1 else 0 }
+            NativeMediaPolicy.libraryKeep(matches, limit)?.let { return it.map { index -> items[index] } }
+        }
+        return items.filterNot { it.id == id }.take(limit)
+    }
+
     fun recents(): List<Item> = recents
     fun favourites(): List<Item> = favs
     fun isFavourite(id: String) = favs.any { it.id == id }
@@ -42,7 +50,7 @@ object Library {
     fun noteStarted(s: Snap) {
         if (s.id.isEmpty() || s.title.isEmpty()) return
         val item = Item(s.id, s.title, s.artist)
-        recents = (listOf(item) + recents.filterNot { it.id == s.id }).take(MAX_RECENTS)
+        recents = listOf(item) + withoutId(recents, s.id, MAX_RECENTS - 1)
         write("recents", recents)
     }
 
@@ -50,7 +58,7 @@ object Library {
     fun toggleFavourite(s: Snap): Boolean {
         if (s.id.isEmpty()) return false
         val now = !isFavourite(s.id)
-        favs = if (now) listOf(Item(s.id, s.title.ifEmpty { "YouTube video" }, s.artist)) + favs else favs.filterNot { it.id == s.id }
+        favs = if (now) listOf(Item(s.id, s.title.ifEmpty { "YouTube video" }, s.artist)) + favs else withoutId(favs, s.id, Int.MAX_VALUE)
         write("favs", favs)
         return now
     }

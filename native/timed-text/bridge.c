@@ -134,3 +134,27 @@ JNIEXPORT jintArray JNICALL Java_com_aayoutube_app_NativeTimedTextBridge_queueUn
     if(out&&used)(*env)->SetIntArrayRegion(env,out,0,used,(const jint*)indices);
     return out;
 }
+
+extern int32_t aay_library_keep(const int32_t*,size_t,int32_t*,size_t);
+JNIEXPORT jintArray JNICALL Java_com_aayoutube_app_NativeTimedTextBridge_libraryKeep(
+        JNIEnv *env,jclass type,jintArray input,jint limit) {
+    (void)type;
+    if(!input||limit<0)return NULL;
+    jsize n=(*env)->GetArrayLength(env,input);
+    if(n<0||n>4096)return NULL;
+    jsize cap=limit<n?limit:n;
+    if(cap==0)return (*env)->NewIntArray(env,0);
+    int32_t *indices=calloc((size_t)cap,sizeof(*indices));
+    if(!indices)return NULL;
+    jint *matches=(*env)->GetIntArrayElements(env,input,NULL);
+    if(!matches){free(indices);return NULL;}
+    int32_t used=aay_library_keep((const int32_t*)matches,(size_t)n,indices,(size_t)cap);
+    (*env)->ReleaseIntArrayElements(env,input,matches,JNI_ABORT);
+    jintArray result=NULL;
+    if(used>=0&&used<=cap){
+        result=(*env)->NewIntArray(env,used);
+        if(result&&used)(*env)->SetIntArrayRegion(env,result,0,used,(const jint*)indices);
+    }
+    free(indices);
+    return result;
+}

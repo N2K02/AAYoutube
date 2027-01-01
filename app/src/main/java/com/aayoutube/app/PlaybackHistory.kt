@@ -10,7 +10,8 @@ internal class PlaybackHistory(private val size: Int = 96) {
 
     @Synchronized fun add(atMs: Long, tag: String, message: String) {
         val text = shorten(tag, message) ?: return
-        if (entries.size == size) entries.removeFirst()
+        if (NativeMediaPolicy.call(13, 0, entries.size.toLong(), size.toLong())?.let { it == 1L }
+                ?: (entries.size == size)) entries.removeFirst()
         entries.addLast(Entry(atMs, text))
     }
 
@@ -18,8 +19,10 @@ internal class PlaybackHistory(private val size: Int = 96) {
     @Synchronized fun lines(nowMs: Long): List<String> {
         val out = mutableListOf<StringBuilder>()
         for (e in entries) {
-            val item = "-${(nowMs - e.atMs) / 100 / 10.0}s ${e.text}"
-            if (out.isEmpty() || out.last().length + item.length > LINE) out += StringBuilder(item)
+            val tenths = NativeMediaPolicy.call(15, 0, nowMs, e.atMs) ?: ((nowMs - e.atMs) / 100)
+            val item = "-${tenths / 10.0}s ${e.text}"
+            if (out.isEmpty() || (NativeMediaPolicy.call(14, 0, out.last().length.toLong(), item.length.toLong())
+                    ?.let { it == 1L } ?: (out.last().length + item.length > LINE))) out += StringBuilder(item)
             else out.last().append(" | ").append(item)
         }
         return out.map(StringBuilder::toString)
