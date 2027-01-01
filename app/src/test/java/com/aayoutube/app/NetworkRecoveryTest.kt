@@ -79,8 +79,10 @@ class NetworkRecoveryTest {
         assertTrue(cmd.contains("if (userPlay && otherMediaHeldSince != 0L) endOtherMediaHold(\"user pressed Play\")"))
         assertTrue(cmd.contains("window.__aay.cmd('play','user')"))
         // Recovery paths resume as automatic plays (they keep respecting a real hold).
-        assertTrue(h.contains("if (active) startOtherMediaHold(\"native resume\") else if (mayResumeAgain()) autoPlay()"))
-        assertTrue(h.contains("if (keepRecovering()) autoPlay()"))
+        assertTrue(h.contains("OtherMediaHoldPolicy.AudioDecision.HOLD -> startOtherMediaHold(\"native resume\")"))
+        assertTrue(h.contains("OtherMediaHoldPolicy.AudioDecision.DEFER -> deferRecoveryJudge()"))
+        assertTrue(h.contains("OtherMediaHoldPolicy.AudioDecision.CLEAR -> if (mayResumeAgain()) autoPlay(recovery = true)"))
+        assertTrue(h.contains("if (keepRecovering()) autoPlay(recovery = true)"))
         // The media session's Play (notification, car, headset) is the user's.
         assertTrue(h.contains("} else cmd(\"play\")"))
     }
