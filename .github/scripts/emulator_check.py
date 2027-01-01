@@ -17,6 +17,7 @@ from emulator import (OUT, CheckFailed, adb, alive, back, become_root, focused, 
                       texts, wait_for)
 
 from profile_rust_memory import snapshot_after_about
+from neutral_palette import assert_neutral_dark, verify_palette_fixture
 
 PACKAGE = "com.aayoutube.app"
 PREFS = f"/data/data/{PACKAGE}/shared_prefs/aay_features.xml"
@@ -279,6 +280,8 @@ def comes_back():
     settings()
     screenshot("8-dark-settings")
     check_status_bar_contrast(True)
+    verify_palette_fixture()
+    assert_neutral_dark(adb("exec-out", "screencap", binary=True, timeout=15))
     shell("cmd uimode night no")
     time.sleep(2)
     check_status_bar_contrast(False)
