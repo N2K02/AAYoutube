@@ -26,12 +26,19 @@ internal class MediaUpdateGate {
         val atMs: Long,
     )
 
-    private companion object {
+    companion object {
         /**
          * Android and Android Auto move the position on by themselves. A repeat only guards
          * against a lost update; every real change or drift still goes out at once.
          */
-        const val REFRESH_MS = 60_000L
+        private const val REFRESH_MS = 60_000L
+
+        internal fun clockChangedKotlin(positionMs: Long, previousPosition: Long, atMs: Long,
+                                        previousAt: Long, speed: Float): Boolean {
+            val expected = previousPosition + ((atMs - previousAt).coerceAtLeast(0L) * speed).toLong()
+            return (speed == 0f && positionMs != previousPosition) ||
+                abs(positionMs - expected) > 1_500L || (speed > 0f && atMs - previousAt >= REFRESH_MS)
+        }
     }
 
     private var metadata: Metadata? = null
@@ -48,16 +55,13 @@ internal class MediaUpdateGate {
 
     fun playbackChanged(state: Int, actions: Long, positionMs: Long, speed: Float, atMs: Long): Boolean {
         val previous = playback
-        val expected = previous?.let {
-            it.positionMs + ((atMs - it.atMs).coerceAtLeast(0L) * it.speed).toLong()
-        }
         val changed = previous == null ||
             previous.state != state ||
             previous.actions != actions ||
             previous.speed != speed ||
-            (speed == 0f && positionMs != previous.positionMs) ||
-            (expected != null && abs(positionMs - expected) > 1_500L) ||
-            (speed > 0f && atMs - previous.atMs >= REFRESH_MS)
+            (NativeMediaPolicy.clock(1, positionMs, previous.positionMs, atMs, previous.atMs, speed)
+                ?.let { it == 1L }
+                ?: clockChangedKotlin(positionMs, previous.positionMs, atMs, previous.atMs, speed))
 
         if (changed) playback = Playback(state, actions, positionMs, speed, atMs)
         return changed

@@ -80,7 +80,11 @@ internal class MediaArtworkLoader(
                 ArneHttp.Request.get(it, arneHosts, ArneHttp.Operation.ARTWORK,
                     emptyMap(), arneLimits)
             }
-        fun sampleFor(pictureWidth: Int, wanted: Int): Int {
+        fun sampleFor(pictureWidth: Int, wanted: Int): Int =
+            NativeMediaPolicy.call(7, 0, pictureWidth.toLong(), wanted.toLong())?.toInt()
+                ?: sampleKotlin(pictureWidth, wanted)
+
+        internal fun sampleKotlin(pictureWidth: Int, wanted: Int): Int {
             if (wanted <= 0) return 2
             var sample = 1
             while (pictureWidth / (sample * 2) >= wanted) sample *= 2

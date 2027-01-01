@@ -19,6 +19,8 @@ internal object NativeMediaPolicy {
                 3 -> value.takeIf { it == a || it == b }
                 5 -> value.takeIf { it in 0L..2L }
                 6 -> value.takeIf { it in 0L..4L }
+                7 -> value.takeIf { it in 1L..(1L shl 30) && (it and (it - 1)) == 0L }
+                8 -> value.takeIf { it in 0L..1L }
                 else -> null
             }
         } catch (_: LinkageError) { null }
@@ -44,8 +46,23 @@ internal object NativeMediaPolicy {
         else -> 2
     }
 
+    fun clock(op: Int, a: Long, b: Long, c: Long, d: Long, rate: Float): Long? {
+        if (!NativeTimedText.available()) return null
+        return try {
+            val result = NativeTimedTextBridge.mediaClock(op, a, b, c, d, rate)
+            when (op) {
+                0 -> result
+                1 -> result.takeIf { it in 0L..1L }
+                else -> null
+            }
+        } catch (_: LinkageError) { null }
+        catch (_: SecurityException) { null }
+    }
+
     fun verified(): Boolean =
         call(0, 0, 6) == 32000L && call(2, 9) == 1L &&
             call(3, 1, 0, 95000) == 95000L && call(4, 17) == 1L &&
-            call(5, 3) == 2L && call(6, 3) == 4L
+            call(5, 3) == 2L && call(6, 3) == 4L && call(7, 0, 512, 128) == 4L &&
+            call(8, 0, 20, 20) == 1L && clock(0, 60000, 200000, 14000, 5000, 1f) == 69000L &&
+            clock(1, 2501, 1000, 1000, 1000, 1f) == 1L
 }

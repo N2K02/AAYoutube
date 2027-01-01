@@ -107,3 +107,10 @@ JNIEXPORT jlong JNICALL Java_com_aayoutube_app_NativeTimedTextBridge_mediaPolicy
     (void)env; (void)type;
     return aay_media_policy(op, flags, a, b);
 }
+
+extern int64_t aay_media_clock(int32_t,int64_t,int64_t,int64_t,int64_t,float);
+JNIEXPORT jlong JNICALL Java_com_aayoutube_app_NativeTimedTextBridge_mediaClock(
+        JNIEnv *env,jclass type,jint op,jlong a,jlong b,jlong c,jlong d,jfloat rate) {
+    (void)env; (void)type;
+    return aay_media_clock(op,a,b,c,d,rate);
+}

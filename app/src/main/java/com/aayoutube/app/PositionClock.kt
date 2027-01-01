@@ -20,12 +20,17 @@ internal class PositionClock {
         // A position that no report gave is from a seek a moment ago.
         val moves = s.playing && !s.buffering && !s.ad && !s.live && !s.ended && s.id == id && s.posMs == posMs
         if (!moves) return s.posMs
-        val moved = ((now - at).coerceIn(0L, LONGEST_MS) * s.rate).toLong()
-        return (posMs + moved).coerceAtMost(if (s.durMs > 0L) maxOf(posMs, s.durMs - 1_000L) else Long.MAX_VALUE)
+        return NativeMediaPolicy.clock(0, posMs, s.durMs, now, at, s.rate)
+            ?: extrapolateKotlin(posMs, s.durMs, now, at, s.rate)
     }
 
     companion object {
         /** Without a report for longer than this, something is wrong and nothing is assumed. */
         const val LONGEST_MS = 20_000L
+
+        internal fun extrapolateKotlin(posMs: Long, durMs: Long, now: Long, at: Long, rate: Float): Long {
+            val moved = ((now - at).coerceIn(0L, LONGEST_MS) * rate).toLong()
+            return (posMs + moved).coerceAtMost(if (durMs > 0L) maxOf(posMs, durMs - 1_000L) else Long.MAX_VALUE)
+        }
     }
 }
