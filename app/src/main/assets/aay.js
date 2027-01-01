@@ -281,7 +281,15 @@
   // One player, one stream. Retain the old preference key for existing installs.
   function songModeOn() { return !BROWSE && CFG.smartSongMode !== false && CFG.backgroundPlay !== false; }
   var startsSmall = songModeOn() && !!window.__AAY_SONG_MODE && !window.__AAY_CAR;
-  if (!BROWSE) writeYouTubeQuality(startsSmall ? 'tiny' : CFG.preferredQuality || 'hd720');
+  /* A video that starts while nobody can see it loads in the size that it is seen in later: on the way back another
+   * stream would cost sound, and the smallest one is only blocks on a phone (reported Dec 31, 2026). 720p is clear on
+   * a phone's screen; mobile data gets 480p. A lower choice of the user's own stays. */
+  function unseenTier() {
+    var order = ['tiny', 'small', 'medium', 'large', 'hd720'], most = CFG.metered ? 'large' : 'hd720';
+    var own = order.indexOf(CFG.preferredQuality || 'hd720');
+    return own >= 0 && own < order.indexOf(most) ? order[own] : most;
+  }
+  if (!BROWSE) writeYouTubeQuality(startsSmall ? unseenTier() : CFG.preferredQuality || 'hd720');
   // The secondary browse WebView is never allowed competing audible playback.
   if (BROWSE) {
     try {
@@ -2730,8 +2738,8 @@
       return;
     }
     if (Math.abs(to - dry.loaded) > 0.2) { dry.loaded = to; dry.aliveAt = now; }
-    if (!dry.small && songWanted() && !isSmall() && now - dry.since >= DRY_SMALL_MS) {
-      dry.small = true; dry.last = now;
+    if (!dry.small && songWanted() && song.dry !== id && now - dry.since >= DRY_SMALL_MS) {
+      dry.small = true; dry.last = now; song.dry = id;
       console.log('[aay] nothing is heard: the small picture comes now');
       applyPreferredQuality(true);
       return;
@@ -3438,7 +3446,7 @@
         rydLoad(urlId());
       }
     }
-    writeYouTubeQuality(songWanted() && !decodeSession && !independentVideoTrack(getVideo()) ? 'tiny' : savedQuality());
+    writeYouTubeQuality(songWanted() && !decodeSession && !independentVideoTrack(getVideo()) ? unseenTier() : savedQuality());
     // Picked in the app's settings: now. Another network's own quality can wait.
     if (CFG.preferredQuality !== oldQuality && !!CFG.metered === oldMetered && !A.isBg) applyPreferredQuality(true);
     A.setBg(A.isBg);
@@ -4120,7 +4128,8 @@
    * Visibility edges never replace an established, audible stream automatically.
    * New media or an intentional pause is the safe boundary for a tier change.
    */
-  var song = { stored: startsSmall, made: '', before: '', lookUntil: 0, pending: null };
+  // [dry]: the video whose sound did not come. Only that one gets the smallest picture.
+  var song = { stored: startsSmall, made: '', before: '', dry: '', lookUntil: 0, pending: null };
   // Native-first reducer. The fallback is used only when JNI/bridge is
   // unavailable (including the synthetic JS harness). State is an opaque
   // three-bit transaction token; only Rust chooses actions on production builds.
@@ -4393,7 +4402,6 @@
     return !(v && v.duration === Infinity);
   }
   function qualityNow(p) { try { return p.getPlaybackQuality() || ''; } catch (e) { return ''; } }
-  function isSmall() { return song.made === qualityVideoId() && song.stored; }
   function restoreTier(p) {
     var want = desiredQuality();
     if (savedQuality() === 'auto') {
@@ -4574,7 +4582,7 @@
     return side > 0 && side * 0.8 <= 720 ? 'hd720' : 'hd1080';
   }
   function desiredQuality() {
-    if (songWanted()) return 'tiny';
+    if (songWanted()) return song.dry === qualityVideoId() ? 'tiny' : capForDevice(unseenTier());
     if (bgSaverActive()) return BG_SAVER_QUALITY;
     var q = capForDevice(savedQuality());
     var most = savedQuality() === 'auto' ? carCeiling() || phoneCeiling() : '';
@@ -4638,9 +4646,11 @@
     if (syncVideoTrack(getVideo(), qualityId, small)) return;
     if (small !== song.stored) {
       song.stored = small;
-      writeYouTubeQuality(small ? 'tiny' : savedQuality());
+      writeYouTubeQuality(small ? unseenTier() : savedQuality());
     }
     if (!p || isAd()) return;
+    // What is loaded already stays, also through a pause: a smaller picture would be seen on the way back.
+    if (small && now !== true && song.made !== qualityId && song.dry !== qualityId && qualityApply.last.indexOf(qualityId + ':') === 0) return;
     var v = getVideo();
     if (v && v.duration === Infinity && song.made === qualityId) song.made = '';
     var restoring = !small && song.made === qualityId && !!qualityId;

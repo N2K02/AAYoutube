@@ -194,29 +194,26 @@ def return_from_home():
 
 
 def song_mode_home():
-    """Song mode: the smallest picture a few seconds after the app is left. The stream is loaded again for it, unheard."""
-    home()
-    time.sleep(45)
-    changed("hd720", "tiny")
+    """The app is left: what plays keeps its stream."""
+    kept(home, 45)
 
 
 def song_mode_return():
-    back_to_app()
-    time.sleep(22)
-    changed("tiny", "hd720")
+    kept(back_to_app, 22)
 
 
 def song_mode_screen_off():
-    """Only a few seconds after the screen went off, before the page is hidden from the browser."""
-    key("SLEEP")
-    time.sleep(65)
-    changed("hd720", "tiny")
+    kept(lambda: key("SLEEP"), 65)
 
 
 def song_mode_next():
-    """The next video starts small by itself."""
+    """The next video starts unseen, in the size that is clear on the way back. Nothing is loaded again then."""
     key("MEDIA_NEXT")
     time.sleep(35)
+    sizes = [int(h) for h in re.findall(r"playing \w+ \d+x(\d+)", shell("logcat -d -s AAYouTube-JS", check=False))]
+    print(f"    the pictures so far: {sizes}")
+    if not sizes or sizes[-1] < 480:
+        MISSED.append(f"the video that started unseen would be blocks on the way back: {sizes[-1:]}")
 
 
 def song_mode_quick():
@@ -243,12 +240,19 @@ def song_mode_pause():
     time.sleep(8)
 
 
-def changed(before, after):
-    """The page said that the quality changed under cover."""
-    said = shell("logcat -d -s AAYouTube-JS | grep -E 'smart song mode|sound cover' | tail -12", check=False)
-    print("\n".join("    " + line[line.find("[aay]"):][:170] for line in said.splitlines()))
-    if not re.search(rf"smart song mode (begins|ends): {before} to {after}.*the player is heard again", said, re.S):
-        MISSED.append(f"song mode: no change under cover from {before} to {after}")
+def asked():
+    """How often another quality, which is another stream, was asked for in the middle of the sound."""
+    return shell("logcat -d -s AAYouTube-JS", check=False).count("quality asked while playing")
+
+
+def kept(go, seconds):
+    before = asked()
+    go()
+    time.sleep(seconds)
+    times = asked() - before
+    print(f"    another stream was asked for {times} times")
+    if times > 0:
+        MISSED.append(f"another stream was loaded {times} times in the middle of the sound")
 
 
 def other_app():
