@@ -7,6 +7,7 @@ import org.json.JSONObject
 /** Keep the original preference keys; only expose options with an actual Gecko adapter. */
 internal object GeckoPreferences {
     private lateinit var prefs:SharedPreferences
+    private lateinit var app:Context
     val speeds=listOf(.5f,.75f,1f,1.25f,1.5f,1.75f,2f)
     val qualities=listOf("auto","medium","large","hd720","hd1080","hd1440","hd2160")
     val fits=listOf("fit","fill","stretch")
@@ -17,6 +18,10 @@ internal object GeckoPreferences {
     var flags by mutableStateOf(defaults.toMap())
         private set
     var speed by mutableFloatStateOf(1f)
+        private set
+    var desktop by mutableStateOf(false)
+        private set
+    var mobileQuality by mutableStateOf("")
         private set
     var quality by mutableStateOf("hd720")
         private set
@@ -32,7 +37,10 @@ internal object GeckoPreferences {
         private set
     fun init(context:Context){
         if(::prefs.isInitialized)return
-        prefs=context.applicationContext.getSharedPreferences("aay_features",Context.MODE_PRIVATE)
+        app=context.applicationContext
+        prefs=app.getSharedPreferences("aay_features",Context.MODE_PRIVATE)
+        desktop=prefs.getBoolean("desktopSite",false)
+        mobileQuality=prefs.getString("mobileQuality","")?.takeIf(qualities::contains).orEmpty()
         flags=defaults.mapValues{(key,default)->prefs.getBoolean(key,default)}
         speed=GeckoPolicy.preferredSpeed(prefs.getFloat("playbackSpeed",1f))
         quality=prefs.getString("preferredQuality","hd720")?.takeIf(qualities::contains)?:"hd720"
@@ -44,6 +52,12 @@ internal object GeckoPreferences {
     }
     fun toggle(key:String,value:Boolean){if(key in defaults){flags=flags+(key to value);prefs.edit().putBoolean(key,value).apply()}}
     fun selectSpeed(value:Float){speed=GeckoPolicy.preferredSpeed(value);prefs.edit().putFloat("playbackSpeed",speed).apply()}
+    fun changeDesktop(value:Boolean){desktop=value;prefs.edit().putBoolean("desktopSite",value).apply();GeckoHost.changeDesktopMode()}
+    fun selectMobileQuality(value:String){if(value.isEmpty()||value in qualities){mobileQuality=value;prefs.edit().putString("mobileQuality",value).apply()}}
+    private fun effectiveQuality():String {
+        val metered=runCatching{app.getSystemService(android.net.ConnectivityManager::class.java).isActiveNetworkMetered}.getOrDefault(false)
+        return if(metered&&mobileQuality.isNotEmpty())mobileQuality else quality
+    }
     fun selectQuality(value:String){if(value in qualities){quality=value;prefs.edit().putString("preferredQuality",value).apply()}}
     fun selectFit(value:String){if(value in fits){fit=value;prefs.edit().putString("videoFit",value).apply()}}
     fun selectCaptions(value:String){if(value in captionModes){captions=value;prefs.edit().putString("captions",value).apply()}}
@@ -52,6 +66,6 @@ internal object GeckoPreferences {
     fun selectZoom(value:Int){zoom=value.coerceIn(50,200);prefs.edit().putInt("pageZoom",zoom).apply()}
     fun json():JSONObject=JSONObject().apply{
         flags.forEach{(k,v)->put(k,v)}
-        put("speed",speed.toDouble());put("quality",quality);put("fit",fit);put("captions",captions);put("zoom",zoom)
+        put("speed",speed.toDouble());put("quality",effectiveQuality());put("fit",fit);put("captions",captions);put("zoom",zoom)
     }
 }

@@ -15,6 +15,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.res.painterResource
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import org.mozilla.geckoview.GeckoView
@@ -40,24 +45,38 @@ class GeckoMainActivity : ComponentActivity() {
         if (eligiblePip()) runCatching { enterPictureInPictureMode(pipParams(false)) }
     }
     private var settings by mutableStateOf(false)
+    private var subpage by mutableStateOf("")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         GeckoUpdater.init(this)
         autoPip=prefs.getBoolean("auto_pip",false)
         pip=isInPictureInPictureMode
         settings=savedInstanceState?.getBoolean("settings")==true && !pip
+        subpage=savedInstanceState?.getString("subpage").orEmpty()
         val browser=GeckoView(this).also { it.setSession(GeckoHost.ensure(this)) }
         view=browser; if(savedInstanceState==null) handle(intent)
         setContent { AAYoutubeTheme {
             LaunchedEffect(started,settings,pip,autoPip,GeckoHost.playing,GeckoHost.thermalLevel) { updatePip() }
             LaunchedEffect(GeckoHost.status){if(GeckoHost.status=="Stopped")finishAndRemoveTask()}
-            BackHandler(enabled=!pip) { if(settings) changeSettings(false) else GeckoHost.back() }
+            LaunchedEffect(GeckoHost.fullscreen,pip,settings){
+                val bars=WindowCompat.getInsetsController(window,window.decorView)
+                bars.systemBarsBehavior=WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                if(GeckoHost.fullscreen&&!settings&&!pip)bars.hide(WindowInsetsCompat.Type.systemBars()) else bars.show(WindowInsetsCompat.Type.systemBars())
+            }
+            BackHandler(enabled=!pip) { if(settings&&subpage.isNotEmpty())subpage="" else if(settings)changeSettings(false) else GeckoHost.back() }
             Surface(Modifier.fillMaxSize()) {
-                Column(if(pip) Modifier.fillMaxSize() else Modifier.fillMaxSize().safeDrawingPadding()) {
-                    if(!pip) {
-                    Row(Modifier.fillMaxWidth().padding(12.dp),horizontalArrangement=Arrangement.SpaceBetween) {
-                        Text(if(settings) "Settings" else "Home",style=MaterialTheme.typography.titleLarge)
-                        Text("AAYouTube",style=MaterialTheme.typography.titleLarge)
+                val immersive=GeckoHost.fullscreen&&!settings
+                Column(if(pip||immersive) Modifier.fillMaxSize() else Modifier.fillMaxSize().safeDrawingPadding()) {
+                    if(!pip&&!immersive) {
+                    Row(Modifier.fillMaxWidth().padding(12.dp),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
+                        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                            if(settings&&subpage.isNotEmpty())TextButton(onClick={subpage=""}){Text("‹")}
+                            Text(if(settings)subpage.ifBlank{"Settings"} else "Home",style=MaterialTheme.typography.titleLarge)
+                        }
+                        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                            Icon(painterResource(R.drawable.ic_stat_app),contentDescription=null,modifier=Modifier.size(24.dp))
+                            Text("AAYouTube",style=MaterialTheme.typography.titleMedium)
+                        }
                     }
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly) {
                         TextButton(onClick={changeSettings(false);GeckoHost.home()}) { Text("Home") }
@@ -67,6 +86,16 @@ class GeckoMainActivity : ComponentActivity() {
                     }
                     }
                     if(settings && !pip) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                        when(subpage){
+                        "" -> {
+                            for((section,pages) in listOf("Playback" to listOf("Features","Library","Sleep timer"),"Tools" to listOf("Android Auto","Logs"),"App" to listOf("Info","About & updates"))){
+                                dev.n2k02.theme.N2K02SettingsGroup(section){pages.forEachIndexed{index,page->
+                                    if(index>0)dev.n2k02.theme.N2K02SettingsDivider()
+                                    TextButton(onClick={subpage=page},modifier=Modifier.fillMaxWidth()){Text(page)}
+                                }}
+                            }
+                        }
+                        "Features" -> {
                         Text("Gecko engine",style=MaterialTheme.typography.titleMedium)
                         Text(GeckoHost.status); Text("ARM64 · Background video suspension requested")
                         if(pipSupported) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
@@ -78,15 +107,17 @@ class GeckoMainActivity : ComponentActivity() {
                         }
                         dev.n2k02.theme.N2K02SettingsToggleRow(title="Background audio",subtitle="Continue sound when the app is hidden.",checked=GeckoHost.backgroundAudio,onCheckedChange={GeckoHost.changeBackgroundAudio(it)})
                         dev.n2k02.theme.N2K02SettingsToggleRow(title="Recover stalled playback",subtitle="One bounded resume attempt; never restart a user-paused video.",checked=GeckoHost.recoveryEnabled,onCheckedChange={GeckoHost.changeRecoveryEnabled(it)})
-                        Text("Thermal policy level: ${GeckoHost.thermalLevel}")
-                        Text("Decoder evidence: ${GeckoHost.evidence}")
                         GeckoPreferencesPanel()
-                        GeckoLibraryPanel { id,seconds -> changeSettings(false);GeckoHost.openSaved(id,seconds) }
-                        GeckoSleepPanel()
-                        GeckoUpdaterPanel()
-                        Text("Logs",style=MaterialTheme.typography.titleMedium);Text(GeckoHost.logs,style=MaterialTheme.typography.bodySmall)
+                        }
+                        "Library" -> GeckoLibraryPanel { id,seconds -> changeSettings(false);GeckoHost.openSaved(id,seconds) }
+                        "Sleep timer" -> GeckoSleepPanel()
+                        "About & updates" -> GeckoUpdaterPanel()
+                        "Android Auto" -> Text("Media controls and saved-video folders are available for a connected Android Auto host. Parked video projection has not been restored yet.")
+                        "Info" -> {Text(GeckoHost.status);Text("ARM64 · Embedded Gecko · No WebView fallback");Text("Thermal policy level: ${GeckoHost.thermalLevel}");Text("Decoder evidence: ${GeckoHost.evidence}")}
+                        "Logs" -> Text(GeckoHost.logs,style=MaterialTheme.typography.bodySmall)
+                        }
                     } else {
-                        if(!pip && GeckoHost.videoId.isNotEmpty()) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){
+                        if(!pip&&!immersive && GeckoHost.videoId.isNotEmpty()) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){
                             TextButton(onClick={if(GeckoHost.playing)GeckoHost.pause() else GeckoHost.play()}){Text(if(GeckoHost.playing)"Pause" else "Play")}
                             TextButton(onClick={GeckoHost.favourite()}){Text(if(GeckoLibrary.favourites.any{it.id==GeckoHost.videoId})"Remove favourite" else "Favourite")}
                         }
@@ -96,7 +127,7 @@ class GeckoMainActivity : ComponentActivity() {
             }
         } }
     }
-    private fun changeSettings(open:Boolean) {settings=open;syncVisibility()}
+    private fun changeSettings(open:Boolean) {if(open)GeckoHost.exitFullscreen();settings=open;subpage="";syncVisibility()}
     private fun syncVisibility(){GeckoHost.visibility(started,pip||!settings);updatePip()}
     private fun handle(intent:Intent?) {
         val url=when(intent?.action) {Intent.ACTION_VIEW->intent.dataString;Intent.ACTION_SEND->intent.getStringExtra(Intent.EXTRA_TEXT);else->null}
@@ -110,9 +141,9 @@ class GeckoMainActivity : ComponentActivity() {
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode:Boolean,newConfig:Configuration){
         super.onPictureInPictureModeChanged(isInPictureInPictureMode,newConfig)
         pip=isInPictureInPictureMode
-        if(pip) settings=false
+        if(pip) {settings=false;subpage=""}
         syncVisibility()
     }
-    override fun onSaveInstanceState(outState:Bundle){outState.putBoolean("settings",settings);super.onSaveInstanceState(outState)}
+    override fun onSaveInstanceState(outState:Bundle){outState.putBoolean("settings",settings);outState.putString("subpage",subpage);super.onSaveInstanceState(outState)}
     override fun onDestroy(){view?.releaseSession();view=null;super.onDestroy()}
 }

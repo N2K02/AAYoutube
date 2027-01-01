@@ -78,8 +78,8 @@ class GeckoPlaybackService : MediaBrowserService() {
         if(GeckoHost.durationMs>=0) metadata.putLong(MediaMetadata.METADATA_KEY_DURATION,GeckoHost.durationMs)
         controls.setMetadata(metadata.build())
         var actions=PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP
-        if(GeckoHost.supports(GeckoMediaSession.Feature.NEXT_TRACK)) actions=actions or PlaybackState.ACTION_SKIP_TO_NEXT
-        if(GeckoHost.supports(GeckoMediaSession.Feature.PREVIOUS_TRACK)) actions=actions or PlaybackState.ACTION_SKIP_TO_PREVIOUS
+        if(GeckoHost.supports(GeckoMediaSession.Feature.NEXT_TRACK) || GeckoPreferences.skipSeeks && GeckoHost.supports(GeckoMediaSession.Feature.SEEK_TO)) actions=actions or PlaybackState.ACTION_SKIP_TO_NEXT
+        if(GeckoHost.supports(GeckoMediaSession.Feature.PREVIOUS_TRACK) || GeckoPreferences.skipSeeks && GeckoHost.supports(GeckoMediaSession.Feature.SEEK_TO)) actions=actions or PlaybackState.ACTION_SKIP_TO_PREVIOUS
         if(GeckoHost.supports(GeckoMediaSession.Feature.SEEK_TO)) actions=actions or PlaybackState.ACTION_SEEK_TO
         controls.setPlaybackState(PlaybackState.Builder().setActions(actions)
             .setState(if(playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,GeckoHost.positionMs,if(playing) GeckoHost.speed else 0f).build())
@@ -91,8 +91,8 @@ class GeckoPlaybackService : MediaBrowserService() {
         if(browseTitle!=lastBrowseTitle){lastBrowseTitle=browseTitle;notifyChildrenChanged("root")}
         refreshState()
         val playing=GeckoHost.playing
-        val next=GeckoHost.supports(GeckoMediaSession.Feature.NEXT_TRACK)
-        val previous=GeckoHost.supports(GeckoMediaSession.Feature.PREVIOUS_TRACK)
+        val next=GeckoHost.supports(GeckoMediaSession.Feature.NEXT_TRACK)||GeckoPreferences.skipSeeks&&GeckoHost.supports(GeckoMediaSession.Feature.SEEK_TO)
+        val previous=GeckoHost.supports(GeckoMediaSession.Feature.PREVIOUS_TRACK)||GeckoPreferences.skipSeeks&&GeckoHost.supports(GeckoMediaSession.Feature.SEEK_TO)
         val builder=Notification.Builder(this,CHANNEL).setSmallIcon(com.aayoutube.app.R.drawable.ic_stat_app).setContentTitle(GeckoHost.title).setContentText("AAYouTube · Gecko")
             .setContentIntent(PendingIntent.getActivity(this,1,Intent(this,GeckoMainActivity::class.java),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
             .setOngoing(playing).setVisibility(Notification.VISIBILITY_PUBLIC)

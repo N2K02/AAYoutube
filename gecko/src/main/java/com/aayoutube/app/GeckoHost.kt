@@ -24,6 +24,8 @@ internal object GeckoHost {
         private set
     private var media: MediaSession? = null
     val hasMedia get() = media != null
+    var fullscreen by mutableStateOf(false)
+        private set
     var videoId by mutableStateOf("")
         private set
     private var lastPageVideoId=""
@@ -126,11 +128,14 @@ internal object GeckoHost {
             config.writeText("prefs:\n  media.suspend-background-video.enabled: true\n  media.suspend-background-video.delay-ms: 1000\n")
             GeckoRuntime.create(context,GeckoRuntimeSettings.Builder().configFilePath(config.absolutePath).remoteDebuggingEnabled(false).build()).also { runtime=it }
         }
-        val s=GeckoSession(GeckoSessionSettings.Builder().suspendMediaWhenInactive(false).userAgentMode(GeckoSessionSettings.USER_AGENT_MODE_MOBILE).build())
-        session=s
+        val s=GeckoSession(GeckoSessionSettings.Builder().suspendMediaWhenInactive(false)
+            .userAgentMode(if(GeckoPreferences.desktop) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP else GeckoSessionSettings.USER_AGENT_MODE_MOBILE)
+            .viewportMode(if(GeckoPreferences.desktop) GeckoSessionSettings.VIEWPORT_MODE_DESKTOP else GeckoSessionSettings.VIEWPORT_MODE_MOBILE).build())
+        session=s;fullscreen=false
         ready=false; pendingUri=if(context.getSharedPreferences("aay_features",Context.MODE_PRIVATE).getBoolean("resumeLastPage",false)) GeckoLibrary.url(GeckoLibrary.lastId,GeckoLibrary.lastSeconds)?:HOME else HOME
         val mine=++generation
         s.contentDelegate=object : GeckoSession.ContentDelegate {
+            override fun onFullScreen(session:GeckoSession,fullScreen:Boolean){if(GeckoHost.session===session)fullscreen=fullScreen}
             override fun onTitleChange(session: GeckoSession,title: String?) {
                 if(GeckoHost.session===session) { GeckoHost.title=title?.take(200)?.ifBlank { "AAYouTube" } ?: "AAYouTube"; GeckoPlaybackService.instance?.refresh() }
             }
@@ -214,7 +219,13 @@ internal object GeckoHost {
     }
     fun open(url: String) { if(allowed(url)) { videoId="";lastPageVideoId="";resetRecovery();pendingUri=url; if(ready) session?.loadUri(url) } }
     fun home()=open(HOME)
-    fun back() { session?.goBack() }
+    fun back() { if(fullscreen) session?.exitFullScreen() else session?.goBack() }
+    fun exitFullscreen(){if(fullscreen) session?.exitFullScreen()}
+    fun changeDesktopMode(){
+        val s=session?:return
+        s.settings.userAgentMode=if(GeckoPreferences.desktop) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
+        s.settings.viewportMode=if(GeckoPreferences.desktop) GeckoSessionSettings.VIEWPORT_MODE_DESKTOP else GeckoSessionSettings.VIEWPORT_MODE_MOBILE
+    }
     fun play() { pauseRequested=false;media?.play() }
     fun pause() { pauseRequested=true;stalls=0;media?.pause() }
     fun supports(feature: Long) = features and feature != 0L
@@ -223,7 +234,7 @@ internal object GeckoHost {
     fun seek(ms: Long) { if(supports(MediaSession.Feature.SEEK_TO)) GeckoPolicy.seek(ms,durationMs)?.let { media?.seekTo(it / 1000.0,false) } }
     fun stopPlayback() { pauseRequested=true;stalls=0;media?.stop(); updatePlaying(false); GeckoPlaybackService.instance?.finishPlayback() }
     fun quit() {
-        GeckoSleep.cancel();videoId="";lastPageVideoId="";generation++; ready=false; handler.removeCallbacks(thermalSample);media?.stop(); media=null; resetMediaState(); playing=false
+        GeckoSleep.cancel();fullscreen=false;videoId="";lastPageVideoId="";generation++; ready=false; handler.removeCallbacks(thermalSample);media?.stop(); media=null; resetMediaState(); playing=false
         screenVisible=false;browserVisible=false;foreground=false;thermalLevel=0;thermalChanged=0;thermalCalm=Long.MIN_VALUE/2
         GeckoPlaybackService.instance?.finishPlayback()
         session?.close(); session=null; status="Stopped"

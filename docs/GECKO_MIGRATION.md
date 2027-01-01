@@ -34,3 +34,6 @@ Existing `aay_library`, `aay_features` resume/background preferences and sleep d
 
 ## Feature parity batch: page controls
 Restores original preference keys for speed, loop, quality, fit, captions, text size, skip/seek, hide Shorts/promotions/comments/end cards, continue-watching prompts, SponsorBlock and RYD. Gecko uses its isolated extension and existing player DOM/API; no duplicate stream or visibility spoofing. Quality/captions/fit are best-effort across YouTube layouts. Ad handling in this batch only clicks available skip controls, not the old request-blocking implementation. Community lookups are optional and omit credentials; RYD sends a video ID, SponsorBlock a hash prefix. Native Rust normalization reuses operations 11/12. These settings are not yet device-verified.
+
+## Feature parity batch: fullscreen and settings organization
+Gecko fullscreen delegate now drives immersive phone UI and Back exits fullscreen first. Settings use separate feature/library/timer/Android Auto/info/logs/update subpages with the shared theme and consistent header. Desktop user agent plus viewport and metered-network quality choices reuse old preferences. Seek-mode media notification controls are exposed when seek is supported. These ports need CI and device testing; the old draggable floating rail, full car presentation and exact layout still require parity work.
