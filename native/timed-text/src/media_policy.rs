@@ -86,6 +86,48 @@ pub extern "C" fn aay_media_policy(op: i32, flags: i32, a: i64, b: i64) -> i64 {
         // f0=eligible intent, f1=observed reload, f2=ready, f3=already tried.
         26 => i64::from(f(0) && f(1) && f(2) && !f(3) &&
             b >= 120 && b <= 12_000 && (a >= 250 || b >= 900)),
+        // Request gate: 0 wait, 1 apply, 2 arm one settle timer, 3 duplicate.
+        // f0=same player/range, f1=returning, f2=blocked, f3=buffer known,
+        // f4=ready, f5=playing, f6=timer armed.
+        27 => if f(0) { 3 } else if !f(1) { 1 } else if f(2) { 0 }
+              else if !f(5) || !f(3) || (f(4) && a >= 750) || b >= 650 { 1 }
+              else if f(6) { 0 } else { 2 },
+        // Stateful transition reducer. The low three bits of the result are
+        // an opaque state carried by the document: attempted, complete, cancelled.
+        // Actions: 8 check focus, 16 play once, 32 measure completion.
+        // a packs buffer-ms, decoded short-side, target short-side (14 bits each).
+        // b packs elapsed-ms and positive media-clock advance (21 bits).
+        28 => {
+            let mut state = i64::from(flags & 7);
+            let age = b >> 21;
+            let advance = b & ((1 << 21) - 1);
+            let ahead = a >> 28;
+            let height = (a >> 14) & 16383;
+            let target = a & 16383;
+            if !f(4) || !(0..12_000).contains(&age) { return state; }
+            // Explicit pause, held focus, end, ad or trusted seek permanently
+            // cancel this transaction; buffering/seeking alone do not.
+            if f(8) || f(9) || f(10) || f(12) || f(16) { return state | 4; }
+            if state & 6 != 0 || f(11) || f(13) || !f(6) { return state; }
+            if !f(5) && f(14) && target > 0 && height >= target && advance > 50 {
+                return state | 2 | 32;
+            }
+            if state & 1 == 0 && f(3) && f(5) && f(7) && age >= 120 &&
+                (ahead >= 250 || age >= 900) {
+                if f(15) { state |= 1; return state | 16; }
+                return state | 8;
+            }
+            state
+        },
+        // Suppress only the app's own source churn, not a later unrelated load.
+        // f0=same active single-stream request; a=time since last request,
+        // b=transaction age. Negative ages never create an extended grace.
+        29 => i64::from((0..3000).contains(&a) || (f(0) && (0..12_000).contains(&b))),
+        // Quality reload grace: same ID, paused, wanted, observed; not ended,
+        // explicit pause, focus hold, or terminal single-stream state.
+        30 => if f(0) && f(1) && f(5) && f(6) && !f(2) && !f(3) && !f(4) && !f(7) {
+            a.clamp(0,12_000)
+        } else { 0 },
         _ => -1,
     }
 }
@@ -292,5 +334,62 @@ mod quality_transition_tests {
         assert_eq!(aay_media_policy(26,7,0,900),1);
         assert_eq!(aay_media_policy(26,7,5000,12001),0);
         for bits in [6,5,3,15] { assert_eq!(aay_media_policy(26,bits,5000,1000),0); }
+    }
+}
+
+#[cfg(test)]
+mod single_stream_reducer_tests {
+    use super::*;
+    const ACTIVE: i32 = 16;
+    const OBSERVED: i32 = 8;
+    const PAUSED: i32 = 32;
+    const READY: i32 = 64;
+    const WANTED: i32 = 128;
+    const MEASURE: i32 = 16384;
+    const CLEAR: i32 = 32768;
+    fn sample(flags:i32, ahead:i64, height:i64, target:i64, age:i64, delta:i64)->i64 {
+        aay_media_policy(28,flags,(ahead<<28)|(height<<14)|target,(age<<21)|delta)
+    }
+    #[test] fn request_gate_deduplicates_and_arms_once() {
+        assert_eq!(aay_media_policy(27,1,0,0),3);
+        assert_eq!(aay_media_policy(27,0,0,0),1);
+        let thin=2|8|16|32;
+        assert_eq!(aay_media_policy(27,thin,749,0),2);
+        assert_eq!(aay_media_policy(27,thin|64,749,0),0);
+        assert_eq!(aay_media_policy(27,thin,750,0),1);
+        assert_eq!(aay_media_policy(27,thin,0,650),1);
+        assert_eq!(aay_media_policy(27,thin|4,5000,650),0);
+    }
+    #[test] fn focus_check_and_resume_are_two_phase_and_one_shot() {
+        let flags=ACTIVE|OBSERVED|PAUSED|READY|WANTED;
+        assert_eq!(sample(flags,500,144,720,119,0),0);
+        assert_eq!(sample(flags,500,144,720,120,0),8);
+        assert_eq!(sample(flags|CLEAR,500,144,720,120,0),17);
+        assert_eq!(sample(flags|CLEAR|1,500,144,720,900,0),1);
+        for block in [256,512,1024,4096,65536] {
+            assert_eq!(sample(flags|CLEAR|block,500,144,720,900,0),4);
+        }
+        for block in [2048,8192] {
+            assert_eq!(sample(flags|CLEAR|block,500,144,720,900,0),0);
+        }
+        assert_eq!(sample(flags|CLEAR,500,144,720,12000,0),0);
+    }
+    #[test] fn completion_requires_dimensions_clock_and_active_video() {
+        let flags=ACTIVE|READY|MEASURE|WANTED;
+        assert_eq!(sample(flags,500,360,720,200,100),0);
+        assert_eq!(sample(flags,500,720,720,200,50),0);
+        assert_eq!(sample(flags,500,720,720,200,51),34);
+        assert_eq!(sample(flags|2,500,720,720,300,100),2);
+        assert_eq!(sample(flags & !ACTIVE,500,720,720,200,100),0);
+        assert_eq!(sample(flags|PAUSED,500,720,720,200,100),0);
+    }
+    #[test] fn reload_suppression_and_grace_are_bounded() {
+        assert_eq!(aay_media_policy(29,0,2999,12000),1);
+        assert_eq!(aay_media_policy(29,0,3000,5000),0);
+        assert_eq!(aay_media_policy(29,1,5000,11999),1);
+        assert_eq!(aay_media_policy(29,1,5000,12000),0);
+        assert_eq!(aay_media_policy(30,99,20000,0),12000);
+        assert_eq!(aay_media_policy(30,99|128,1000,0),0);
+        assert_eq!(aay_media_policy(30,99|16,1000,0),0);
     }
 }

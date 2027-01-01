@@ -934,6 +934,7 @@
     PAUSED = true;
     bgWatch.explicitPause = true;
     bgWatch.wanted = false;
+    if (qualityReload.single) stepQualityTransition(getVideo());
     bgWatch.attempts = 0;
     userPauseEligibleUntil = 0;
     try { if (N && typeof N.userPause === 'function') N.userPause(BRIDGE_TOKEN); } catch (e) {}
@@ -2164,6 +2165,7 @@
     if (!v) return;
     bgWatch.explicitPause = true;
     bgWatch.wanted = false;
+    if (qualityReload.single) stepQualityTransition(v);
     allowPause = true; // bypass background pause interception
     try { v.pause(); } finally { allowPause = false; }
   }
@@ -2361,9 +2363,13 @@
   var qualityState = { id: '', position: 0, element: null, reset: null, seekAt: 0 };
   var qualityReload = { id: '', until: 0, observed: false };
   function qualityReloadRemaining(v) {
-    if (!v || !v.paused || v.ended || PAUSED || bgWatch.explicitPause || bgWatch.held ||
-        !bgWatch.wanted || !qualityReload.observed || qualityReload.id !== qualityVideoId()) return 0;
-    return Math.max(0, qualityReload.until - Date.now());
+    // Avoid a bridge call for the normal playing-video report.
+    if (!v || !v.paused || !qualityReload.id) return 0;
+    var q = qualityReload, flags = (q.id === qualityVideoId() ? 1 : 0) | 2 |
+      (v.ended ? 4 : 0) | (PAUSED || bgWatch.explicitPause ? 8 : 0) |
+      (bgWatch.held ? 16 : 0) | (bgWatch.wanted ? 32 : 0) |
+      (q.observed ? 64 : 0) | (q.single && (q.state & 6) ? 128 : 0);
+    return qualityPolicy(30, flags, bounded(q.until - Date.now(), 60000), 0);
   }
   function qualityVideoId() {
     var pv = playerVideo();
@@ -2448,6 +2454,7 @@
   function noteUserSeek(v) {
     if (!v) return;
     qualityState.seekAt = Date.now(); qualityState.reset = null;
+    if (qualityReload.single) stepQualityTransition(v);
     seekIntent = { v: v, id: qualityVideoId(), at: qualityState.seekAt };
   }
   function seekControl(e) {
@@ -2512,6 +2519,7 @@
       if (v && !v.ended && !v.paused && !PAUSED && !bgWatch.explicitPause)
         bgWatch.wanted = true;
       bgWatch.held = true;
+      if (qualityReload.single) stepQualityTransition(v);
       if (v && !v.paused && !v.ended) {
         allowPause = true;
         try { v.pause(); } finally { allowPause = false; }
@@ -2579,7 +2587,7 @@
     if (bgWatch.explicitPause || !bgWatch.wanted) return;
     if (bgWatch.held) return;
     // Wait for a known background quality reload to finish before asking Android about residual output.
-    if (qualityReloadRemaining(v) > 0) { resumeQualityTransition(v); schedReport(0); return; }
+    if (qualityReloadRemaining(v) > 0) { stepQualityTransition(v); schedReport(0); return; }
     // Source replacement can abort play() while the media element is empty.
     if (v.readyState === 0 && !v.currentSrc && !v.src) return;
     // Let an audio-focus handoff settle: the other app starts its output shortly
@@ -2859,7 +2867,7 @@
       if (qualityState.reset) restoreAfterSourceChange(v);
       else notePosition(v);
       sbTick(v);
-      if (song.pending || qualityReload.single && !qualityReload.reported && Date.now() < qualityReload.until) qualityTransitionEvent(v);
+      if (song.pending || qualityReload.single && !(qualityReload.state & 6) && Date.now() < qualityReload.until) qualityTransitionEvent(v);
       // This also notices a new video playing in an existing element (Mix/Autoplay)
       // without waiting for the 30-second heartbeat. Limit cross-process traffic.
       var now = Date.now();
@@ -4103,53 +4111,100 @@
    * Visibility edges directly request a tier; network/decoder latency remains.
    */
   var song = { stored: startsSmall, made: '', before: '', lookUntil: 0, pending: null };
-  // Rust owns the bounded decision; identical fallback for unavailable JNI.
-  function qualityDecision(op, flags, ahead, elapsed) {
-    ahead = Math.max(0, Math.min(600000, Math.round(ahead) || 0));
-    elapsed = Math.max(0, Math.min(60000, Math.round(elapsed) || 0));
+  // Native-first reducer. The fallback is used only when JNI/bridge is
+  // unavailable (including the synthetic JS harness). State is an opaque
+  // three-bit transaction token; only Rust chooses actions on production builds.
+  function bounded(n, max) { return Math.max(0, Math.min(max, Math.round(n) || 0)); }
+  function qualityPolicy(op, flags, a, b) {
     try {
       if (N && typeof N.qualityTransition === 'function') {
-        var n = N.qualityTransition(op, flags, ahead, elapsed, BRIDGE_TOKEN);
-        if (n === 0 || n === 1) return n === 1;
+        var n = N.qualityTransition(op, flags, a, b, BRIDGE_TOKEN);
+        var max = op === 27 ? 3 : op === 28 ? 39 : op === 30 ? 12000 : 1;
+        if (Number.isInteger(n) && n >= 0 && n <= max) return n;
       }
     } catch (e) {}
-    if (op === 25) return !(flags & 1) && (!(flags & 8) || !(flags & 2) || !!(flags & 4) && ahead >= 750 || elapsed >= 650);
-    return (flags & 15) === 7 && elapsed >= 120 && elapsed <= 12000 && (ahead >= 250 || elapsed >= 900);
+    return qualityPolicyFallback(op, flags, a, b);
   }
-  // On a healthy stream, request HD on the same visibility event. On a thin
-  // buffer, give the existing stream one short chance to recover; never start
-  // another decoder or repeatedly force different quality levels.
-  function restoreMayRequest(p, v, id, key) {
-    if (!v) return true;
-    var pending = song.pending;
-    if (!pending || pending.id !== id || pending.p !== p || pending.key !== key) {
-      pending = song.pending = { id: id, p: p, key: key, at: Date.now(), waited: false };
+  function qualityPolicyFallback(op, flags, a, b) {
+    var bit = function (n) { return !!(flags & (1 << n)); };
+    if (op === 27) {
+      if (bit(0)) return 3;
+      if (!bit(1)) return 1;
+      if (bit(2)) return 0;
+      if (!bit(5) || !bit(3) || bit(4) && a >= 750 || b >= 650) return 1;
+      return bit(6) ? 0 : 2;
     }
-    var blocked = v.seeking || bgWatch.held || navigator.onLine === false || !net.online;
-    var known = !!(v.buffered && v.buffered.length);
-    var flags = (blocked ? 1 : 0) | (known ? 2 : 0) | (v.readyState >= 3 ? 4 : 0) | (!v.paused ? 8 : 0);
-    if (qualityDecision(25, flags, loadedAhead(v) * 1000, pending.waited ? 650 : Date.now() - pending.at)) return true;
-    if (!pending.timer && !pending.waited && !blocked) pending.timer = later(function () {
+    if (op === 28) {
+      var state = flags & 7, age = Math.floor(b / 2097152), delta = b % 2097152;
+      var ahead = Math.floor(a / 268435456), height = Math.floor(a / 16384) % 16384, target = a % 16384;
+      if (!bit(4) || age < 0 || age >= 12000) return state;
+      if (bit(8) || bit(9) || bit(10) || bit(12) || bit(16)) return state | 4;
+      if (state & 6 || bit(11) || bit(13) || !bit(6)) return state;
+      if (!bit(5) && bit(14) && target > 0 && height >= target && delta > 50) return state | 2 | 32;
+      if (!(state & 1) && bit(3) && bit(5) && bit(7) && age >= 120 && (ahead >= 250 || age >= 900))
+        return bit(15) ? state | 1 | 16 : state | 8;
+      return state;
+    }
+    if (op === 29) return +(a >= 0 && a < 3000 || bit(0) && b >= 0 && b < 12000);
+    if (op === 30) return bit(0) && bit(1) && bit(5) && bit(6) && !bit(2) && !bit(3) && !bit(4) && !bit(7) ? bounded(a,12000) : 0;
+    return 0;
+  }
+  // Supply player identity and raw buffer state. Rust owns both the duplicate
+  // suppression and whether a settle checkpoint should be armed.
+  function qualityRequest(p, v, id, key, restoring) {
+    var same = qualityApply.player === p && qualityApply.key === key;
+    var pending = song.pending;
+    if (restoring && !same && (!pending || pending.id !== id || pending.p !== p || pending.key !== key))
+      pending = song.pending = { id: id, p: p, key: key, at: Date.now(), waited: false };
+    var blocked = !!(v && (v.seeking || bgWatch.held || navigator.onLine === false || !net.online));
+    var known = !!(v && v.buffered && v.buffered.length);
+    var flags = (same ? 1 : 0) | (restoring ? 2 : 0) | (blocked ? 4 : 0) |
+      (known ? 8 : 0) | (v && v.readyState >= 3 ? 16 : 0) | (v && !v.paused ? 32 : 0) |
+      (pending && pending.timer ? 64 : 0);
+    var age = pending ? (pending.waited ? 650 : bounded(Date.now() - pending.at,60000)) : 0;
+    var action = qualityPolicy(27, flags, v ? bounded(loadedAhead(v) * 1000,600000) : 0, age);
+    if (action === 2 && pending) pending.timer = later(function () {
       if (song.pending !== pending) return;
       pending.timer = 0; pending.waited = true;
       applyPreferredQuality();
     }, 650);
-    return false;
+    if (action === 1 || action === 3) song.pending = null;
+    return action === 1;
   }
-  // Only an observed, app-initiated quality change may take this faster path.
-  // Source ready events and a single pair of checkpoints beat the 12 s grace
-  // without fighting another application's audio focus.
-  function resumeQualityTransition(v) {
-    var q = qualityReload, age = Date.now() - (q.at || 0);
-    if (!q.single || !v || v !== getVideo() || q.id !== qualityVideoId() || Date.now() >= q.until ||
-        !v.paused || !q.observed || q.tried || !bgWatch.wanted || PAUSED || bgWatch.explicitPause || bgWatch.held ||
-        v.ended || v.seeking || isAd() || !net.online || navigator.onLine === false ||
-        Date.now() <= userPauseEligibleUntil) return false;
-    var flags = 3 | (v.readyState >= 3 ? 4 : 0);
-    if (!qualityDecision(26, flags, loadedAhead(v) * 1000, age) || recoveryAudioBlocked()) return false;
-    q.tried = true;
+  // Raw HTMLMediaElement observations in; Rust state and actions out.
+  // No native calls or new media timers outside a bounded transaction.
+  function stepQualityTransition(v) {
+    var q = qualityReload;
+    if (!q.single || !v || v !== getVideo() || q.id !== qualityVideoId() ||
+        Date.now() >= q.until || (q.state & 6)) return false;
+    var age = bounded(Date.now() - q.at,60000);
+    var flags = (q.state & 7) | (q.observed ? 8 : 0) | 16 |
+      (v.paused ? 32 : 0) | (v.readyState >= 3 ? 64 : 0) | (bgWatch.wanted ? 128 : 0) |
+      (PAUSED || bgWatch.explicitPause || Date.now() <= userPauseEligibleUntil ? 256 : 0) |
+      (bgWatch.held ? 512 : 0) | (v.ended ? 1024 : 0) | (v.seeking ? 2048 : 0) |
+      (isAd() ? 4096 : 0) | (!net.online || navigator.onLine === false ? 8192 : 0) |
+      (!q.restore || !A.isBg || A.inPip || A.isCar ? 16384 : 0) |
+      (qualityState.seekAt >= q.at && qualityState.seekAt > 0 ? 65536 : 0);
+    var height = bounded(Math.min(v.videoWidth || 0, v.videoHeight || 0),16383);
+    // Exact safe integers: 600000*2^28 is below Number.MAX_SAFE_INTEGER.
+    var a = bounded(loadedAhead(v)*1000,600000)*268435456 + height*16384 + bounded(q.height,16383);
+    var b = age*2097152 + bounded((v.currentTime-q.pos)*1000,2097151);
+    var result = qualityPolicy(28, flags, a, b);
+    q.state = result & 7;
+    if (result & 8) {
+      // Native Android owns audio focus. Only commit the resume after the
+      // existing focus check succeeds; a hard hold cancels the transaction.
+      if (recoveryAudioBlocked()) {
+        if (bgWatch.held) q.state = qualityPolicy(28, flags | 512, a, b) & 7;
+        return false;
+      }
+      result = qualityPolicy(28, flags | 32768, a, b);
+      q.state = result & 7;
+    }
+    if (result & 32 && q.restore)
+      console.log('[aay] HD restore: playing ' + height + 'p after ' + age + 'ms (decoded dimensions + advancing clock)');
+    if (!(result & 16)) return false;
     console.log('[aay] quality reload: ready, one early resume after ' + age + 'ms');
-    // Do not seek or reload the source; Chromium already has playable data.
     try { var pr = v.play(); if (pr && pr.catch) pr.catch(function () {}); } catch (e) {}
     schedReport(0);
     return true;
@@ -4157,14 +4212,7 @@
   function qualityTransitionEvent(v) {
     if (v !== getVideo()) return;
     if (song.pending && !songWanted()) applyPreferredQuality();
-    resumeQualityTransition(v);
-    var q = qualityReload;
-    if (!q.single || !q.restore || q.reported || q.id !== qualityVideoId() || Date.now() > q.until ||
-        A.isBg && !A.inPip && !A.isCar || v.paused || v.seeking || v.readyState < 3) return;
-    var height = Math.min(v.videoWidth || 0, v.videoHeight || 0);
-    if (height < q.height || !q.height || v.currentTime <= q.pos + 0.05) return;
-    q.reported = true;
-    console.log('[aay] HD restore: playing ' + height + 'p after ' + (Date.now() - q.at) + 'ms (decoded dimensions + advancing clock)');
+    stepQualityTransition(v);
   }
   function songWanted() {
     if (!songModeOn() || A.inPip || A.isCar || !(A.isBg || carSound()) ||
@@ -4435,9 +4483,7 @@
     var low = adaptive ? 'tiny' : chosen;
     var high = adaptive ? (chosen === 'auto' ? 'highres' : chosen) : chosen;
     var key = qualityId + ':' + low + '-' + high;
-    if (qualityApply.player === p && qualityApply.key === key) { song.pending = null; return; }
-    if (restoring && !restoreMayRequest(p, v, qualityId, key)) return;
-    song.pending = null;
+    if (!qualityRequest(p, v, qualityId, key, restoring)) return;
     var activeVideo = v;
     // Bypass the playing-video guard only for background/return edges.
     // Do not seek, pause, or wait for a second audio stream.
@@ -4453,7 +4499,7 @@
         qualityApply.last !== key && activeVideo && !activeVideo.paused && !activeVideo.ended) {
       var at = Date.now();
       var q = qualityReload = { id: qualityId, until: at + 12000, observed: false, at: at,
-        single: small || restoring, restore: restoring, tried: false, height: qualityHeight[chosen] || 0, pos: activeVideo.currentTime };
+        single: small || restoring, restore: restoring, state: 0, key: key, height: qualityHeight[chosen] || 0, pos: activeVideo.currentTime };
       if (q.single) {
         // Two bounded checkpoints, no continuous extra polling or frame copying.
         [250, 1000].forEach(function (ms) { later(function () {
@@ -4672,8 +4718,9 @@
       if (!e.target || e.target.tagName !== 'VIDEO') return;
       if (type === 'loadstart') perf.sourceLoads++; // resource reset proxy, NOT codec instantiation
       // Our own range change also reloads the source: never re-apply in a loop.
-      if (Date.now() - qualityApply.at < 3000 || qualityReload.single && qualityReload.id === qualityVideoId() &&
-          Date.now() < qualityReload.until && !qualityReload.reported) return;
+      var q = qualityReload, sameRequest = q.single && q.id === qualityVideoId() && q.key === qualityApply.key;
+      if (qualityPolicy(29, sameRequest ? 1 : 0, bounded(Date.now() - qualityApply.at,60000),
+          q.at ? bounded(Date.now() - q.at,60000) : -1)) return;
       // A reload right after the user's own tap on the same video is THEIR quality
       // change (any menu layout): adopt it instead of forcing the old saved tier.
       var tapVideo = A.qualityTapVideo || '';

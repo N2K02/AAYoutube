@@ -3044,7 +3044,8 @@ class WebBridge(private val generation: Int, private val bridgeToken: String) {
         WebHost.onJsPerformance(payload, generation)
     }
 
-    /** Pure bounded Rust decision; no page-supplied value can start playback or change preferences here. */
+    /** Pure bounded Rust transition reducer. The document carries opaque state and executes actions;
+     * no page-supplied value can start playback or change preferences in this bridge. */
     @JavascriptInterface
     fun qualityTransition(op: Int, flags: Int, aheadMs: Long, elapsedMs: Long, token: String?): Int {
         if (!authorized(token)) return 0

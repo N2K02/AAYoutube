@@ -4279,14 +4279,19 @@ test('Rust quality decision: healthy return requests HD now, thin buffer gets on
   const a = p.window.__aay, calls = [];
   p.window.AAYNative.qualityTransition = (op, flags, ahead, elapsed) => {
     calls.push([op, flags, ahead, elapsed]);
-    return Number(op === 25 && !(flags & 1) && (!(flags & 8) || !(flags & 2) || !!(flags & 4) && ahead >= 750 || elapsed >= 650));
+    if(op!==27) return -1;
+    if(flags&1) return 3;
+    if(!(flags&2)) return 1;
+    if(flags&4) return 0;
+    if(!(flags&32) || !(flags&8) || (flags&16) && ahead>=750 || elapsed>=650) return 1;
+    return flags&64 ? 0 : 2;
   };
   leave(p);
   p.video.buffered = {length:1,start:()=>0,end:()=>p.video.currentTime+0.1};
   p.player.setCurrentQuality('tiny');
   a.setBg(false);
   assert.deepEqual(p.qualityCalls.at(-1),TINY);
-  assert.equal(calls[0][0],25);
+  assert.ok(calls.some(([op,flags])=>op===27 && (flags&2)), 'native reducer receives foreground request');
   p.advance(650);p.flush();
   assert.deepEqual(p.qualityCalls.at(-1),FULL);
   const count=p.qualityCalls.length;
@@ -4309,5 +4314,32 @@ test('ready quality reload resumes only once; explicit pause and other audio win
     p.video.trigger('canplay');p.flush();
     assert.equal(p.video.paused,!!stop,stop);
     if(!stop){p.video.paused=true;p.video.trigger('canplay');assert.equal(p.video.paused,true,'one attempt only');}
+  }
+});
+
+test('Rust transition reducer suppresses duplicate requests and source churn even after HD completes', () => {
+  const {p}=songPage(), a=p.window.__aay, observed=[];
+  p.window.AAYNative.qualityTransition=(op,flags,x,y)=>{observed.push([op,flags,x,y]);return -1;};
+  leave(p);p.player.setCurrentQuality('tiny');a.setBg(false);
+  const requests=p.qualityCalls.length;
+  p.video.videoWidth=1280;p.video.videoHeight=720;
+  p.video.currentTime+=0.3;p.video.trigger('playing');
+  p.advance(4000);p.emit('loadstart',{target:p.video});a.applyQuality();
+  assert.equal(p.qualityCalls.length,requests);
+  assert.ok(observed.some(([op])=>op===28));
+  assert.ok(observed.some(([op,flags])=>op===29 && flags===1));
+});
+
+test('Rust transition reducer cancels early resume after a real seek or pause', () => {
+  for(const action of ['seek','pause']){
+    const {p}=songPage(),a=p.window.__aay;
+    leave(p);p.player.setCurrentQuality('tiny');a.setBg(false);
+    p.video.paused=true;p.video.readyState=1;p.video.trigger('emptied');
+    p.advance(300);
+    a.cmd(action,12);
+    p.video.readyState=4;
+    p.video.buffered={length:1,start:()=>0,end:()=>p.video.currentTime+2};
+    p.video.trigger('canplay');
+    assert.equal(p.video.paused,true,action);
   }
 });

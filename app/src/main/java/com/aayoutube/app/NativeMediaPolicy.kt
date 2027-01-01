@@ -33,7 +33,10 @@ internal object NativeMediaPolicy {
                 22 -> value.takeIf { it in 0L..3L }
                 23 -> value.takeIf { it in 0L..6L }
                 24 -> value.takeIf { it in 0L..4L }
-                25, 26 -> value.takeIf { it in 0L..1L }
+                25, 26, 29 -> value.takeIf { it in 0L..1L }
+                27 -> value.takeIf { it in 0L..3L }
+                28 -> value.takeIf { it in 0L..39L }
+                30 -> value.takeIf { it in 0L..12_000L }
                 else -> null
             }
         } catch (_: LinkageError) { null }
@@ -42,7 +45,16 @@ internal object NativeMediaPolicy {
 
     /** Bounded, side-effect-free single-stream decision. Only the page executes player actions. */
     fun qualityTransition(op: Int, flags: Int, aheadMs: Long, elapsedMs: Long): Int {
-        if (op !in 25..26 || flags !in 0..15 || aheadMs !in 0L..600_000L || elapsedMs !in 0L..60_000L) return 0
+        val valid = when (op) {
+            25, 26 -> flags in 0..15 && aheadMs in 0L..600_000L && elapsedMs in 0L..60_000L
+            27 -> flags in 0..127 && aheadMs in 0L..600_000L && elapsedMs in 0L..60_000L
+            28 -> flags in 0..131_071 && aheadMs in 0L..((600_000L shl 28) or 0xfffffffL) &&
+                elapsedMs in 0L..((60_000L shl 21) or 0x1fffffL)
+            29 -> flags in 0..1 && aheadMs in -1L..60_000L && elapsedMs in -1L..60_000L
+            30 -> flags in 0..255 && aheadMs in 0L..60_000L && elapsedMs == 0L
+            else -> false
+        }
+        if (!valid) return 0
         return call(op, flags, aheadMs, elapsedMs)?.toInt() ?: qualityTransitionKotlin(op, flags, aheadMs, elapsedMs)
     }
 
@@ -52,6 +64,34 @@ internal object NativeMediaPolicy {
             25 -> if (!bit(0) && (!bit(3) || !bit(1) || (bit(2) && aheadMs >= 750) || elapsedMs >= 650)) 1 else 0
             26 -> if (bit(0) && bit(1) && bit(2) && !bit(3) && elapsedMs in 120L..12_000L &&
                 (aheadMs >= 250 || elapsedMs >= 900)) 1 else 0
+            27 -> when {
+                bit(0) -> 3
+                !bit(1) -> 1
+                bit(2) -> 0
+                !bit(5) || !bit(3) || (bit(4) && aheadMs >= 750) || elapsedMs >= 650 -> 1
+                bit(6) -> 0
+                else -> 2
+            }
+            28 -> {
+                val state = flags and 7
+                val age = elapsedMs shr 21
+                val advance = elapsedMs and 0x1fffffL
+                val ahead = aheadMs shr 28
+                val height = (aheadMs shr 14) and 16383L
+                val target = aheadMs and 16383L
+                when {
+                    !bit(4) || age !in 0L until 12_000L -> state
+                    bit(8) || bit(9) || bit(10) || bit(12) || bit(16) -> state or 4
+                    state and 6 != 0 || bit(11) || bit(13) || !bit(6) -> state
+                    !bit(5) && bit(14) && target > 0 && height >= target && advance > 50 -> state or 2 or 32
+                    state and 1 == 0 && bit(3) && bit(5) && bit(7) && age >= 120 &&
+                        (ahead >= 250 || age >= 900) -> if (bit(15)) state or 1 or 16 else state or 8
+                    else -> state
+                }
+            }
+            29 -> if (aheadMs in 0L until 3000L || (bit(0) && elapsedMs in 0L until 12_000L)) 1 else 0
+            30 -> if (bit(0) && bit(1) && bit(5) && bit(6) && !bit(2) && !bit(3) && !bit(4) && !bit(7))
+                aheadMs.coerceIn(0L,12_000L).toInt() else 0
             else -> 0
         }
     }
