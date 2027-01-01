@@ -121,6 +121,9 @@ jobs:
             echo
             echo "_Built from \`${BUILD_COMMIT::7}\`_"
           } > release-notes.md
+          if [ "${GECKO_ONLY:-}" = true ]; then
+            printf '\n### Gecko experimental candidate\nGeckoView %s · ARM64 only · No Chromium fallback.\nSigned build; Android Auto feature parity and physical decoder validation remain pending.\nInstall manually for testing.\n' "$(cat gecko/gecko-version.txt)" >> release-notes.md
+          fi
           cat release-notes.md
 
 
@@ -225,3 +228,24 @@ jobs:
               --title "$EXPERIMENTAL_TITLE" \
               --notes-file release-notes.md --prerelease --latest=false
           fi
+
+      - name: Publish signed Gecko experimental APK
+        if: github.event_name == 'pull_request' && env.GECKO_ONLY == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          TAG="experimental-gecko-pr-$PR_NUMBER-run-$GITHUB_RUN_NUMBER"
+          APK="$APK_NAME.apk"
+          [[ "$APK" =~ ^AAYoutube-gecko-[0-9]+[.][0-9]+-experimental[.][0-9]+[.]apk$ ]]
+          test -s "$APK"
+          sha256sum "$APK"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" "$APK" --repo "$GITHUB_REPOSITORY" --target "$PR_HEAD_SHA" \
+              --title "$EXPERIMENTAL_TITLE" --notes-file release-notes.md --prerelease --latest=false
+          fi
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,assets --jq '.url'

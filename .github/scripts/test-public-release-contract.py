@@ -87,6 +87,17 @@ class PublicReleaseContract(unittest.TestCase):
             build,
         )
 
+    def test_gecko_experimental_has_separate_verified_release_lane(self):
+        build = (ROOT / '.github/workflows/build.yml').read_text()
+        section = build.split('      - name: Publish signed Gecko experimental APK', 1)[1]
+        self.assertIn("env.GECKO_ONLY == 'true'", section)
+        self.assertIn('experimental-gecko-pr-$PR_NUMBER-run-$GITHUB_RUN_NUMBER', section)
+        self.assertIn('AAYoutube-gecko-', section)
+        self.assertIn('--prerelease --latest=false', section)
+        self.assertIn('sha256sum "$APK"', section)
+        self.assertLess(build.index('verify_gecko_apk.py'), build.index('      - name: Publish signed Gecko experimental APK'))
+        self.assertLess(build.index('zipalign" -c -P 16'), build.index('      - name: Publish signed Gecko experimental APK'))
+
     def test_both_channels_keep_real_version_metadata(self):
         workflows = [p.read_text() for p in (ROOT / '.github/workflows').glob('*.yml')]
         publishers = [t for t in workflows if '--notes-file release-notes.md' in t or 'body_path: release-notes.md' in t]
