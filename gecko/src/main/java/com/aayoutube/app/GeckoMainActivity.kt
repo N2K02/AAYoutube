@@ -15,6 +15,11 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
@@ -85,7 +90,8 @@ class GeckoMainActivity : ComponentActivity() {
                     if(!pip&&!immersive&&!watch) {
                     Row(Modifier.fillMaxWidth().padding(12.dp),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
                         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                            if(settings&&subpage.isNotEmpty())TextButton(onClick={subpage=""}){Text("‹")}
+                            if(settings&&subpage.isNotEmpty())IconButton(onClick={subpage=""}){Icon(Icons.AutoMirrored.Filled.ArrowBack,"Back")}
+                            else Icon(if(settings)Icons.Filled.Settings else Icons.Filled.Home,contentDescription=null,modifier=Modifier.size(24.dp))
                             Text(if(settings)subpage.ifBlank{"Settings"} else "Home",style=MaterialTheme.typography.titleLarge)
                         }
                         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
@@ -94,10 +100,10 @@ class GeckoMainActivity : ComponentActivity() {
                         }
                     }
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly) {
-                        TextButton(onClick={changeSettings(false);GeckoHost.home()}) { Text("Home") }
-                        TextButton(onClick={changeSettings(!settings)}) { Text("Settings") }
+                        TextButton(onClick={changeSettings(false);GeckoHost.home()}) { Icon(Icons.Filled.Home,null,Modifier.size(18.dp));Spacer(Modifier.width(4.dp));Text("Home") }
+                        TextButton(onClick={changeSettings(!settings)}) { Icon(Icons.Filled.Settings,null,Modifier.size(18.dp));Spacer(Modifier.width(4.dp));Text("Settings") }
                         if(pipSupported && !settings) TextButton(onClick={enterPip()},enabled=eligiblePip()) { Text("PiP") }
-                        TextButton(onClick={GeckoHost.quit();finishAndRemoveTask()}) { Text("Quit") }
+                        IconButton(onClick={GeckoHost.quit();finishAndRemoveTask()}) { Icon(Icons.Filled.Close,"Quit") }
                     }
                     }
                     if(settings && !pip) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {

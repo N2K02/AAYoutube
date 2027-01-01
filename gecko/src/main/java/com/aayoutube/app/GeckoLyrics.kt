@@ -30,6 +30,13 @@ internal object LyricsPrefs {
     var enabled by mutableStateOf(true);private set
     var shown by mutableStateOf(true);private set
     var revision by mutableIntStateOf(0);private set
+    var openedVideo by mutableStateOf("");private set
+    fun toggleVideo(context:Context,id:String){
+        if(!enabled||!GeckoLibrary.validId(id))return
+        val opening=openedVideo!=id||!shown
+        openedVideo=if(opening)id else "";set(context,"show",opening)
+    }
+    fun closeVideo(){openedVideo=""}
     fun init(context:Context){val p=context.getSharedPreferences("lyrics",0);enabled=p.getBoolean("enabled",true);shown=p.getBoolean("show",true)}
     fun set(context:Context,key:String,value:Boolean){
         context.getSharedPreferences("lyrics",0).edit().putBoolean(key,value).apply()
@@ -106,7 +113,7 @@ internal fun GeckoLyricsOverlay(modifier:Modifier=Modifier){
     if(!LyricsPrefs.enabled||!LyricsPrefs.shown)return
     val id=GeckoHost.videoId
     val track=GeckoHost.lyricTrack
-    if(id.isEmpty()||track==null||track.id!=id||track.ad||track.live)return
+    if(id.isEmpty()||LyricsPrefs.openedVideo!=id||track==null||track.id!=id||track.ad||track.live)return
     val context=LocalContext.current
     var result by remember(track,LyricsPrefs.revision){mutableStateOf<Pair<List<LyricLine>,String?>>(emptyList<LyricLine>() to null)}
     LaunchedEffect(track,LyricsPrefs.revision){
@@ -131,7 +138,7 @@ internal fun GeckoLyricsOverlay(modifier:Modifier=Modifier){
             Row(verticalAlignment=Alignment.CenterVertically){
                 Text(if(lines.isNotEmpty())"Lyrics" else "Plain lyrics",modifier=Modifier.weight(1f),style=MaterialTheme.typography.labelMedium)
                 TextButton(onClick={expanded=!expanded}){Text(if(expanded)"Less" else "More")}
-                TextButton(onClick={LyricsPrefs.set(context,"show",false)}){Text("Hide")}
+                TextButton(onClick={LyricsPrefs.closeVideo();LyricsPrefs.set(context,"show",false)}){Text("Hide")}
             }
             if(lines.isNotEmpty())Text(lines.getOrNull(active)?.text.orEmpty(),style=MaterialTheme.typography.bodyLarge)
             else Text(plain.orEmpty().lineSequence().firstOrNull().orEmpty())

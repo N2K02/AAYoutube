@@ -43,3 +43,14 @@ Original seven provider implementations, ordering/enabled preferences, LRCLIB lo
 
 ## Floating controls and review fixes
 The original phone side rail is restored on watch pages, with a horizontal top pill in landscape, original saved side/position/auto-hide keys, and touch observation at the Activity dispatch boundary (without consuming Gecko's input). Includes play/pause, previous/next, lyrics, favourites, fit, navigation, settings and quit. Media feature flags are observable for button updates. The native Rust timeout policy accepts the original seven options. The extension version advances to 1.1 and the probe selects the main video, excludes ad windows, and reports immediately on load. Regression tests cover empty pages, main-video preference and ad isolation. Physical touch/overlay and transport verification is still pending; Android Auto video projection remains incomplete.
+
+## Feature-by-feature regression review
+Restored remembered/global and per-channel speeds using the original playback_habits format, the full quality-value set, manual PiP on the watch rail, and additional Shorts navigation selectors. Rate observation is best effort and ignores immediate programmatic changes; actual YouTube menu compatibility needs device tests. Lyrics now requires a tap for each video, matching the old privacy/overlay behaviour; a persisted show preference does not automatically perform provider requests on every track. Restored minutes/hours sleep timer units, original preference keys and visible second countdown, with no second ticks when the page is hidden. Added phone header/navigation icons. All changes retain the single Gecko session.
+
+### Explicit outstanding parity gates
+- Verify media transport, PiP, floating rail and lyrics on actual phone, including rapid navigation and settings transitions.
+- Native mini-player/watch-browse continuity, queue management and Android Auto cold-start remain incomplete. Android Auto parked video projection and map integration are not implemented.
+- Verify background audio continuity, hardware decode, no hidden decoded frames, thermal/network recovery and audio interruption handling. The original smart quality and codec-negotiation modes are not fully ported.
+- Verify YouTube quality/caption/fit API compatibility, custom double-tap gestures, manual quality persistence and ad handling; extension CSS and skip buttons are not exact parity with the former injected player.
+- Gecko has its own cookie store: no attempt to import authentication cookies or claim a migrated login. User may sign in again.
+- Exact visual parity, remaining legacy preference/diagnostic paths and source-level Gecko binary reduction remain pending. Do not mark the migration complete based solely on CI.

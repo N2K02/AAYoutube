@@ -24,12 +24,15 @@ internal fun GeckoLibraryPanel(open:(String,Long)->Unit){
 internal fun GeckoSleepPanel(){
     val context=LocalContext.current
     val prefs=remember(context){context.getSharedPreferences("sleep_timer_settings",android.content.Context.MODE_PRIVATE)}
-    var minutes by remember {mutableStateOf(if(prefs.getBoolean("duration_hours",false))(prefs.getLong("duration_amount",1)*60).coerceIn(1,1440).toString() else prefs.getLong("duration_amount",15).coerceIn(1,1440).toString())}
-    Text("Sleep timer",style=MaterialTheme.typography.titleMedium)
-    OutlinedTextField(minutes,{if(it.length<=4&&it.all(Char::isDigit))minutes=it},label={Text("Minutes (1–1440)")},singleLine=true,modifier=Modifier.fillMaxWidth())
-    if(GeckoSleep.minutesLeft>0)Text("Stops in ${GeckoSleep.minutesLeft} min")
+    var hours by remember {mutableStateOf(prefs.getBoolean("duration_hours",false))}
+    var amount by remember {mutableStateOf(prefs.getLong("duration_amount",if(hours)1L else 15L).coerceIn(1L,if(hours)24L else 1440L).toString())}
+    DisposableEffect(Unit){GeckoSleep.setWatched(true);onDispose{GeckoSleep.setWatched(false)}}
+    Row {TextButton(onClick={hours=false;amount=(amount.toLongOrNull()?:15L).coerceIn(1,1440).toString()}){Text(if(!hours)"Minutes ✓" else "Minutes")}
+        TextButton(onClick={hours=true;amount=(amount.toLongOrNull()?:1L).coerceIn(1,24).toString()}){Text(if(hours)"Hours ✓" else "Hours")}}
+    OutlinedTextField(amount,{if(it.length<=4&&it.all(Char::isDigit))amount=it},label={Text(if(hours)"Hours (1–24)" else "Minutes (1–1440)")},singleLine=true,modifier=Modifier.fillMaxWidth())
+    if(GeckoSleep.secondsLeft>0){val seconds=GeckoSleep.secondsLeft;Text("Stops in %02d:%02d:%02d".format(java.util.Locale.ROOT,seconds/3600,seconds/60%60,seconds%60))}
     Row {
-        Button(enabled=minutes.toLongOrNull()?.let{it in 1..1440}==true,onClick={minutes.toLongOrNull()?.let{prefs.edit().putLong("duration_amount",it).putBoolean("duration_hours",false).apply();GeckoSleep.start(it)}}){Text("Start")}
+        Button(enabled=amount.toLongOrNull()?.let{GeckoSleep.durationFor(it,hours)!=null}==true,onClick={amount.toLongOrNull()?.let{prefs.edit().putLong("duration_amount",it).putBoolean("duration_hours",hours).apply();GeckoSleep.startAmount(it,hours)}}){Text("Start")}
         TextButton(onClick={GeckoSleep.cancel()},enabled=GeckoSleep.minutesLeft>0){Text("Cancel")}
     }
 }

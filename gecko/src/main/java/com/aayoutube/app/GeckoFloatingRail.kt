@@ -75,7 +75,7 @@ internal fun BoxScope.GeckoFloatingRail(width:Dp,height:Dp,onActivity:()->Unit,o
             activity();if(!GeckoPreferences.skipSeeks){pending="next";sourceId=videoId};GeckoHost.next()
         }
         RailIcon(Icons.Filled.MusicNote,"Lyrics",button,iconSize,LyricsPrefs.enabled&&videoId.isNotEmpty()){
-            activity();LyricsPrefs.set(context,"show",!LyricsPrefs.shown)
+            activity();LyricsPrefs.toggleVideo(context,videoId)
         }
         if(fitVisible)RailIcon(Icons.Filled.AspectRatio,"Video fit: "+GeckoPreferences.fit,button,iconSize){
             activity();val fits=GeckoPreferences.fits;GeckoPreferences.selectFit(fits[(fits.indexOf(GeckoPreferences.fit)+1)%fits.size])
