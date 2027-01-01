@@ -4797,3 +4797,11 @@ test('hidden audio suspends visual DOM and compositor probes, visible PiP restor
   assert.equal(a.pageObserved(),false);
   a.setBg(false);p.flush();assert.equal(a.pageObserved(),true);
 });
+
+test('initial audio-only document never spends its first window observing hidden DOM', () => {
+  const p=playerPage({carSound:true});
+  assert.equal(p.window.__aay.pageObserved(),false);
+  p.advance(15000);p.runIntervals();p.flush();
+  assert.equal(p.window.__aay.pageObserved(),false);
+  assert.equal(p.centerQueries,0);
+});

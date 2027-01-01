@@ -3057,7 +3057,11 @@
     });
     pageObserver.observe(document.documentElement, { childList: true, subtree: true });
     pageObserved = true;
-    schedTick();
+    // The initial audio-only retained document is already invisible. Do not
+    // spend a full first keepalive window observing it before disconnecting.
+    refreshPageObserver();
+    if (pageHidden()) tickTimer = setTimeout(tick, 0); // initial binding/quality pass still required
+    else schedTick();
   });
 
   // Low-frequency WebView telemetry: avoids continuous inspection of the page.
