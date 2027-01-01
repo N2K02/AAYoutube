@@ -77,6 +77,22 @@ class ExperimentalCarVideoPolicyTest {
         assertTrue(projection.contains("WebHost.isActiveCarHost(carToken)"))
         assertTrue(projection.contains("WebHost.fullscreenView.value != null"))
         assertTrue(projection.contains("bindVideoToCarFrame(frame)"))
-        assertFalse(manifest.contains("Shizuku"))
+        // Optional updater library is manual-only. Explicit manifest-merger removals
+        // are not permission grants or provider declarations; reject every other reference.
+        val factory = javax.xml.parsers.DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+        val xml = factory.newDocumentBuilder().parse(org.xml.sax.InputSource(manifest.reader()))
+        val entries = xml.getElementsByTagName("*")
+        val android = "http://schemas.android.com/apk/res/android"
+        val tools = "http://schemas.android.com/tools"
+        for (i in 0 until entries.length) {
+            val element = entries.item(i) as org.w3c.dom.Element
+            val name = element.getAttributeNS(android, "name")
+            if (name.contains("shizuku", ignoreCase = true)) {
+                assertEquals("Manifest must remove optional Shizuku entry: $name", "remove", element.getAttributeNS(tools, "node"))
+                assertFalse("No Shizuku provider", element.tagName == "provider")
+            }
+        }
+        assertTrue(manifest.contains("moe.shizuku.manager.permission.API_V23"))
+        assertTrue(manifest.contains("moe.shizuku.client.V3_SUPPORT"))
     }
 }
