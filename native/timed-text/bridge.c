@@ -168,3 +168,17 @@ JNIEXPORT jlong JNICALL Java_com_aayoutube_app_NativeTimedTextBridge_appDispatch
     if(!ptr)return INT64_MIN;
     return aay_app_dispatch((uint8_t*)ptr,64,op,a,b);
 }
+
+extern int32_t aay_decoder_bit(const uint16_t *, size_t);
+JNIEXPORT jint JNICALL Java_com_aayoutube_app_NativeTimedTextBridge_decoderBit(
+        JNIEnv *env, jclass type, jstring mime) {
+    (void)type;
+    if (!mime) return 0;
+    const jsize n = (*env)->GetStringLength(env, mime);
+    if (n <= 0 || n > 64) return 0;
+    const jchar *chars = (*env)->GetStringChars(env, mime, NULL);
+    if (!chars) return 0;
+    const int32_t bit = aay_decoder_bit((const uint16_t *)chars, (size_t)n);
+    (*env)->ReleaseStringChars(env, mime, chars);
+    return bit;
+}

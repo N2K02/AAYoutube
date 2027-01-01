@@ -60,10 +60,37 @@ internal object PerformanceMonitor {
         session.rendererChanged()
     }
 
+    private var decoderCheckStarted = false
+
+    // At most once per process, only after sustained drops. Inventory is
+    // independent of the current stream and never drives player selection.
+    private fun observeDecoders() {
+        if (decoderCheckStarted || Build.VERSION.SDK_INT < 29) return
+        decoderCheckStarted = true
+        try {
+            java.util.concurrent.ForkJoinPool.commonPool().execute {
+                try {
+                    if (!NativeTimedText.available()) return@execute
+                    val list = android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS)
+                    var hardware = 0
+                    for (codec in list.codecInfos) {
+                        if (codec.isEncoder || !codec.isHardwareAccelerated) continue
+                        for (mime in codec.supportedTypes) {
+                            hardware = hardware or NativeTimedTextBridge.decoderBit(mime)
+                        }
+                    }
+                    AppLog.add("PERF-STATE", "Advertised HW decoders mask=$hardware (AVC=1 HEVC=2 VP9=4 AV1=8)")
+                } catch (_: RuntimeException) { }
+                catch (_: LinkageError) { }
+            }
+        } catch (_: RuntimeException) { }
+    }
+
     /** Page diagnostics window: sustained dropped frames of the primary player. */
     fun onDroppedFrames(droppedPct: Int) {
         if (!session.active) return
         session.onDroppedFrames(droppedPct)
+        if (session.droppedLevel.atLeast(PerfLevel.HIGH)) observeDecoders()
         evaluate(force = true)
     }
 
