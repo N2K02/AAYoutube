@@ -278,16 +278,10 @@
       return r;
     };
   } catch (e) {}
-  /* Smart Song Mode (below) also counts for a page that starts with nobody looking: its first video starts small. */
-  // Production return-to-picture uses fresh HD frame verification, not a
-  // second video decoder or a cached low-resolution film.
-  if (!BROWSE && window.__aayCover && window.__aayCover.useAudioOnlyCache) window.__aayCover.useAudioOnlyCache();
-  var SONG_TIERS = ['tiny', 'small', 'medium'];
-  var songFloor = 0;
-  try { songFloor = Math.max(0, Math.min(2, parseInt(localStorage.getItem('aay-song-tier') || '0', 10) || 0)); } catch (e) {}
+  // One player, one stream. Retain the old preference key for existing installs.
   function songModeOn() { return !BROWSE && CFG.smartSongMode !== false && CFG.backgroundPlay !== false; }
   var startsSmall = songModeOn() && !!window.__AAY_SONG_MODE && !window.__AAY_CAR;
-  if (!BROWSE) writeYouTubeQuality(startsSmall ? SONG_TIERS[songFloor] : CFG.preferredQuality || 'hd720');
+  if (!BROWSE) writeYouTubeQuality(startsSmall ? 'tiny' : CFG.preferredQuality || 'hd720');
   // The secondary browse WebView is never allowed competing audible playback.
   if (BROWSE) {
     try {
@@ -339,7 +333,7 @@
     };
     setTimeout(function () { if (loudNow) loudNow(); }, quietMs);
   } catch (e) { loudNow = null; }
-  var A = window.__aay = { H: {}, isBg: false, isCar: !!window.__AAY_CAR, audioOnly: !!window.__AAY_AUDIO_ONLY && !BROWSE, isLand: false };
+  var A = window.__aay = { H: {}, isBg: startsSmall && !window.__AAY_AUDIO_ONLY, isCar: !!window.__AAY_CAR, audioOnly: !!window.__AAY_AUDIO_ONLY && !BROWSE, isLand: false };
   A.loud = function () { standStill(null); if (loudNow) loudNow(); };
   /* The change-over between two players: the old one says where it is, the new one meets it there. Both are on
    * this phone, so they read the same clock. Standing still is a speed of 0: unlike a pause it makes YouTube
@@ -655,45 +649,24 @@
   var useless = '';
   A.unseenUseless = function () { useless = qualityVideoId(); };
 
-  // These answer 'ok' or, in a few words for the log, why not.
-  // [someoneHears]: the screen is on, for another app. Smart Song also requires cover with the screen off.
+  // No extra hide/tap/recovery cycle in single-stream background quality mode.
+  // Keep the legacy screen-off mechanism only when the new quality mode is disabled.
   A.unseenReady = function (someoneHears) {
-    var mustCover = !!someoneHears || songModeOn();
     var v = getVideo();
-    var no = !A.isBg || !unseen ? 'seen' : !hiding.on && songPending(v, mustCover) ? 'song mode comes first' : !v ? 'no video' : v.ended ? 'ended' :
+    var no = !A.isBg || !unseen ? 'seen' : !v ? 'no video' : v.ended ? 'ended' :
       v.paused ? 'paused' : v.readyState < 3 ? 'loading' : isAd() ? 'ad' : streamJustStarted(v) ? 'just started' :
       useless && useless === qualityVideoId() ? 'decoded anyway' : '';
     if (no) return no;
-    if (mustCover && !hiding.on) {
-      var cover = window.__aayCover, not = !cover || !songModeOn() || song.fails >= 2 ? 'no copy' : hiding.src === v.currentSrc ? 'tried' : cover.ready(v);
-      if (not) return 'a gap would be heard (' + not + ')';
-    }
-    if (hidingCovered(v)) return 'covering';
-    if (mustCover && !coveredAt()) return 'a gap would be heard';
+    if (songModeOn()) return 'single stream';
+    if (someoneHears) return 'a gap would be heard';
     unseenTapUntil = Date.now() + 1000;
     return 'ok';
   };
-  /* The browser pauses the video as it hides it, for about a tenth of a second. The copy of the sound (cover.js)
-   * is heard over that: first it starts, then the app hides the page, then the player gets the sound back. */
-  var hiding = { on: false, src: '', wentAt: 0 };
-  function hidingCovered(v) {
-    var cover = window.__aayCover;
-    if (hiding.on) return cover.busy && cover.heardAt() === null;
-    if (!cover || !songModeOn() || song.fails >= 2 || hiding.src === v.currentSrc) return false;
-    hiding.src = v.currentSrc; // one try for each stream
-    var id = qualityVideoId(), began = Date.now();
-    hiding.wentAt = 0;
-    hiding.on = !cover.start(getVideo, function () {}, function () { hiding.on = false; schedReport(0); },
-      function () { return qualityVideoId() === id; },
-      function () { return Date.now() - began < 9000 && (!hiding.wentAt || Date.now() - hiding.wentAt < 600); });
-    return hiding.on;
-  }
   A.unseenGo = function () {
     var v = getVideo();
     if (!A.isBg || !v || v.paused) return 'not playing';
     if (!(navigator.userActivation && navigator.userActivation.isActive)) return 'tap not counted';
-    if (songModeOn() && !coveredAt()) return 'sound not covered'; // the copy may have ended since unseenReady
-    hiding.wentAt = Date.now();
+    if (songModeOn()) return 'single stream';
     unseenSince = Date.now();
     unseenPlayUntil = unseenQuietUntil = unseenSince + 2000;
     unseenFrom = { src: v.currentSrc, at: v.currentTime };
@@ -778,13 +751,11 @@
     if (bg) {
       var entered = getVideo(), enteredAt = entered && entered.currentTime;
       [350, 2200].forEach(function (ms) { later(function () {
-        var v = getVideo(), cover = window.__aayCover;
+        var v = getVideo();
         if (!A.backgroundAudioMode || !v || v !== entered) return;
-        var info = cover && cover.audioState ? cover.audioState(v) : null;
         console.log('[aay] background audio health: ready=' + v.readyState + ' paused=' + v.paused +
           ' muted=' + !!v.muted + ' clockMs=' + Math.round((v.currentTime - enteredAt) * 1000) +
-          ' playerVolume=' + (info ? info.playerVolume : v.volume) + ' cover=' + (info ? info.phase : 'none') +
-          ' coverVolume=' + (info ? info.copyVolume : 0));
+          ' playerVolume=' + v.volume + ' singleStream=true');
       }, ms); });
     }
     // Leaving audio-only: catch up with the DOM once (car/phone layout, ads, dialogs).
@@ -794,22 +765,14 @@
     if (tickTimer) { clearTimeout(tickTimer); tickTimer = 0; }
     schedTick();
   };
-  /** From the app (SmartSongController): nobody looks at the video, or somebody does again. */
-  A.songMode = function (entering) {
-    var on = !!entering;
-    if (on === A.songModeActive) return;
-    A.songModeActive = on;
-    console.log('[aay] smart song mode=' + on);
-    if (!on && !pageHidden()) lookedAt(false);
-    songStore();
-    applyPreferredQuality();
-  };
-  /** From the app: the video was called for on the car's screen, which takes a moment to open. */
+  // Older native callers may still send this signal; visibility is authoritative.
+  A.songMode = function () { applyPreferredQuality(); };
   A.expectLook = function () {
     if (BROWSE || !pageHidden()) return;
     song.lookUntil = Date.now() + 5000;
-    lookedAt(true);
+    var until = song.lookUntil;
     applyPreferredQuality();
+    later(function () { if (song.lookUntil === until) applyPreferredQuality(); }, 5000);
   };
   A.transit = function (ms) { transitUntil = Math.max(transitUntil, Date.now() + (ms || 1500)); };
   function inTransit() { return Date.now() < transitUntil; }
@@ -966,8 +929,6 @@
   function atEnd(v) { return !!v && (v.ended || v.duration > 0 && v.currentTime >= v.duration - 0.25); }
   function noteManualPause() {
     playsSoon.asked++;
-    stopCover('pause');
-    stopSongStandby();
     AUTO = false; // cancel autoplay still pending during YouTube page load
     selectedWatch.at = 0; // user Pause cancels pending playlist autoplay
     PAUSED = true;
@@ -1293,7 +1254,6 @@
       var fraction = Math.max(0, Math.min(1,
         (getComputedStyle(bar).direction === 'rtl' ? rect.right - t.x : t.x - rect.left) / rect.width));
       noteUserSeek(v);
-      stopCover('the user jumps', true);
       v.currentTime = fraction * v.duration;
       console.log('[aay] car progress tap seeks to ' + Math.round(v.currentTime) + 's');
       schedReport(120);
@@ -1829,8 +1789,7 @@
       'html.aay-center-transport .aay-center-control::after {content:"";display:block;position:absolute;left:50%;top:50%;width:44%;height:52%;transform:translate(-50%,-50%);pointer-events:none;box-sizing:border-box;background:white;clip-path:polygon(16% 0,100% 50%,16% 100%);}' +
       'html.aay-center-transport.aay-center-playing .aay-center-control::after {clip-path:none;background:linear-gradient(to right,white 0%,white 34%,transparent 34%,transparent 66%,white 66%,white 100%);}' +
       'html.aay-center-steady :is(#player-container-id,#player,#movie_player,.html5-video-player,ytm-custom-control) :is([class*="spinner" i],ytm-spinner){visibility:hidden!important;}' +
-      // Another stream comes, and the last picture goes on until then (cover.js).
-      'html.aay-changing :is(#player-container-id,#player,#movie_player,.html5-video-player,ytm-custom-control) :is([class*="spinner" i],ytm-spinner,.ytp-cued-thumbnail-overlay){visibility:hidden!important;}';
+      '';
     applyVideoFit();
     // Hide promos must control the app-install banners as well as upsell dialogs.
     if (CFG.hidePromos) css += CSS_OPEN_APP;
@@ -2030,13 +1989,6 @@
     };
     if (state.buffering && dryState() === 1) state.stuck = true;
     if (state.buffering && dryState() === 2) state.playing = state.buffering = false;
-    // The player loads another quality, but its sound goes on from the copy: nothing has stopped.
-    var heardAt = window.__aayCover ? window.__aayCover.heardAt() : null;
-    if (heardAt !== null) {
-      state.playing = true;
-      state.userPaused = state.ended = state.buffering = state.stuck = false;
-      state.pos = heardAt;
-    }
     var json = JSON.stringify(state), sentAt = Date.now();
     lastSent = state;
     // An unchanged state (paused, buffering, ended) is not sent again across the bridge
@@ -2210,8 +2162,6 @@
   var PAUSED = /[?&]aay=paused/.test(location.search);
   function enforceExplicitPause(v) {
     if (!v) return;
-    stopCover('pause');
-    stopSongStandby();
     bgWatch.explicitPause = true;
     bgWatch.wanted = false;
     allowPause = true; // bypass background pause interception
@@ -2398,7 +2348,6 @@
       if (e.cancelable) e.preventDefault();
       var target = Math.max(0, Math.min(v.duration - 0.5, v.currentTime + dir * secs));
       noteUserSeek(v);
-      stopCover('the user jumps', true);
       v.currentTime = target;
       seekHold = { v: v, target: target, until: now + 700 };
       schedReport(250);
@@ -2557,8 +2506,6 @@
   }
   A.mediaHold = function (on, giveUp) {
     if (on) {
-      stopCover('another app has the sound');
-      stopSongStandby();
       // Another app (or call) owns audio now. Stop audible playback even when
       // Chromium missed audio focus loss; preserve intent for a later resume.
       var v = getVideo();
@@ -2739,7 +2686,7 @@
   }
   /** 0: it plays or is not meant to, 1: it is loading again, 2: the last try has failed. */
   function dryState() {
-    if (!dry.since || Date.now() - dry.since < DRY_SAY_MS || coveredAt()) return 0;
+    if (!dry.since || Date.now() - dry.since < DRY_SAY_MS) return 0;
     return dry.tries >= DRY_WAITS.length && Date.now() - dry.last >= DRY_WAITS[DRY_WAITS.length - 1] ? 2 : 1;
   }
   function dryCheck() {
@@ -2755,8 +2702,7 @@
         if (now - dry.since > DRY_SAY_MS) console.log('[aay] the stream is back after ' + Math.round((now - dry.since) / 1000) + 's, loads=' + dry.tries);
       }
       dryReset(dry.tries && !dry.since && now - dry.playedAt > 60000);
-    } else if (window.__aayCover && window.__aayCover.busy && !coveredAt()) dryReset(); // about to change
-    else if (!v.paused && !bgWatch.held) dryWaits(v, id, now);
+    } else if (!v.paused && !bgWatch.held) dryWaits(v, id, now);
     else dry.last = Math.max(dry.last, now - DRY_WAITS[0] / 2); // a play after a pause may be all it needs
     dry.id = id;
     var on = !!dry.since;
@@ -2764,8 +2710,6 @@
     if (!on && dry.timer) { clearInterval(dry.timer); dry.timer = 0; }
     if (dry.said !== dryState()) { dry.said = dryState(); schedReport(0); }
   }
-  /** The copy is heard while the player loads. It lasts for half a minute or more: time to load again unheard. */
-  function coveredAt() { return window.__aayCover ? window.__aayCover.heardAt() || 0 : 0; }
   function dryWaits(v, id, now) {
     var to = loadedTo(v);
     if (!dry.since || !dry.tries && Math.abs(v.currentTime - dry.pos) > 0.5) {
@@ -2773,14 +2717,14 @@
       return;
     }
     if (Math.abs(to - dry.loaded) > 0.2) { dry.loaded = to; dry.aliveAt = now; }
-    if (!dry.small && !coveredAt() && songWanted() && !isSmall() && now - dry.since >= DRY_SMALL_MS) {
+    if (!dry.small && songWanted() && !isSmall() && now - dry.since >= DRY_SMALL_MS) {
       dry.small = true; dry.last = now;
       console.log('[aay] nothing is heard: the small picture comes now');
       applyPreferredQuality(true);
       return;
     }
     if (dry.tries >= DRY_WAITS.length) return;
-    var wait = Math.max(DRY_WAITS[dry.tries], v.readyState && pageHidden() || coveredAt() ? 0 : DRY_START_MS), waited = now - dry.last;
+    var wait = Math.max(DRY_WAITS[dry.tries], v.readyState && pageHidden() ? 0 : DRY_START_MS), waited = now - dry.last;
     if (waited < wait || now - dry.aliveAt < DRY_ALIVE_MS && waited < Math.max(wait, DRY_MOST_MS)) return;
     dryLoad(v, id, now);
   }
@@ -2788,7 +2732,7 @@
     var p = ytPlayer();
     if (!p) return;
     // YouTube's player may have gone back to the start.
-    var pos = coveredAt() ? coveredAt() + 1 : dry.pos > 1 && v.currentTime < 1 ? dry.pos : v.currentTime;
+    var pos = dry.pos > 1 && v.currentTime < 1 ? dry.pos : v.currentTime;
     dry.tries++; dry.last = dry.aliveAt = now;
     console.log('[aay] the stream ran dry ' + Math.round((now - dry.since) / 1000) + 's ago: loading it again, try ' + dry.tries +
       ' at ' + Math.round(pos) + 's ready=' + v.readyState + ' net=' + v.networkState);
@@ -3018,7 +2962,6 @@
     if (hidden) {
       if (perf.rvfcHandle || perf.rvfcPending || (perf.frameWindow && perf.frameWindow.visible)) stopFrameProbe();
       if (placeTimer) { clearTimeout(placeTimer); placeTimer = 0; }
-      if (songRetry) { clearInterval(songRetry); songRetry = 0; }
       if (pipTimer) { clearInterval(pipTimer); pipTimer = 0; pipLast = null; }
     } else if (!BROWSE && (A.isMini || A.inPip) && !pipTimer) {
       pipLast = null; pipFixAt = 0; pipShowReset();
@@ -3026,7 +2969,6 @@
     }
   }
   function refreshPageObserver() {
-    if (seenChanged()) applyPreferredQuality();
     if (!pageObserver || !document.documentElement) return;
     var hidden = pageHidden();
     markUnseen(hidden && A.isBg);
@@ -3290,7 +3232,6 @@
     try { h.video.volume = h.volume; } catch (e) {}
   }
   function hush() {
-    stopCover('next');
     var v = getVideo();
     if (BROWSE || hushed || !v || v.paused || v.ended || v.muted || !(v.volume > 0.001)) return;
     var h = hushed = { video: v, volume: v.volume, at: Date.now() };
@@ -3440,7 +3381,6 @@
     if (c === 'play' && arg === 'recovery' && (PAUSED || bgWatch.explicitPause || bgWatch.held || recoveryAudioBlocked())) return;
     restEnds('command');
     playsSoon.asked++;
-    if (c !== 'play') stopCover(c);
     var v = getVideo();
     try {
       switch (c) {
@@ -3477,7 +3417,7 @@
         rydLoad(urlId());
       }
     }
-    writeYouTubeQuality(savedQuality());
+    writeYouTubeQuality(songWanted() ? 'tiny' : savedQuality());
     // Picked in the app's settings: now. Another network's own quality can wait.
     if (CFG.preferredQuality !== oldQuality && !!CFG.metered === oldMetered && !A.isBg) applyPreferredQuality(true);
     A.setBg(A.isBg);
@@ -4152,276 +4092,33 @@
     if (!v || !isFinite(v.duration)) return false; // never on live streams
     return true;
   }
-  /* ---------- Smart Song Mode ----------
-   * In the background and in the car's music mode nobody sees the picture, yet it is about five sixths of what is
-   * loaded at 720p. YouTube gives everybody the sound alone only with Premium, and the separate song of a music
-   * video has another length. So the same video plays on with its smallest picture: same sound, same place,
-   * same queue and lyrics. Once somebody looks again, the usual picture is back. The app decides when
-   * (SmartSongPolicy), and cover.js carries the sound over both changes. If that is not possible, nothing
-   * changes until the next video.
-   *
-   * 144p is as small as it gets. YouTube's web player offers nothing below it and always loads a picture; a page
-   * that says it is hidden is stopped, not played as sound alone (read on m.youtube.com, Dec 30, 2026). At 144p the
-   * picture was about 57 kbit/s and the sound 127: some 25 of 82 MB an hour. */
-  var SONG_LEAST_S = 60, SONG_RETRY_MS = 30000, SONG_RETRY_BACK_MS = 5000, SONG_WAIT_MS = 24000, SONG_MOST_H = 240,
-    SONG_BACK_S = 10, PHONE_WARM_MS = 15000; // somebody waits for the picture: that much sound is enough, a new stream comes in two to five seconds
-  A.songModeActive = startsSmall;
-  var song = { since: 0, screenOff: false, stored: startsSmall, key: '', fails: 0, retryAt: 0, retryBackAt: 0, why: '',
-    budgetId: '', audioReference: 0, warmStarted: false,
-    made: startsSmall ? urlId() : '', // the video that song mode made small, until somebody has seen it in its own quality
-    before: '', lifted: '', wish: '', tries: 0, triedAt: 0, lookUntil: 0, lookedAt: 0, drawing: 0, drawnFor: 0, confirmed: '', image: null, imageId: '', warmId: '', warmUntil: 0 };
-  /** When the picture was called for, for the log and its limit in the emulator check. */
-  function lookedAt(anew) { if (anew || !song.lookedAt) song.lookedAt = Date.now(); }
-  /* The app's window has just opened: first the page is drawn, then the copies are made. On a slow device they kept
-   * the window empty for up to a second (filmed on an emulator). In the car nothing is drawn yet when it is asked for. */
-  function drawsFirst() {
-    lookedAt(false);
-    if (song.drawnFor === song.lookedAt || A.isCar || carSound() || typeof window.requestAnimationFrame !== 'function') return false;
-    if (song.drawing === song.lookedAt) return true;
-    var asked = song.drawing = song.lookedAt, go = function () {
-      if (song.lookedAt !== asked || song.drawnFor === asked) return;
-      song.drawnFor = asked;
-      applyPreferredQuality();
-    };
-    window.requestAnimationFrame(function () { window.requestAnimationFrame(function () { later(go, 0); }); });
-    later(go, 600);
-    return true;
-  }
-  function notLookedAt() { return pageHidden() && Date.now() >= song.lookUntil; }
-  /* Prepare one sharp placeholder. On a phone, warm the audio-only spare briefly
-   * after becoming small or waking the screen, not throughout a long background session. */
-  function phoneWarm(id) {
-    return !!id && songModeOn() && song.warmId === id && Date.now() < song.warmUntil && !song.screenOff &&
-      !A.isCar && !carSound() && isSmall() && !isAd() && !PAUSED && !bgWatch.explicitPause && !bgWatch.held &&
-      qualityVideoId() === id;
-  }
-  function stopSongStandby() {
-    var cover = window.__aayCover;
-    if (cover && cover.stopStandby) cover.stopStandby();
-  }
-  function warmPhoneReturn(id) {
-    if (song.screenOff || A.isCar || carSound() || !pageHidden() || !id) return;
-    // One warm window per phone absence (or screen wake), not another 15 s
-    // of secondary audio decoding on every track in a long playlist.
-    if (!song.warmStarted) {
-      song.warmStarted = true;
-      song.warmUntil = Date.now() + PHONE_WARM_MS;
-    }
-    if (Date.now() < song.warmUntil) song.warmId = id;
-  }
-  function syncSongBudget(id) {
-    if (!id || song.budgetId === id) return;
-    song.budgetId = id;
-    song.fails = 0; song.retryAt = 0; song.retryBackAt = 0; song.audioReference = 0;
-  }
-  function readyForLook() {
-    var cover = window.__aayCover, id = qualityVideoId();
-    if (!cover || !A.songModeActive || !id || !songWanted()) return;
-    if (cover.standby && isSmall()) {
-      if (carSound()) cover.standby(getVideo, function () { return carSound() && A.songModeActive && isSmall() && !isAd(); });
-      else if (!song.screenOff && !A.isCar) {
-        if (song.warmId !== id) warmPhoneReturn(id);
-        if (phoneWarm(id)) cover.standby(getVideo, function () { return phoneWarm(id); });
-      }
-    }
-    if (song.imageId === id) return;
-    song.imageId = id;
-    song.image = null;
-    // One bounded, local still from the actual video, if a good frame is already available.
-    var v = getVideo();
-    if (v && v.readyState >= 2 && v.videoHeight > SONG_MOST_H && v.videoWidth && document.createElement) {
-      try {
-        var frame = document.createElement('canvas'), scale = Math.min(1, 1280 / Math.max(v.videoWidth, v.videoHeight));
-        frame.width = Math.round(v.videoWidth * scale); frame.height = Math.round(v.videoHeight * scale);
-        frame.getContext('2d', { alpha: false }).drawImage(v, 0, 0, frame.width, frame.height);
-        song.image = frame;
-      } catch (e) {}
-    }
-    if (song.image || typeof Image !== 'function') return;
-    var names = ['hq720', 'hqdefault'];
-    (function load() {
-      var image = new Image(), name = names.shift();
-      image.onload = function () { if (song.imageId !== id) return; if (image.naturalWidth > 256 && image.naturalHeight > 144) { song.image = image; applyPreferredQuality(); } else if (names.length) load(); };
-      image.onerror = function () { if (song.imageId === id && names.length) load(); };
-      image.src = 'https://i.ytimg.com/vi/' + id + '/' + name + '.jpg';
-    })();
-  }
+  /* ---------- Single-stream background quality ----------
+   * The same YouTube element remains in charge of audio and video.
+   * No cloned audio, cached media, crossfade, or picture overlay.
+   * Visibility edges directly request a tier; network/decoder latency remains.
+   */
+  var song = { stored: startsSmall, made: '', before: '', lookUntil: 0 };
   function songWanted() {
-    if (Date.now() < song.lookUntil || !songModeOn() || !A.songModeActive || !pageHidden() || isAd()) return false;
+    if (!songModeOn() || A.inPip || A.isCar || !(A.isBg || carSound()) ||
+        Date.now() < song.lookUntil || isAd()) return false;
     var v = getVideo();
-    return !(v && v.duration === Infinity); // a live stream
+    return !(v && v.duration === Infinity);
   }
-  function isSmall() { return !!song.key && qualityApply.last === song.key && song.key.indexOf(qualityVideoId() + ':') === 0; }
   function qualityNow(p) { try { return p.getPlaybackQuality() || ''; } catch (e) { return ''; } }
-  function pictureSizeReady(v, h) {
-    return !!v && v.readyState >= 2 && (Math.min(v.videoWidth, v.videoHeight) >= h ||
-      Math.max(v.videoWidth, v.videoHeight) >= Math.ceil(h * 16 / 9));
-  }
-  /** The quality to ask for by name, as the video is seen and still as small as song mode makes it; '' if all is well.
-   *  Asked what is on now and not how it came: over the small window, the mini player, the car's screen or straight.
-   *  Auto alone brings nothing back: YouTube stays at 144p as long as that is allowed (seen on a phone). */
-  function pictureOwed(p, id) {
-    if (!p || !id || notLookedAt() || songWanted()) return '';
-    // The smallest was asked for last: that is what comes, whatever is still there.
-    var asked = isSmall(), now = asked ? 0 : qualityHeight[qualityNow(p)] || 0, auto = savedQuality() === 'auto', made = song.made === id;
-    if (now > SONG_MOST_H && !made) return '';
-    if (!now && !asked || auto && !made) return '';
+  function isSmall() { return song.made === qualityVideoId() && song.stored; }
+  function restoreTier(p) {
     var want = desiredQuality();
-    if (auto) {
-      var usual = qualityHeight[song.before] > SONG_MOST_H ? song.before : CFG.metered ? 'large' : 'hd720';
+    if (savedQuality() === 'auto') {
+      var usual = qualityHeight[song.before] >= 720 ? song.before : 'hd720';
       if (want === 'auto' || qualityHeight[usual] < qualityHeight[want]) want = usual;
     }
-    want = availableQuality(p, want);
-    var wantedHeight = qualityHeight[want] || 0;
-    if (made && now >= wantedHeight && wantedHeight > SONG_MOST_H) {
-      var v = getVideo(), visual = window.__aayCover;
-      var key = id + ':' + want + ':' + savedQuality() + ':' + song.lookedAt;
-      // A high player label and even videoWidth/Height can be stale during
-      // a surface/source change. Only a completed sharp reveal clears owed.
-      if (pictureSizeReady(v, wantedHeight) &&
-          (!visual || !visual.showSharpLook || song.confirmed === key)) {
-        song.made = '';
-        song.image = null; song.imageId = '';
-        return '';
-      }
-      return want;
-    }
-    return wantedHeight > (now || SONG_MOST_H) ? want : '';
+    return availableQuality(p, want);
   }
-  function sharpLookOptions(id, chosen) {
-    lookedAt(false);
-    var preference = savedQuality(), target = qualityHeight[chosen] || 0, asked = song.lookedAt;
-    var key = id + ':' + chosen + ':' + preference + ':' + asked;
-    function same() {
-      return qualityVideoId() === id && song.lookedAt === asked && !isAd() && !notLookedAt() && songModeOn() &&
-        savedQuality() === preference;
-    }
-    return { key: key, since: asked, image: song.imageId === id ? song.image : null,
-      minHeight: target, ready: function () {
-        return !isSmall() && (qualityHeight[qualityNow(ytPlayer())] || 0) >= target;
-      }, same: same, onReady: function () {
-        if (!same()) return;
-        song.confirmed = key;
-        applyPreferredQuality();
-      } };
+  function pictureOwed(p, id) {
+    if (!p || !id || song.made !== id || songWanted() || isAd()) return '';
+    var want = restoreTier(p);
+    return (qualityHeight[qualityNow(p)] || 0) < (qualityHeight[want] || 0) ? want : '';
   }
-  function stopCover(why, stay) { if (window.__aayCover && window.__aayCover.busy) window.__aayCover.stop(why, stay); }
-  // The page is often seen again a moment before the app says so.
-  function seenChanged() {
-    if (BROWSE || !song) return; // this script may still be starting
-    var hidden = pageHidden();
-    if (hidden === !!song.since) return;
-    song.since = hidden ? Date.now() : 0;
-    if (hidden) {
-      song.warmId = ''; song.warmUntil = 0; song.warmStarted = false;
-      song.lookedAt = song.lookUntil = song.drawing = song.drawnFor = 0;
-      song.confirmed = '';
-      var visual = window.__aayCover;
-      if (visual && visual.endSharpLook) visual.endSharpLook();
-    } else lookedAt(false);
-    if (!hidden && song.stored && !song.made) song.made = qualityVideoId(); // it began small, and was asked nothing yet
-    songStore();
-    return !hidden;
-  }
-  // YouTube reads the quality of its next video from here, so that one starts small, or big again, by itself.
-  function songStore() {
-    var on = songWanted();
-    if (on === song.stored) return;
-    song.stored = on;
-    writeYouTubeQuality(on ? SONG_TIERS[songFloor] : CFG.preferredQuality || 'hd720');
-  }
-  /** Hiding the page from the browser costs a tenth of a second of sound, and a new stream would need it twice. */
-  function songPending(v, any) {
-    var cover = window.__aayCover;
-    if (!cover || !songModeOn() || !song.screenOff && !any || !song.since || song.fails >= 2) return false;
-    if (cover.busy) return true;
-    if (isSmall() || !v || v.paused || v.duration - v.currentTime < SONG_LEAST_S || Date.now() < song.retryAt) return false;
-    return Date.now() - song.since < SONG_WAIT_MS && /^(|little loaded)$/.test(cover.ready(v));
-  }
-  // YouTube has the same sound at about 130 and at 48 to 70 kbit/s.
-  function poorer(before, now) { return before > 0 && now > 0 && now < before * 0.75; }
-  /** Answers whether the change is made or on its way; false: not now, it waits like every other change. */
-  function changeCovered(key, chosen) {
-    var cover = window.__aayCover, v = getVideo(), p = ytPlayer(), id = qualityVideoId(), small = songWanted();
-    // Back to the picture is asked for again as long as somebody looks, whatever went wrong on the way there.
-    if (!cover || small && song.fails >= 2 || navigator.onLine === false) return false;
-    if (cover.busy) return true;
-    if (Date.now() < (small ? song.retryAt : song.retryBackAt)) return false;
-    if (small && !(v.duration - v.currentTime >= SONG_LEAST_S)) return false;
-    var actual = '', sound = cover.soundRate(v);
-    if (small && sound > 0) song.audioReference = Math.max(song.audioReference, sound);
-    var audioReference = song.audioReference || sound;
-    try { actual = p.getPlaybackQuality(); } catch (e) {}
-    if (small && qualityHeight[actual] > SONG_MOST_H) song.before = actual;
-    if (small && !isSmall() && qualityHeight[actual] <= qualityHeight[chosen]) {
-      qualityApply.player = p;
-      qualityApply.key = qualityApply.last = song.key = key; // it started like this
-      song.made = id;
-      return true;
-    }
-    if (!small && !(cover.showSharpLook && qualityHeight[chosen] > SONG_MOST_H) && drawsFirst()) return true;
-    var transitionStart = Date.now(), changing = { small: small, cancelled: false };
-    song.changing = changing;
-    var why = cover.start(getVideo, function () {
-      // A delayed callback from a disappeared mode must not make a needless stream change.
-      if (song.changing === changing && !changing.cancelled && id === qualityVideoId() && small === songWanted()) applyPreferredQuality(true);
-    }, function (how, heard) {
-      if (song.changing === changing) song.changing = null;
-      var transitionMs = Date.now() - transitionStart;
-      if (how === 'covering') {
-        if (song.budgetId === id && id === qualityVideoId()) song.fails++;
-        // The copy ended and the new stream is not there: it goes on from here, and nothing is heard twice.
-        if (id === qualityVideoId() && heard > qualityState.position) {
-          qualityState.position = dry.pos = heard;
-          if (qualityState.reset) qualityState.reset.seconds = heard;
-        }
-      }
-      if (how === 'loading' && !changing.cancelled && song.budgetId === id && id === qualityVideoId()) { song.retryAt = Date.now() + SONG_RETRY_MS; song.retryBackAt = Date.now() + SONG_RETRY_BACK_MS; }
-      schedReport(0);
-      // Diagnostics: resolution, bitrate, decoded frames, transition duration, fallback reason.
-      // No personal media details (no title, channel or URL).
-      var diag = { from: actual || '?', to: chosen, outcome: how, cancelledBeforeChange: changing.cancelled, durationMs: transitionMs, audioKbpsBefore: sound, fails: song.fails, floor: songFloor };
-      try {
-        var vNow = getVideo();
-        if (vNow) {
-          var q = typeof vNow.getVideoPlaybackQuality === 'function' ? vNow.getVideoPlaybackQuality() : null;
-          if (q) { diag.decodedFrames = q.totalVideoFrames; diag.droppedFrames = q.droppedVideoFrames; }
-          diag.resolution = vNow.videoWidth + 'x' + vNow.videoHeight;
-        }
-        var cs = cover.stats(vNow);
-        diag.audioKbps = cs.rate; diag.audioHeldBytes = cs.held; diag.audioAllBytes = cs.all;
-      } catch (e) {}
-      console.log('[aay] song transition: ' + JSON.stringify(diag));
-      if (small && how === 'done' && id === qualityVideoId() && songWanted()) warmPhoneReturn(id);
-      if (small && how === 'done') later(function () {
-        var nowRate = cover.soundRate(getVideo());
-        // The picture may go, the sound may not: take the next size, which comes with the better sound.
-        if (id !== qualityVideoId() || !songWanted() || PAUSED || bgWatch.explicitPause || bgWatch.held ||
-            !poorer(audioReference, nowRate) || songFloor >= SONG_TIERS.length - 1) return;
-        songFloor++;
-        try { localStorage.setItem('aay-song-tier', String(songFloor)); } catch (e) {}
-        song.stored = null;
-        songStore();
-        applyPreferredQuality();
-      }, 3000);
-      later(function () { applyPreferredQuality(); }, 300); // somebody may have looked meanwhile
-    }, function () { return qualityVideoId() === id && !isAd(); }, null, small ? 0 : SONG_BACK_S,
-      small ? null : sharpLookOptions(id, chosen));
-    if (!why || why !== song.why) console.log('[aay] smart song mode ' + (small ? 'begins' : 'ends') + ': ' + (why || actual + ' to ' + chosen));
-    song.why = why;
-    if (why && song.changing === changing) song.changing = null;
-    return !why;
-  }
-  // A real seek wins over the cover. The player's own seeks during a quality reload
-  // must not turn off the only audio that is ready, even after a PiP/menu tap.
-  window.addEventListener('seeking', function (e) {
-    var intent = seekIntent;
-    if (intent && e.target === getVideo() && e.target === intent.v &&
-        qualityVideoId() === intent.id && Date.now() - intent.at < 1500) {
-      seekIntent = null;
-      stopCover('the user jumps', true);
-    }
-  }, true);
 
   /* PiP and the mini player are small windows: above 1080p both turned black
    * (720p rendered fine). Like the YouTube app, cap them at 720p. */
@@ -4589,7 +4286,7 @@
     return side > 0 && side * 0.8 <= 720 ? 'hd720' : 'hd1080';
   }
   function desiredQuality() {
-    if (songWanted()) return SONG_TIERS[songFloor];
+    if (songWanted()) return 'tiny';
     if (bgSaverActive()) return BG_SAVER_QUALITY;
     var q = capForDevice(savedQuality());
     var most = savedQuality() === 'auto' ? carCeiling() || phoneCeiling() : '';
@@ -4632,7 +4329,7 @@
    * seconds. So while a video is heard, the app changes nothing by itself: not for a small window, the
    * background, the way back or a cooler phone. The next video, or this one once it is paused, gets it.
    * [now] is for the user's own choice and for a picture that this phone can't play or show. */
-  var qualityWaits = '', songRetry = 0;
+  var qualityWaits = '';
   function heard(v, id) {
     if (!v || v.ended) return false;
     if (loudNow) return false; // another page is heard: this one may load what it wants
@@ -4646,72 +4343,35 @@
   function blackInSmallWindow(p) {
     try { return (A.inPip || A.isMini) && !A.isCar && qualityHeight[p.getPlaybackQuality()] > 1080; } catch (e) { return false; }
   }
-  /** Back from song mode it waits only until enough is loaded, and asks again for as long as somebody looks. */
-  function askAgain() {
-    if (!pageHidden() && !songRetry) songRetry = setInterval(function () {
-      if (pictureOwed(ytPlayer(), qualityVideoId())) return applyPreferredQuality();
-      clearInterval(songRetry); songRetry = 0;
-    }, 2000);
-  }
   function applyPreferredQuality(now) {
-    if (BROWSE) return;
-    // Capture the visible edge before calculating pictureOwed or creating a visual guard.
-    // Native visibility messages can arrive before the DOM observer runs.
-    seenChanged();
+    if (BROWSE || !song) return;
     var p = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
-    if (!p) return;
-    // Preserve the already buffered stream while the renderer is detached. Only a video that was
-    // asked nothing yet gets the limit of Auto, as it loads.
     var small = songWanted(), qualityId = qualityVideoId();
-    syncSongBudget(qualityId);
-    var owed = pictureOwed(p, qualityId);
-    var visual = window.__aayCover;
-    if (song.changing && visual && visual.loading && song.changing.small !== small) {
-      // The original player still owns the sound. No need to fade to a copy or reload.
-      song.changing.cancelled = true;
-      visual.stop('visibility reversed before quality change', true);
+    if (small !== song.stored) {
+      song.stored = small;
+      writeYouTubeQuality(small ? 'tiny' : savedQuality());
     }
-    if (song.imageId && song.imageId !== qualityId) { song.image = null; song.imageId = ''; }
-    if (small) {
-      if (visual && visual.endSharpLook) visual.endSharpLook();
-      readyForLook();
+    if (!p || isAd()) return;
+    var v = getVideo();
+    if (v && v.duration === Infinity && song.made === qualityId) song.made = '';
+    var restoring = !small && song.made === qualityId && !!qualityId;
+    if (small && song.made !== qualityId) {
+      song.before = qualityNow(p);
+      song.made = qualityId;
     }
-    if (owed && visual && visual.showSharpLook && qualityHeight[owed] > SONG_MOST_H) {
-      var look = sharpLookOptions(qualityId, owed);
-      visual.showSharpLook(getVideo, look, look.same);
-    }
-    if (carSound() && !small && !owed && (savedQuality() !== 'auto' || qualityApply.last.indexOf(qualityVideoId() + ':') === 0)) return;
-    var chosen = owed || availableQuality(p, desiredQuality());
-    if (!small && !owed && visual && visual.endSharpLook && chosen !== 'auto' &&
-        (qualityHeight[chosen] || 0) <= SONG_MOST_H) visual.endSharpLook();
-    // Each video uses its highest available tier at or below the saved
-    // maximum. Only Auto is adaptive, including under temporary device/PiP
-    // ceilings. A lower-res video must never change the persisted maximum.
-    var adaptive = savedQuality() === 'auto' && !bgSaverActive() && !small && !owed;
+    if (carSound() && !small && !restoring && !songModeOn() &&
+        (savedQuality() !== 'auto' || qualityApply.last.indexOf(qualityId + ':') === 0)) return;
+    var chosen = restoring ? restoreTier(p) : availableQuality(p, desiredQuality());
+    var adaptive = savedQuality() === 'auto' && !bgSaverActive() && !small && !restoring;
     var low = adaptive ? 'tiny' : chosen;
     var high = adaptive ? (chosen === 'auto' ? 'highres' : chosen) : chosen;
     var key = qualityId + ':' + low + '-' + high;
-    if (owed) askAgain();
-    // A visual guard may still await fresh frames after the label already
-    // changed. Do not reload an already requested/decoded tier just to
-    // accelerate the reveal. Explicit quality or actual unavailable tiers
-    // continue to use the existing preference/availability rules.
-    var currentPicture = getVideo(), owedHeight = qualityHeight[owed] || 0;
-    if (owed && !isSmall() && currentPicture && qualityApply.key === key &&
-        (qualityHeight[qualityNow(p)] || 0) >= owedHeight && pictureSizeReady(currentPicture, owedHeight)) return;
-    // Asked for by name already, and still small: YouTube did not take it. Not without end, a video may have no more.
-    if (owed && qualityApply.key === key && Date.now() - song.triedAt > 8000 && song.tries < 4) { song.tries++; song.triedAt = Date.now(); qualityApply.key = ''; }
-    // What a video has to offer changes while its new stream loads, what the user wants does not: once is enough.
-    if (!now && !owed && !small && !adaptive && qualityId && song.lifted === qualityId && song.wish === desiredQuality() && Date.now() - song.triedAt < 15000) return;
     if (qualityApply.player === p && qualityApply.key === key) return;
-    var activeVideo = getVideo();
-    // Back in its own quality, Auto may choose again. That loads nothing anew: what plays is within the range.
-    var eased = adaptive && qualityId && song.lifted === qualityId && qualityHeight[qualityNow(p)] > SONG_MOST_H &&
-      (chosen === 'auto' || qualityHeight[qualityNow(p)] <= qualityHeight[chosen]);
-    if (now !== true && !eased && heard(activeVideo, qualityId) && !blackInSmallWindow(p)) {
-      if ((small || owed) && changeCovered(key, chosen)) return;
-      if (qualityWaits !== key) console.log('[aay] quality ' + chosen + ' waits for ' +
-        (owed ? 'enough sound to carry over, a pause or the next video' : 'a pause or the next video'));
+    var activeVideo = v;
+    // Bypass the playing-video guard only for background/return edges.
+    // Do not seek, pause, or wait for a second audio stream.
+    if (now !== true && !small && !restoring && heard(activeVideo, qualityId) && !blackInSmallWindow(p)) {
+      if (qualityWaits !== key) console.log('[aay] quality ' + chosen + ' waits for a pause or the next video');
       qualityWaits = key;
       return;
     }
@@ -4733,9 +4393,7 @@
       qualityApply.player = p;
       qualityApply.key = key;
       qualityApply.at = Date.now();
-      if (small) { song.key = key; song.made = qualityId; song.tries = 0; }
-      if (small || eased) song.lifted = '';
-      if (owed) { song.lifted = qualityId; song.wish = desiredQuality(); song.triedAt = Date.now(); }
+      if (small || restoring) console.log('[aay] background quality: ' + (small ? 'low' : 'restore') + ' requested=' + chosen + ' singleStream=true');
       var appliedAt = qualityApply.at;
       // Record actual vs requested quality for diagnosis, without forcing more
       // source changes when the server/device cannot serve the requested tier.
@@ -4919,7 +4577,7 @@
   // quality again before it buffers; otherwise YouTube may pick 4K on its own.
   function adoptQualityAfterTap(tapAt, tapVideo) {
     if (A.qualityTapAt !== tapAt || qualityVideoId() !== tapVideo) return; // newer tap / other video
-    if (bgSaverActive() || A.inPip || A.isMini) return;             // our caps, not a pick
+    if (songWanted() || bgSaverActive() || A.inPip || A.isMini) return;             // our caps, not a pick
     var p = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
     var current = '';
     try { if (p && typeof p.getPlaybackQuality === 'function') current = p.getPlaybackQuality(); } catch (e) {}
@@ -4965,13 +4623,7 @@
     } else if (!A.isBg) {
       bgSaver.since = 0;
     }
-    var waking = song.screenOff && !screenOff;
-    song.screenOff = !!screenOff;
-    if (A.isBg && song.screenOff) { song.warmId = ''; song.warmUntil = 0; stopSongStandby(); }
-    if (A.isBg && waking) {
-      song.warmStarted = false;
-      if (isSmall()) warmPhoneReturn(qualityVideoId());
-    }
+    if (A.isBg && !wasBg) song.lookUntil = 0;
     applyPreferredQuality();
     refreshPageObserver();
     // Catch up with the DOM once when returning to the foreground.

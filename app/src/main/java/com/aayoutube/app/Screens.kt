@@ -1164,9 +1164,9 @@ fun FeaturesPage() {
             N2K02SettingsDivider()
             Toggle("Hide promos", "Removes banners that ask you to install or upgrade.", f.hidePromos) { s, v -> s.copy(hidePromos = v) }
             N2K02SettingsDivider()
-            Toggle("Background play", "The sound goes on when you leave the app or turn the screen off. The unseen video is not decoded, which saves battery, and the picture is back when you return.", f.backgroundPlay) { s, v -> s.copy(backgroundPlay = v) }
+            Toggle("Background play", "The sound goes on when you leave the app or turn the screen off. Background quality can be reduced to save data and decoding work.", f.backgroundPlay) { s, v -> s.copy(backgroundPlay = v) }
             N2K02SettingsDivider()
-            Toggle("Smart Song Mode", "When you leave the app, turn the screen off or use music mode in the car, the same video goes on with its smallest picture (144p) and the same sound, without a gap. It uses much less data, sooner for music, and the full picture is back when you look.", f.smartSongMode, enabled = f.backgroundPlay) { s, v -> s.copy(smartSongMode = v) }
+            Toggle("Low background video quality", "Uses one player at the lowest available resolution while unseen, then immediately requests your normal quality when visible. YouTube may buffer briefly during a quality change.", f.smartSongMode, enabled = f.backgroundPlay) { s, v -> s.copy(smartSongMode = v) }
             N2K02SettingsDivider()
             Choice("Video quality", "Used for every video. A quality picked in YouTube's menu is saved here.",
                 VideoQualityPolicy.choices, f.preferredQuality, VideoQualityPolicy::label) { v ->

@@ -122,7 +122,7 @@ function playerPage(options = {}) {
     appendChild(element) { element.parentNode = this; },
   };
   const window = {
-    __AAY_CFG: Object.assign({ backgroundPlay: true, blockAds: false, sponsorBlock: false, returnDislike: false }, options.cfg || {}),
+    __AAY_CFG: Object.assign({ backgroundPlay: true, smartSongMode: false, blockAds: false, sponsorBlock: false, returnDislike: false }, options.cfg || {}),
     __AAY_BROWSE: !!options.browse,
     __AAY_CAR: !!options.car,
     __AAY_AUDIO_ONLY: !!options.carSound,
@@ -3723,353 +3723,30 @@ test('Next fades the old song out before it goes, and the next one is as loud as
   assert.equal(p.video.volume, 0.8, 'nothing to fade in a paused video');
 });
 
-/* ---------- Smart Song Mode ---------- */
-// cover.js for these tests: says whether it can start, and lets the test end the change.
-function fakeCover(why = '') {
-  const cover = { busy: false, why, starts: 0, stops: [], at: null, rate: 129,
-    soundRate() { return this.rate; },
-    ready() { return this.busy ? 'busy' : this.why; },
-    start(player, change, done, same, wait) {
-      if (this.busy || this.why) return this.why || 'busy';
-      this.busy = true; this.starts++; this.done = done; this.same = same; this.wait = wait;
-      if (this.slow) this.go = change; else change();
-      return '';
-    },
-    end(how = 'done', heard = 0) { this.busy = false; this.at = null; this.done(how, heard); },
-    stop(reason, stay) { this.stops.push([reason, !!stay]); this.end('stopped'); },
-    stats() { return { held: 1000, units: 1, rate: this.rate, all: 2000 }; },
-    heardAt() { return this.at; } };
-  return cover;
-}
+/* Single-stream background quality test helpers. */
 const TINY = ['tiny', 'tiny'];
-// The app says when: a few seconds after the page is unseen, and at once when it is seen again.
-function leave(p, screenOff = false, ms = 4000) {
+function leave(p, screenOff = false) {
   p.window.__aay.setBg(true, screenOff);
   p.window.__aay.audioMode(false, true);
-  p.advance(ms);
-  p.window.__aay.songMode(true);
 }
 function comeBack(p) {
   p.window.__aay.setBg(false);
   p.window.__aay.audioMode(false, false);
-  p.window.__aay.songMode(false);
 }
 function songPage(options = {}) {
-  const cover = options.cover === undefined ? fakeCover() : options.cover;
-  const p = playerPage({ quality: true, currentQuality: 'hd720', ...options, cover });
+  const p = playerPage({quality: true, currentQuality: 'hd720', ...options,
+    cfg: {smartSongMode: true, ...options.cfg}});
   p.flush();
-  p.emitWindow('loadstart', { target: p.video });
-  p.emitWindow('playing', { target: p.video });
+  p.emitWindow('loadstart', {target: p.video});
+  p.emitWindow('playing', {target: p.video});
   p.advance(5000);
-  return { p, cover };
+  return {p};
 }
-
-test('Smart Song Mode: the playing video gets the smallest picture under cover, and its own when somebody looks', () => {
-  const { p, cover } = songPage();
-  leave(p);
-  assert.equal(cover.starts, 1);
-  assert.deepEqual(p.qualityCalls.at(-1), TINY);
-  p.window.__aay.applyQuality();
-  assert.equal(cover.starts, 1, 'once');
-  p.player.setCurrentQuality('tiny'); cover.end(); p.flush();
-  comeBack(p);
-  assert.equal(cover.starts, 2);
-  assert.deepEqual(p.qualityCalls.at(-1), FULL);
-  p.player.setCurrentQuality('hd720'); cover.end(); p.flush();
-  p.window.__aay.applyQuality();
-  assert.equal(p.qualityCalls.length, 3);
-});
-
-test('Smart Song Mode: with the screen off it begins before the page is hidden from the browser', () => {
-  const { p, cover } = songPage();
-  p.setRealHidden(false);
-  p.window.__aay.setBg(true, true); p.window.__aay.audioMode(false, true); p.advance(2000);
-  assert.equal(p.window.__aay.unseenReady(), 'song mode comes first');
-  p.window.__aay.songMode(true);
-  assert.equal(cover.starts, 1);
-  assert.equal(p.window.__aay.unseenReady(), 'song mode comes first', 'nor in the middle of it');
-  p.player.setCurrentQuality('tiny'); cover.end(); p.flush();
-  p.advance(9000);
-  assert.equal(p.window.__aay.unseenReady(), 'covering', 'the sound is carried over that too');
-  assert.equal(cover.starts, 2);
-  assert.equal(p.window.__aay.unseenReady(), 'covering');
-  cover.at = 30;
-  assert.equal(p.window.__aay.unseenReady(), 'ok');
-  p.navigator.userActivation = { isActive: true };
-  assert.equal(p.window.__aay.unseenGo(), 'ok');
-  p.advance(500);
-  assert.equal(cover.wait(), true);
-  p.advance(200);
-  assert.equal(cover.wait(), false, 'the browser is done with its pause');
-  cover.end(); p.flush();
-  assert.match(p.window.__aay.unseenReady(), /^a gap would be heard/, 'one covered try for each stream');
-  assert.equal(cover.starts, 2);
-});
-
-test('Smart Song Mode: a page without a safe audio cover keeps its picture decoder', () => {
-  for (const cover of [null, fakeCover('no copy')]) {
-    const { p } = songPage({ cover });
-    leave(p, true);
-    p.advance(9000);
-    assert.match(p.window.__aay.unseenReady(), /^a gap would be heard/);
-  }
-});
-
-test('Smart Song Mode: without a copy of the sound the playing video keeps its picture, and the next one starts small', () => {
-  const { p } = songPage({ cover: fakeCover('no copy') });
-  leave(p);
-  assert.equal(p.qualityCalls.length, 1);
-  assert.equal(JSON.parse(p.qualityStorage.get('yt-player-quality')).data, 'tiny');
-  nextVideo(p);
-  assert.deepEqual(p.qualityCalls.at(-1), TINY);
-  comeBack(p);
-  assert.equal(JSON.parse(p.qualityStorage.get('yt-player-quality')).data, 'hd720');
-  assert.deepEqual(p.qualityCalls.at(-1), TINY, 'and no cut on the way back');
-});
-
-test('Smart Song Mode: off, in a small window, on the car screen, live, during an ad or near the end nothing changes', () => {
-  const calls = (options, set = () => {}) => {
-    const { p, cover } = songPage(options);
-    set(p);
-    leave(p);
-    return cover.starts;
-  };
-  assert.equal(calls({}), 1);
-  assert.equal(calls({ cfg: { smartSongMode: false } }), 0);
-  assert.equal(calls({ cfg: { backgroundPlay: false } }), 0);
-  assert.equal(calls({}, p => p.window.__aay.pip(true)), 0);
-  assert.equal(calls({}, p => p.window.__aay.car(true)), 0);
-  assert.equal(calls({}, p => { p.video.duration = Infinity; }), 0);
-  assert.equal(calls({}, p => { p.video.currentTime = 250; }), 0, 'less than a minute left');
-});
-
-test('Smart Song Mode: the car\'s music mode has it too, and the way to the picture is covered', () => {
-  const { p, cover } = songPage({ cfg: { preferredQuality: 'auto' } });
-  p.window.innerWidth = 1280; p.window.innerHeight = 613;
-  p.window.__aay.car(true);
-  p.window.__aay.audioMode(true, false); p.window.__aay.car(false);
-  p.window.__aay.songMode(true);
-  assert.equal(cover.starts, 1);
-  assert.deepEqual(p.qualityCalls.at(-1), TINY);
-  p.player.setCurrentQuality('tiny'); cover.end(); p.flush();
-  cover.slow = true; // the copy needs a second, and the car's screen is there by then
-  p.window.__aay.audioMode(false, false); p.window.__aay.songMode(false); p.window.__aay.car(true); cover.go(); p.flush();
-  assert.equal(cover.starts, 2);
-  assert.deepEqual(p.qualityCalls.at(-1), FULL, 'by name: Auto alone would stay small');
-  p.player.setCurrentQuality('hd720'); cover.end(); p.flush();
-  assert.deepEqual(p.qualityCalls.at(-1), ['tiny', 'hd720'], 'then Auto up to what the car\'s screen shows');
-});
-
-test('Smart Song Mode: a page that starts unseen starts small', () => {
-  for (const options of [{}, { carSound: true }]) {
-    const p = playerPage({ quality: true, currentQuality: 'tiny', cover: fakeCover(), songMode: true, ...options });
-    assert.equal(JSON.parse(p.qualityStorage.get('yt-player-quality')).data, 'tiny');
-    assert.equal(p.window.__aay.songModeActive, true);
-  }
-  const seen = playerPage({ quality: true, songMode: true, car: true });
-  assert.equal(JSON.parse(seen.qualityStorage.get('yt-player-quality')).data, 'hd720');
-  const off = playerPage({ quality: true, songMode: true, cfg: { smartSongMode: false } });
-  assert.equal(JSON.parse(off.qualityStorage.get('yt-player-quality')).data, 'hd720');
-});
-
-test('Smart Song Mode: a video that YouTube started small already is left alone', () => {
-  const { p, cover } = songPage({ currentQuality: 'tiny' });
-  leave(p);
-  assert.equal(cover.starts, 0);
-  assert.equal(p.qualityCalls.length, 1);
-  comeBack(p);
-  assert.equal(cover.starts, 1);
-});
-
-test('Smart Song Mode: after two changes that could not be hidden the sound is not risked again', () => {
-  const { p, cover } = songPage();
-  leave(p);
-  p.player.setCurrentQuality('tiny'); cover.end('covering'); p.flush();
-  comeBack(p);
-  assert.equal(cover.starts, 2);
-  cover.end('covering'); p.flush();
-  leave(p);
-  assert.equal(cover.starts, 2);
-});
-
-/** YouTube as it is: a range that allows what plays changes nothing. */
-function likeYouTube(p, start = 'hd720') {
-  const order = ['tiny', 'small', 'medium', 'large', 'hd720', 'hd1080'], set = p.player.setPlaybackQualityRange;
-  let now = start;
-  p.player.getPlaybackQuality = () => now;
-  p.player.setPlaybackQualityRange = (from, to) => {
-    set.call(p.player, from, to);
-    const at = order.indexOf(now), low = order.indexOf(from), high = to === 'highres' ? 5 : order.indexOf(to);
-    now = order[Math.max(low, Math.min(high, at))];
-  };
-  return () => now;
-}
-const pass = (p, seconds) => { for (let i = 0; i < seconds; i += 2) { p.advance(2000); p.runIntervals(); p.flush(); } };
-const BACK = {
-  'straight': p => comeBack(p),
-  'over the small window': p => { p.window.__aay.pip(true); p.window.__aay.songMode(false); pass(p, 10); p.window.__aay.pip(false); comeBack(p); },
-  'to the small window': p => { p.window.__aay.pip(true); p.window.__aay.songMode(false); },
-  'to the mini player': p => { comeBack(p); p.window.__aay.mini && p.window.__aay.mini(true); },
-  'to the car\'s screen': p => { p.window.innerWidth = 1280; p.window.innerHeight = 613; p.window.__aay.car(true); p.window.__aay.songMode(false); },
-};
-for (const [way, back] of Object.entries(BACK)) for (const preferredQuality of ['auto', 'hd720']) for (const screenOff of [false, true]) {
-  test(`Smart Song Mode: the picture comes back ${way}, with ${preferredQuality}${screenOff ? ' and the screen off before' : ''}`, () => {
-    for (const next of [false, true]) {
-      const { p, cover } = songPage({ cfg: { preferredQuality } }), now = likeYouTube(p);
-      const start = cover.start;
-      cover.start = function (...a) { const why = start.apply(this, a); if (!why) setTimeoutLike(() => this.end()); return why; };
-      const ends = []; function setTimeoutLike(fn) { ends.push(fn); }
-      const settle = () => { while (ends.length) { ends.shift()(); p.flush(); } };
-      leave(p, screenOff); settle();
-      if (next) { nextVideo(p); settle(); }
-      assert.equal(now(), 'tiny');
-      back(p); settle(); pass(p, 6); settle(); pass(p, 4); settle();
-      assert.equal(now(), 'hd720', `${next ? 'the next video' : 'the same video'}: ${JSON.stringify(p.qualityCalls)}`);
-      if (preferredQuality === 'auto') assert.equal(p.qualityCalls.at(-1)[0], 'tiny', 'and Auto is Auto again');
-      const calls = p.qualityCalls.length;
-      pass(p, 60);
-      assert.equal(p.qualityCalls.length, calls, 'nothing is asked for again');
-    }
-  });
-}
-
-test('Smart Song Mode: what the user picked is never overwritten, and a small picture of YouTube\'s own Auto stays', () => {
-  const own = songPage({ cfg: { preferredQuality: 'tiny' } }), small = likeYouTube(own.p, 'tiny');
-  leave(own.p); comeBack(own.p); pass(own.p, 20);
-  assert.equal(small(), 'tiny');
-  const auto = songPage({ cfg: { preferredQuality: 'auto' } }), now = likeYouTube(auto.p, 'tiny');
-  pass(auto.p, 20);
-  assert.equal(now(), 'tiny', 'a slow network: song mode had no part in it');
-});
-
-test('Smart Song Mode: back while the change to the small picture is still going on', () => {
-  const { p, cover } = songPage({ cfg: { preferredQuality: 'auto' } });
-  cover.slow = true;
-  leave(p); cover.go(); // asked for, and not there yet
-  comeBack(p); cover.end(); p.flush(); pass(p, 4);
-  cover.go(); p.flush();
-  assert.deepEqual(p.qualityCalls.at(-1), FULL);
-});
-
-test('Smart Song Mode: a video that has no more than a small picture is not asked for more without end', () => {
-  const { p, cover } = songPage(); // the player answers nothing
-  leave(p); p.player.setCurrentQuality('tiny'); cover.end(); p.flush();
-  comeBack(p); cover.end(); p.flush();
-  for (let i = 0; i < 40; i++) { pass(p, 10); if (cover.busy) cover.end(); p.flush(); }
-  assert.ok(cover.starts <= 6, String(cover.starts));
-});
-
-test('Smart Song Mode: the picture comes back as soon as enough is loaded, without a pause or the next video', () => {
-  const { p, cover } = songPage();
-  leave(p);
-  p.player.setCurrentQuality('tiny'); cover.end(); p.flush();
-  cover.why = 'little loaded';
-  comeBack(p);
-  for (let i = 0; i < 30; i++) { p.advance(2000); p.runIntervals(); p.flush(); } // nothing else happens on the page
-  assert.deepEqual(p.qualityCalls.at(-1), TINY, 'the sound is not cut for it');
-  cover.why = '';
-  p.advance(2000); p.runIntervals(); p.flush();
-  assert.deepEqual(p.qualityCalls.at(-1), FULL);
-});
-
-test('Smart Song Mode: a copy that was not ready on the way back is tried again for as long as somebody looks', () => {
-  const { p, cover } = songPage();
-  leave(p);
-  p.player.setCurrentQuality('tiny'); cover.end(); p.flush();
-  cover.slow = true; // nothing is changed before the copy is heard
-  comeBack(p);
-  for (let i = 0; i < 3; i++) { cover.end('loading'); for (let j = 0; j < 4; j++) { p.advance(2000); p.runIntervals(); p.flush(); } }
-  assert.equal(cover.starts, 5);
-  cover.go(); p.flush();
-  assert.deepEqual(p.qualityCalls.at(-1), FULL);
-});
-
-test('Smart Song Mode: a video that started small gets its picture back also after two failed changes', () => {
-  const { p, cover } = songPage();
-  leave(p); cover.end('covering'); p.flush();
-  comeBack(p); cover.end('covering'); p.flush();
-  leave(p); nextVideo(p); p.player.setCurrentQuality('tiny'); p.flush();
-  assert.deepEqual(p.qualityCalls.at(-1), TINY);
-  comeBack(p); p.flush();
-  assert.deepEqual(p.qualityCalls.at(-1), FULL);
-});
-
-test('Smart Song Mode: the log of a change says nothing about the video', () => {
-  const { p, cover } = songPage(), lines = [], log = console.log;
-  console.log = x => lines.push(String(x));
-  try { leave(p); cover.end(); p.flush(); } finally { console.log = log; }
-  const line = lines.find(l => l.includes('song transition: '));
-  assert.deepEqual(Object.keys(JSON.parse(line.split('song transition: ')[1])).filter(k => !['from', 'to', 'outcome', 'cancelledBeforeChange', 'durationMs', 'audioKbpsBefore',
-    'fails', 'floor', 'decodedFrames', 'droppedFrames', 'resolution', 'audioKbps', 'audioHeldBytes', 'audioAllBytes'].includes(k)), []);
-});
-
-test('Smart Song Mode: a copy that was not ready is tried again only later', () => {
-  const { p, cover } = songPage();
-  cover.start = function (player, change, done) { this.busy = true; this.starts++; this.done = done; return ''; };
-  leave(p);
-  cover.end('loading'); p.flush();
-  p.window.__aay.applyQuality();
-  assert.equal(cover.starts, 1);
-  p.advance(31000);
-  p.window.__aay.applyQuality();
-  assert.equal(cover.starts, 2);
-});
-
-test('Smart Song Mode: if the small picture brings a poorer sound, the next size is taken, for good', () => {
-  const { p, cover } = songPage();
-  leave(p);
-  assert.equal(cover.starts, 1);
-  p.player.setCurrentQuality('tiny'); cover.rate = 61;
-  cover.end(); p.flush();
-  assert.equal(cover.starts, 2);
-  assert.deepEqual(p.qualityCalls.at(-1), ['small', 'small']);
-  assert.equal(p.qualityStorage.get('aay-song-tier'), '1');
-  for (const [before, now] of [[129, 126], [61, 60], [0, 61], [129, 0]]) {
-    const q = songPage();
-    q.cover.rate = before;
-    leave(q.p);
-    q.p.player.setCurrentQuality('tiny'); q.cover.rate = now;
-    q.cover.end(); q.p.flush();
-    assert.equal(q.cover.starts, 1, `${before} to ${now} is no loss`);
-  }
-});
-
-test('Smart Song Mode: while the copy is heard, the app is told that it plays and where', () => {
-  const { p, cover } = songPage();
-  leave(p);
-  cover.at = 77.5;
-  p.video.paused = true; p.video.readyState = 1;
-  p.window.__aay.cmd('play'); p.flush();
-  const s = p.stateReports.at(-1);
-  assert.deepEqual([s.playing, s.buffering, s.userPaused, s.pos], [true, false, false, 77.5]);
-});
-
-test('Smart Song Mode: a pause, a jump, another video or another app\'s sound ends the cover at once', () => {
-  for (const [act, reason, stay] of [
-    [p => p.window.__aay.cmd('pause'), 'pause', false],
-    [p => p.window.__aay.cmd('seek', 5), 'seek', false],
-    [p => p.window.__aay.cmd('next'), 'next', false],
-    [p => p.window.__aay.mediaHold(true), 'another app has the sound', false],
-    [p => { p.emitWindow('pointerup', { isTrusted: true, target: { closest: selector => selector.includes('.ytp-progress-bar') } }); p.emitWindow('seeking', { target: p.video }); }, 'the user jumps', true],
-  ]) {
-    const { p, cover } = songPage();
-    leave(p);
-    act(p);
-    assert.deepEqual(cover.stops[0], [reason, stay]);
-    assert.equal(cover.busy, false, reason);
-  }
-  const { p, cover } = songPage();
-  leave(p);
-  p.emitWindow('seeking', { target: p.video });
-  assert.equal(cover.stops.length, 0, 'the player\'s own jump to its old place');
-  p.location.search = '?v=anotherOne1'; p.location.href = 'https://m.youtube.com/watch?v=anotherOne1';
-  assert.equal(cover.same(), false);
-});
 
 /* A stream that runs dry: YouTube's player "plays", nothing arrives, and it does not ask again. [comes] says for
  * which request (a quality or a load, counted from 1) the network answers; 0: for none. */
 function dryPage(options = {}, comes = 0, wanted = 'tiny') {
-  const { p, cover } = songPage({ cfg: { preferredQuality: 'auto' }, cover: fakeCover('little loaded'), ...options });
+  const { p } = songPage({ cfg: { preferredQuality: 'auto' }, ...options });
   const loads = [], logs = [], answered = p.player.setPlaybackQualityRange;
   let now = 'hd2160', asked = 0, dry = false;
   p.video.currentTime = 35.9;
@@ -4090,7 +3767,7 @@ function dryPage(options = {}, comes = 0, wanted = 'tiny') {
     answer();
   };
   p.player.loadVideoById = (o) => { loads.push([o.videoId, o.startSeconds]); answer(); };
-  return { p, cover, loads, logs,
+  return { p, loads, logs,
     runDry() { dry = true; p.video.readyState = 2; p.emitWindow('waiting', { target: p.video }); },
     wait(seconds, each) { for (let i = 0; i < seconds; i++) { p.advance(1000); if (each) each(i); p.runIntervals(); p.flush(); } },
     get state() { return p.stateReports.at(-1); } };
@@ -4112,21 +3789,6 @@ test('Auto on the phone never asks for more than the screen shows, for no video 
   const own = playerPage({ quality: true, currentQuality: 'hd2160', cfg: { preferredQuality: 'hd2160' } });
   nextVideo(own);
   assert.deepEqual(own.qualityCalls.at(-1), ['hd2160', 'hd2160'], 'what the user picked stays');
-});
-
-test('a stream that ran dry in song mode: the small picture at once, straight or over the small window', () => {
-  for (const pip of [false, true]) {
-    const d = dryPage({}, 1), { p } = d;
-    if (pip) { p.window.__aay.pip(true); p.advance(2000); p.window.__aay.pip(false); }
-    leave(p);
-    assert.notDeepEqual(p.qualityCalls.at(-1), TINY, 'heard, and too little loaded to carry the sound over');
-    d.runDry(); d.wait(3);
-    assert.deepEqual(p.qualityCalls.at(-1), TINY);
-    assert.equal(d.loads.length, 0);
-    assert.deepEqual([d.state.playing, d.state.buffering, d.state.stuck], [true, false, false]);
-    d.wait(60);
-    assert.equal(d.loads.length, 0, 'it plays');
-  }
 });
 
 test('a stream that ran dry is loaded again at the same place until sound comes', () => {
@@ -4166,16 +3828,15 @@ test('a slow network: what still arrives is not thrown away', () => {
   assert.equal(d.loads.length, 1, 'not without end');
 });
 
-test('nothing is loaded again after Pause, for another app, offline, during a covered change or for the next video', () => {
+test('nothing is loaded again after Pause, for another app, offline or for the next video', () => {
   for (const [why, act] of [
     ['Pause', p => { p.window.__aay.cmd('pause'); }],
     ['another app', p => { p.window.__aay.mediaHold(true); }],
     ['offline', p => { p.window.__aay.network(false); }],
-    ['the copy is heard', (p, cover) => { cover.busy = true; }],
     ['the end', p => { p.video.ended = true; }],
   ]) {
     const d = dryPage(), { p } = d;
-    leave(p); d.runDry(); act(p, d.cover);
+    leave(p); d.runDry(); act(p);
     d.wait(120);
     assert.equal(d.loads.length, 0, why);
     if (why === 'offline') { p.window.__aay.network(true); d.wait(12); assert.deepEqual(d.loads, [ANEW], 'the connection is back'); }
@@ -4206,106 +3867,6 @@ test('a player that has given up gets the video again', () => {
   assert.deepEqual(d.loads, [HERE]);
 });
 
-test('nothing arrives right after a covered change: it is loaded again while the copy is heard', () => {
-  const d = dryPage({ cover: fakeCover() }), { p, cover } = d;
-  leave(p);
-  assert.equal(cover.busy, true);
-  cover.at = 40; d.runDry(); p.video.readyState = 0; p.video.currentTime = 0; p.video.src = 'blob:new';
-  p.emitWindow('loadstart', { target: p.video });
-  d.wait(10, () => { cover.at += 1; });
-  assert.equal(d.loads.length, 1);
-  assert.deepEqual(d.loads, [ANEW]);
-  assert.deepEqual([d.state.playing, d.state.stuck], [true, false], 'nothing has stopped');
-  cover.end('covering', 70); p.flush();
-  p.video.error = { code: 2 }; d.wait(30);
-  assert.equal(Math.round(d.loads.at(-1)[1]), 70, 'nothing is heard twice');
-});
-
-test('behind another app the page is hidden from the browser only while a copy of the sound is heard', () => {
-  const away = (options) => { const page = songPage(options); page.p.setRealHidden(false); leave(page.p); return page; };
-  const { p, cover } = away(), ready = () => p.window.__aay.unseenReady(true);
-  assert.equal(ready(), 'song mode comes first');
-  p.player.setCurrentQuality('tiny'); cover.end(); p.flush(); p.advance(9000);
-  assert.equal(ready(), 'covering');
-  cover.at = 30;
-  assert.equal(ready(), 'ok');
-  cover.end(); p.flush();
-  assert.match(ready(), /^a gap would be heard/, 'one try for each stream');
-  assert.match(p.window.__aay.unseenReady(), /^a gap would be heard/, 'screen off also preserves continuity');
-  for (const why of ['no copy', 'little loaded']) {
-    const no = away({ cover: fakeCover(why) }); no.p.advance(30000);
-    assert.match(no.p.window.__aay.unseenReady(true), /^a gap would be heard/, why);
-    assert.equal(no.cover.starts, 0);
-  }
-  const none = away({ cover: null }); none.p.advance(30000);
-  assert.match(none.p.window.__aay.unseenReady(true), /^a gap would be heard/);
-});
-
-test('one move back to the video asks for one quality, whatever the new stream has to offer', () => {
-  const all = ['hd720', 'large', 'medium', 'small', 'tiny', 'auto'], few = ['medium', 'small', 'tiny', 'auto']; // seen on a phone
-  for (const preferredQuality of ['large', 'hd720', 'auto']) for (const level of [0, 1]) for (const known of [true, false]) for (const back of ['straight', 'to the car\'s screen']) {
-    const { p, cover } = songPage({ cfg: { preferredQuality, metered: true } }), now = likeYouTube(p, 'large');
-    p.window.__aay.perfLevel(level); // 1 is usual while the phone shows its own picture next to the car's
-    let levels = known ? all : few;
-    p.player.getAvailableQualityLevels = () => levels;
-    if (known) p.window.__aay.applyQuality();
-    leave(p); cover.end(); p.flush();
-    assert.equal(now(), 'tiny');
-    levels = few;
-    p.qualityCalls.length = 0;
-    BACK[back](p);
-    levels = all;
-    p.emitWindow('emptied', { target: p.video }); p.emitWindow('loadstart', { target: p.video });
-    p.window.__aay.applyQuality(); p.emitWindow('playing', { target: p.video });
-    cover.end(); p.flush(); pass(p, 10);
-    const reloads = p.qualityCalls.filter(([from]) => from !== 'tiny');
-    assert.equal(reloads.length, 1, `${preferredQuality}, ${level}, ${known}, ${back}: ${JSON.stringify(p.qualityCalls)}`);
-    assert.equal(reloads[0][0], !known ? 'medium' : preferredQuality === 'auto' ? 'large' : preferredQuality);
-  }
-});
-
-/** Music mode in the car: no window shows the page, the sound goes on. */
-function carMusic(preferredQuality, images) {
-  const cover = fakeCover(), cares = [], starts = [], start = cover.start;
-  cover.standby = (player, wanted) => cares.push(wanted);
-  cover.start = function (...a) { const why = start.apply(this, a); if (!why) starts.push(a[6]); return why; };
-  const { p } = songPage({ cover, cfg: { preferredQuality }, Image: class {
-    set src(url) { images.push(url); this.naturalWidth = /hq720/.test(url) ? 1280 : 480; this.naturalHeight = 720; this.onload(); } } });
-  const now = likeYouTube(p);
-  p.window.innerWidth = 1280; p.window.innerHeight = 613;
-  p.window.__aay.car(true); pass(p, 4);
-  p.window.__aay.audioMode(true, false); p.window.__aay.car(false); p.window.__aay.setBg(true); pass(p, 4);
-  p.window.__aay.songMode(true); cover.end(); p.flush(); pass(p, 20);
-  assert.equal(now(), 'tiny');
-  p.qualityCalls.length = 0; starts.length = 0;
-  return { p, cover, cares, starts, now };
-}
-
-test('music mode in the car: a copy of the sound waits, and the picture is asked for as the Video icon is pressed', () => {
-  for (const preferredQuality of ['auto', 'hd720', 'hd1080']) {
-    const images = [], { p, cover, cares, starts, now } = carMusic(preferredQuality, images);
-    assert.ok(cares.length > 0 && cares.at(-1)(), 'a copy waits');
-    assert.equal(images.length, 1, 'one still picture for one video');
-    p.window.__aay.expectLook();
-    assert.deepEqual(p.qualityCalls, [preferredQuality === 'hd1080' ? ['hd1080', 'hd1080'] : ['hd720', 'hd720']], 'before the window is there');
-    assert.ok(starts[0].image && starts[0].since > 0);
-    assert.equal(cares.at(-1)(), false, 'none is needed any more');
-    p.advance(900);
-    p.window.__aay.audioMode(false, false); p.window.__aay.car(true); p.window.__aay.setBg(false); p.window.__aay.songMode(false);
-    cover.end(); p.flush(); pass(p, 12);
-    assert.equal(starts.length, 1, 'one change');
-    assert.equal(now(), preferredQuality === 'hd1080' ? 'hd1080' : 'hd720');
-  }
-});
-
-test('the car window that was called for never opens: small again', () => {
-  const { p, cover, now } = carMusic('hd720', []);
-  p.window.__aay.expectLook(); cover.end(); p.flush();
-  assert.equal(now(), 'hd720');
-  pass(p, 40); cover.busy && cover.end(); p.flush();
-  assert.equal(now(), 'tiny');
-});
-
 test('a video in the list of its formats counts, however few sizes the player names while it loads', () => {
   const { p } = songPage({ cfg: { preferredQuality: 'hd720' } });
   p.player.getAvailableQualityLevels = () => ['medium', 'small', 'tiny'];
@@ -4315,21 +3876,6 @@ test('a video in the list of its formats counts, however few sizes the player na
   p.window.__aay.cmd('pause'); p.window.__aay.setBg(true); p.window.__aay.setBg(false);
   p.window.__aay.config && p.window.__aay.config({ preferredQuality: 'large' });
   assert.deepEqual(p.qualityCalls.at(-1), ['large', 'large']);
-});
-
-test('back in the app the page is drawn before the change begins', () => {
-  const { p, cover } = songPage(), frames = [];
-  p.window.requestAnimationFrame = fn => frames.push(fn);
-  leave(p); p.player.setCurrentQuality('tiny'); cover.end(); p.flush();
-  p.advance(20000);
-  comeBack(p);
-  p.window.__aay.applyQuality();
-  assert.equal(cover.starts, 1);
-  frames.shift()(); frames.shift()();
-  p.flush();
-  assert.equal(cover.starts, 2);
-  assert.deepEqual(p.qualityCalls.at(-1), FULL);
-  assert.equal(frames.length, 0);
 });
 
 test('a page that opened paused plays at the first tap, also when YouTube does nothing with it', () => {
@@ -4376,33 +3922,6 @@ test('the page says whether its video is to be seen, for the still picture in th
 });
 
 
-test('Smart Song Mode: if the audio cover ends between readiness and the hide tap, never hide', () => {
-  const { p, cover } = songPage();
-  leave(p, true); p.player.setCurrentQuality('tiny'); cover.end(); p.flush(); p.advance(9000);
-  assert.equal(p.window.__aay.unseenReady(), 'covering');
-  cover.at = 30; assert.equal(p.window.__aay.unseenReady(), 'ok');
-  cover.end(); p.flush();
-  p.navigator.userActivation = { isActive: true };
-  assert.equal(p.window.__aay.unseenGo(), 'sound not covered');
-});
-
-test('Smart Song Mode: return shows a quality guard before the audio copy is ready', () => {
-  const cover = fakeCover();
-  const looks = [];
-  cover.showSharpLook = (player, look, same) => { looks.push({player, look, same}); };
-  cover.endSharpLook = () => {};
-  const { p } = songPage({ cover });
-  leave(p); p.player.setCurrentQuality('tiny'); p.video.videoHeight = 144; p.video.videoWidth = 256; cover.end(); p.flush();
-  cover.why = 'little loaded';
-  comeBack(p);
-  assert.ok(looks.length > 0, 'display protection must not wait for buffered audio');
-  assert.equal(looks.at(-1).look.minHeight, 720);
-  assert.equal(looks.at(-1).look.ready(), false);
-  assert.deepEqual(p.qualityCalls.at(-1), TINY, 'keep playing sound without forcing an uncovered reload');
-  leave(p);
-  assert.equal(looks.at(-1).same(), false, 'hide again cancels the visual guard');
-});
-
 test('PiP surface pause recovers in the fast window without changing position', () => {
   for (const entry of ['leaving', 'pip']) {
     const p = playerPage({ quality: true });
@@ -4428,121 +3947,6 @@ test('PiP fast recovery never overrides explicit pause or competing audio', () =
     assert.equal(p.video.paused, true, stop);
   }
 });
-
-test('Smart Song restoration continues beyond an intermediate 360p tier and checks actual decoded dimensions', () => {
-  const cover = fakeCover(), looks = [];
-  cover.showSharpLook = (player, look) => looks.push(look);
-  cover.endSharpLook = () => {};
-  const { p } = songPage({ cover, cfg: { preferredQuality: 'hd720' } });
-  leave(p); p.player.setCurrentQuality('tiny'); p.video.videoHeight = 144; p.video.videoWidth = 256;
-  cover.end(); p.flush(); comeBack(p);
-  p.player.setCurrentQuality('medium'); p.video.videoHeight = 360; p.video.videoWidth = 640;
-  cover.end(); p.flush(); p.window.__aay.applyQuality();
-  assert.ok(looks.length > 0);
-  assert.equal(looks.at(-1).ready(), false);
-  p.player.setCurrentQuality('hd720');
-  p.window.__aay.applyQuality();
-  assert.equal(looks.at(-1).minHeight, 720);
-  p.video.videoHeight = 720; p.video.videoWidth = 1280;
-  assert.equal(looks.at(-1).ready(), true);
-});
-
-
-test('Smart Song: return aborts an uncommitted downgrade and ignores its late callback', () => {
-  const cover = fakeCover();
-  cover.slow = true; cover.loading = true;
-  const { p } = songPage({ cover });
-  leave(p);
-  assert.equal(cover.starts, 1);
-  const late = cover.go;
-  const calls = p.qualityCalls.length;
-  comeBack(p);
-  assert.equal(cover.busy, false);
-  assert.equal(cover.stops.length, 1);
-  late();
-  assert.equal(p.qualityCalls.length, calls, 'no reload from the obsolete callback');
-  // Even if the page has since become hidden again, the old callback cannot commit.
-  leave(p);
-  assert.equal(cover.starts, 2);
-  late();
-  assert.equal(p.qualityCalls.length, calls);
-  cover.go();
-  assert.deepEqual(p.qualityCalls.at(-1), TINY);
-});
-
-test('Smart Song: the sharp guard records the real visible edge after a long absence and rapid repeats', () => {
-  const cover = fakeCover(), looks = [];
-  cover.showSharpLook = (player, look) => looks.push(look);
-  cover.endSharpLook = () => {};
-  const { p } = songPage({ cover });
-  leave(p); p.player.setCurrentQuality('tiny');
-  p.video.videoHeight = 144; p.video.videoWidth = 256;
-  cover.end(); p.flush();
-  p.advance(60_000);
-  cover.why = 'little loaded';
-  comeBack(p);
-  const first = looks.at(-1);
-  assert.ok(first && first.since > 0);
-  p.advance(31_000); // retries during one absence must keep the original return time
-  p.window.__aay.applyQuality();
-  assert.equal(looks.at(-1).since, first.since);
-  leave(p, false, 1000);
-  assert.equal(first.same(), false);
-  p.advance(1000);
-  comeBack(p);
-  assert.equal(looks.at(-1).since, first.since + 33_000);
-  assert.notEqual(looks.at(-1).key, first.key);
-  assert.equal(first.same(), false, 'an old return cannot reveal the newest one');
-});
-
-
-test('Smart Song: unrelated PiP or settings taps cannot cancel the audio cover on an internal quality seek', () => {
-  const { p, cover } = songPage();
-  leave(p);
-  const unrelated = { closest: () => null };
-  p.emitWindow('pointerup', {isTrusted: true, target: unrelated, clientX: 15, clientY: 15});
-  p.emitWindow('loadstart', {target: p.video});
-  p.emitWindow('seeking', {target: p.video});
-  assert.equal(cover.busy, true, 'the audio cover continues through the reload');
-  assert.equal(cover.stops.length, 0);
-  p.emitWindow('pointerdown', {isTrusted: true, target: { closest: s => s.includes('.ytp-progress-bar') }});
-  p.emitWindow('seeking', {target: p.video});
-  assert.deepEqual(cover.stops.at(-1), ['the user jumps', true], 'real scrubbing still wins');
-});
-
-test('Smart Song: a trusted double tap of the same side of the video cancels the cover only on a seek', () => {
-  const {p,cover} = songPage();
-  leave(p);
-  const target = {closest: s => s.startsWith('video,') ? target : null};
-  const tap = () => p.emitWindow('pointerup', {isTrusted: true, target, clientX: 20, clientY: 70});
-  tap(); p.emitWindow('seeking', {target: p.video});
-  assert.equal(cover.busy, true, 'one ordinary video tap is not a seek');
-  p.advance(200); tap(); p.emitWindow('seeking', {target: p.video});
-  assert.deepEqual(cover.stops.at(-1), ['the user jumps', true]);
-});
-
-test('Smart Song: phone standby audio is bounded, screen-off does not prewarm, and real return can use the spare', () => {
-  const cover = fakeCover(), cares = [];
-  cover.standby = (_player, wanted) => cares.push(wanted);
-  const {p} = songPage({cover});
-  leave(p); p.player.setCurrentQuality('tiny'); cover.end(); p.flush();
-  p.window.__aay.applyQuality();
-  assert.ok(cares.length && cares.at(-1)(), 'background phone can briefly prepare its own silent audio copy');
-  const wanted = cares.at(-1);
-  p.advance(16000);
-  assert.equal(wanted(), false, 'does not keep a second decoder warm for a long session');
-  p.window.__aay.setBg(true, true);
-  assert.equal(wanted(), false, 'screen off never keeps a spare');
-  p.window.__aay.setBg(true, false);
-  p.window.__aay.applyQuality();
-  assert.equal(cares.at(-1)(), true, 'waking the screen prewarms again');
-  cover.why = 'little loaded';
-  comeBack(p);
-  assert.equal(cares.at(-1)(), true, 'spare remains available while the visible restoration is still pending');
-  p.window.__aay.cmd('pause');
-  assert.equal(cares.at(-1)(), false, 'explicit pause ends standby');
-});
-
 
 test('search suggestions and history links use the readable page colour, white in dark theme, without affecting all links', () => {
   for (const browse of [false,true]) {
@@ -4662,25 +4066,6 @@ test('explicit Pause wins over a deferred recovery even when audio later becomes
   assert.equal(p.video.paused,true);
 });
 
-test('Smart Song stale HD label keeps the same return guard until confirmed fresh frames', () => {
-  const cover=fakeCover(),looks=[];
-  cover.showSharpLook=(player,look)=>looks.push(look);
-  cover.endSharpLook=()=>{};
-  const {p}=songPage({cover,cfg:{preferredQuality:'hd720'}});
-  leave(p);p.player.setCurrentQuality('tiny');p.video.videoHeight=144;p.video.videoWidth=256;
-  cover.end();p.flush();comeBack(p);
-  const first=looks.at(-1);
-  assert.ok(first);
-  p.player.setCurrentQuality('hd720');p.video.videoHeight=720;p.video.videoWidth=1280;
-  p.window.__aay.applyQuality();
-  assert.equal(looks.at(-1).key,first.key,'do not clear the owed transition from label/dimensions alone');
-  looks.at(-1).onReady();
-  const count=looks.length;
-  p.window.__aay.applyQuality();
-  assert.equal(looks.length,count,'fresh frame confirmation completes the return without recreating the mask');
-});
-
-// Bounded phone-only compatibility negotiation, never a new media path.
 const AAC_AUDIO = 'audio/mp4; codecs="mp4a.40.2"';
 const OPUS_AUDIO = 'audio/webm; codecs="opus"';
 test('audio Auto and unrecognized preferences are the exact original capability answers', () => {
@@ -4824,26 +4209,65 @@ test('playback hold never intercepts pauses on auxiliary or replaced elements', 
 });
 
 
-test('Smart Song: audio reference survives a low-bitrate tier and protects against repeated quality loss', () => {
-  const {p, cover} = songPage();
-  leave(p);
-  p.player.setCurrentQuality('tiny'); cover.rate = 61;
-  cover.end(); p.flush();
-  assert.deepEqual(p.qualityCalls.at(-1), ['small','small']);
-  p.player.setCurrentQuality('small'); cover.rate = 62;
-  cover.end(); p.flush();
-  assert.deepEqual(p.qualityCalls.at(-1), ['medium','medium']);
+
+test('background quality uses only the primary stream and immediately restores selected HD', () => {
+  const {p} = songPage({cfg:{preferredQuality:'hd1080'}});
+  const a = p.window.__aay;
+  let copyStarts = 0;
+  p.window.__aayCover = {start(){copyStarts++; throw Error('must not start');}, standby(){copyStarts++;}};
+  const position = p.video.currentTime;
+  const before = p.qualityCalls.length;
+  a.setBg(true, true);
+  assert.deepEqual(p.qualityCalls.at(-1), TINY);
+  a.audioMode(false,true);
+  a.applyQuality();
+  assert.equal(p.qualityCalls.length,before+1);
+  p.player.setCurrentQuality('tiny');
+  a.setBg(false);
+  assert.deepEqual(p.qualityCalls.at(-1), ['hd1080','hd1080']);
+  a.audioMode(false,false);
+  a.applyQuality();
+  assert.equal(p.qualityCalls.length,before+2);
+  assert.equal(p.video.currentTime,position);
+  assert.equal(p.video.paused,false);
+  assert.equal(copyStarts,0);
+  assert.equal(JSON.parse(p.qualityStorage.get('yt-player-quality')).data,'hd1080');
 });
 
-test('Smart Song: production cache is audio only and screen off releases standby immediately', () => {
-  const cover = fakeCover();
-  let audioOnly = 0, stops = 0;
-  cover.useAudioOnlyCache = () => audioOnly++;
-  cover.stopStandby = () => stops++;
-  const {p} = songPage({cover});
-  assert.equal(audioOnly, 1);
-  leave(p); p.player.setCurrentQuality('tiny'); cover.end(); p.flush();
-  const before = stops;
-  p.window.__aay.setBg(true, true);
-  assert.ok(stops > before);
+test('background quality never caps visible PiP or car video at 144p', () => {
+  for (const view of ['pip','car']) {
+    const {p} = songPage();
+    leave(p);
+    assert.deepEqual(p.qualityCalls.at(-1),TINY);
+    p.player.setCurrentQuality('tiny');
+    p.window.__aay[view](true);
+    assert.deepEqual(p.qualityCalls.at(-1),FULL);
+  }
+});
+
+test('background quality restores Auto to an HD tier, does not alter saved preference', () => {
+  const {p} = songPage({cfg:{preferredQuality:'auto'}});
+  leave(p);
+  p.player.setCurrentQuality('tiny');
+  comeBack(p);
+  assert.deepEqual(p.qualityCalls.at(-1),FULL);
+  assert.equal(p.window.__aay.__cfg().preferredQuality,'auto');
+});
+
+test('background quality is optional and does not force a user pause to resume', () => {
+  const disabled = songPage({cfg:{smartSongMode:false}}).p;
+  leave(disabled);
+  assert.notDeepEqual(disabled.qualityCalls.at(-1),TINY);
+  const {p} = songPage();
+  p.window.__aay.cmd('pause');
+  leave(p); comeBack(p);
+  assert.equal(p.video.paused,true);
+});
+
+test('new unseen document starts small, visible return requests normal quality', () => {
+  const p = playerPage({quality:true,songMode:true,currentQuality:'tiny',cfg:{smartSongMode:true}});
+  p.flush();
+  assert.deepEqual(p.qualityCalls.at(-1),TINY);
+  p.window.__aay.setBg(false);
+  assert.deepEqual(p.qualityCalls.at(-1),FULL);
 });

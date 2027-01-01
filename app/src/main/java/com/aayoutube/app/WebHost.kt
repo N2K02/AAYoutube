@@ -577,7 +577,7 @@ object WebHost {
         val source = jsSource ?: run {
             fun asset(name: String) = app.assets.open(name).bufferedReader().use { it.readText() }
             // Experimental builds also log what YouTube's page does while nobody sees it.
-            asset("cover.js") + (if (BuildConfig.DEBUG) asset("page-meter.js") else "") + asset("aay.js")
+            (if (BuildConfig.DEBUG) asset("page-meter.js") else "") + asset("aay.js")
         }.also { jsSource = it }
         registerThermalWatch()
         val cfg = Features.current.toJson().put("decodeCaps", DecoderCapabilities.json())
@@ -591,10 +591,13 @@ object WebHost {
             ";window.__AAY_CAR=" + (carDisplay || carShown) +
             ";window.__AAY_AUDIO_ONLY=" + carAudioRetained.value +
             ";window.__AAY_QUIET_UNTIL=" + handover.until +
-            ";window.__AAY_SONG_MODE=" + smartSong.active + ";\n" + source
+            ";window.__AAY_SONG_MODE=" + backgroundQualityActive() + ";\n" + source
     }
 
-    private fun scriptPlace() = Triple(carDisplay || carShown, carAudioRetained.value, smartSong.active)
+    private fun backgroundQualityActive(): Boolean = Features.current.smartSongMode && Features.current.backgroundPlay &&
+        (backgroundWebAudio() || (carAudioRetained.value && !carDisplay && !carShown && !inPip.value))
+
+    private fun scriptPlace() = Triple(carDisplay || carShown, carAudioRetained.value, backgroundQualityActive())
 
     private fun installScript(w: WebView) {
         runCatching { scriptHandler?.remove() }
@@ -1374,13 +1377,6 @@ object WebHost {
         // The next page has to know from its start whether it is in the car, and whether anybody sees it.
         web?.takeIf { scriptPlace != scriptPlace() }?.let(::installScript)
         js("window.__aay&&window.__aay.audioMode&&window.__aay.audioMode(${carAudioRetained.value},${!pipEntering && backgroundWebAudio()})")
-        smartSong.onSignalsChanged(
-            screenOn = PerformanceMonitor.screenOn(),
-            appVisible = shown,
-            inPip = pipEntering || inPip.value,
-            inCar = carDisplay || carShown,
-            carMusic = carAudioRetained.value,
-        )
     }
 
     fun refreshBackgroundQuality() {
@@ -1399,18 +1395,7 @@ object WebHost {
     }
 
     private val unseenVideo = UnseenVideo(main, { web as? BackgroundWebView }, { PerformanceMonitor.screenOn() }) {
-        UnseenVideoPolicy.mayHide(shown, inPip.value, carDisplay || carProjectionActive(), Features.current.backgroundPlay)
-    }
-
-    /** Smart Song Mode: the smallest picture while nobody looks. The page changes it without a gap (cover.js). */
-    internal val smartSong: SmartSongController = SmartSongController(
-        later = { run, ms -> main.postDelayed(run, ms) }, cancel = { main.removeCallbacks(it) },
-        now = SystemClock::elapsedRealtime, features = { Features.current },
-        hot = { PerformanceMonitor.level.value.ordinal >= 1 },
-    ) { entering ->
-        // The next page has to start like this one goes on.
-        web?.takeIf { scriptPlace != scriptPlace() }?.let(::installScript)
-        js("window.__aay&&window.__aay.songMode&&window.__aay.songMode($entering)")
+        !Features.current.smartSongMode && UnseenVideoPolicy.mayHide(shown, inPip.value, carDisplay || carProjectionActive(), Features.current.backgroundPlay)
     }
 
     fun openUrl(url: String) {
@@ -1909,7 +1894,6 @@ object WebHost {
         }
         // No renderer, no playback session: the performance engine stops with it (any release).
         // A crashed page is replaced at once and nobody looks any more than before: the new one starts small, too.
-        if (!preserveCarOwners) smartSong.destroy()
         PerformanceMonitor.reset()
         NetworkMonitor.stop()
         main.removeCallbacks(networkResume)
@@ -2724,9 +2708,6 @@ object WebHost {
             AppLog.add("PLAY", "id=${s.id} \"${s.title}\" playing=${s.playing} buffering=${s.buffering} stuck=${s.stuck} ad=${s.ad} ended=${s.ended} live=${s.live} pos=${s.posMs / 1000}s/${s.durMs / 1000}s rate=${s.rate} next=${s.canNext} prev=${s.canPrev}")
         }
         if (s.id.isNotBlank() && s.posMs > 0L && !s.ad) { lastGoodId = s.id; lastGoodPosMs = s.posMs }
-        if (s.id != previous.id || s.title != previous.title) {
-            smartSong.onContentChanged(s.title, s.artist, s.durMs)
-        }
         snapshot.value = s
         updateBackgroundPlaybackProbe()
         // The video may have been paused or loading when it could have been hidden: try again as it plays.
