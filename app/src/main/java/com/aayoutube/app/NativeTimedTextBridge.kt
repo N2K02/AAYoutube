@@ -10,5 +10,6 @@ internal object NativeTimedTextBridge {
     @JvmStatic external fun playerState(input: String): LongArray?
     @JvmStatic external fun mediaVersionValid(input: String): Boolean
     @JvmStatic external fun mediaPolicy(op: Int, flags: Int, a: Long, b: Long): Long
+    @JvmStatic external fun queueUnique(input: IntArray): IntArray?
     @JvmStatic external fun mediaClock(op: Int, a: Long, b: Long, c: Long, d: Long, rate: Float): Long
 }

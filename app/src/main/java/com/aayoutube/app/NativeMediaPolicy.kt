@@ -21,6 +21,10 @@ internal object NativeMediaPolicy {
                 6 -> value.takeIf { it in 0L..4L }
                 7 -> value.takeIf { it in 1L..(1L shl 30) && (it and (it - 1)) == 0L }
                 8 -> value.takeIf { it in 0L..1L }
+                9 -> value.takeIf { it == -1L || it in 0 until b }
+                10 -> value.takeIf { it in -1L..2L }
+                11 -> value.takeIf { it in listOf(5L, 10L, 15L, 30L) }
+                12 -> value.takeIf { it in 0L..6L }
                 else -> null
             }
         } catch (_: LinkageError) { null }
@@ -59,10 +63,30 @@ internal object NativeMediaPolicy {
         catch (_: SecurityException) { null }
     }
 
+    fun uniqueQueue(reported: List<QItem>): List<QItem>? {
+        if (reported.size > 4096 || !NativeTimedText.available()) return null
+        // Equality and whitespace semantics stay JVM-exact, including Unicode.
+        val keys = HashMap<String, Int>()
+        val ids = IntArray(reported.size) { index ->
+            val id = reported[index].id
+            if (id.isBlank()) 0 else keys.getOrPut(id) { keys.size + 1 }
+        }
+        return try {
+            val indices = NativeTimedTextBridge.queueUnique(ids) ?: return null
+            if (indices.size > 40 || indices.any { it !in reported.indices } ||
+                indices.asList().zipWithNext().any { (a,b) -> a >= b }) return null
+            indices.map { reported[it] }
+        } catch (_: LinkageError) { null }
+        catch (_: SecurityException) { null }
+    }
+
     fun verified(): Boolean =
         call(0, 0, 6) == 32000L && call(2, 9) == 1L &&
             call(3, 1, 0, 95000) == 95000L && call(4, 17) == 1L &&
             call(5, 3) == 2L && call(6, 3) == 4L && call(7, 0, 512, 128) == 4L &&
             call(8, 0, 20, 20) == 1L && clock(0, 60000, 200000, 14000, 5000, 1f) == 69000L &&
-            clock(1, 2501, 1000, 1000, 1000, 1f) == 1L
+            clock(1, 2501, 1000, 1000, 1000, 1f) == 1L &&
+            call(9, 1, 0, 2) == 1L && call(10, 1, 1, 1) == 2L && call(11, 0, 7) == 10L &&
+            call(12, 0, 1f.toRawBits().toLong()) == 2L &&
+            uniqueQueue(listOf(QItem("a", "A", ""), QItem("a", "B", "")))?.singleOrNull()?.title == "A"
 }

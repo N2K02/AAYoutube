@@ -25,6 +25,37 @@ pub extern "C" fn aay_media_policy(op: i32, flags: i32, a: i64, b: i64) -> i64 {
             }
         },
         8 => i64::from(!f(0) && a >= b),
+        // Queue lookup has already resolved string identity on the JVM.
+        // a = first matching index (-1 if absent), b = queue length.
+        9 => {
+            let candidate = if a >= 0 {
+                if f(0) { a.wrapping_add(1) } else { a - 1 }
+            } else if f(0) && !f(1) && f(2) { 0 } else { -1 };
+            if candidate >= 0 && candidate < b { candidate } else { -1 }
+        },
+        // Account reset phases: 0 idle, 1 cookies, 2 home.
+        // -1 means reject the event without any mutation.
+        10 => match (a, b) {
+            (0, 0) => 1,
+            (1, 1) if f(0) => 2,
+            (2, 2) => 0,
+            (0 | 2, 3) => 0,
+            _ => -1,
+        },
+        11 => if matches!(a, 5 | 10 | 15 | 30) { a } else { 10 },
+        12 => {
+            let v = f32::from_bits(a as u32);
+            let speeds = [0.5f32, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
+            if !v.is_finite() { 2 } else {
+                let mut best = 0;
+                let mut distance = (speeds[0] - v).abs();
+                for (i, &speed) in speeds.iter().enumerate().skip(1) {
+                    let next = (speed - v).abs();
+                    if next < distance { best = i; distance = next; }
+                }
+                best as i64
+            }
+        },
         _ => -1,
     }
 }
@@ -110,5 +141,57 @@ mod clock_cache_tests {
         assert_eq!(aay_media_policy(8,0,20,20),1);
         assert_eq!(aay_media_policy(8,1,80,20),0);
         assert_eq!(aay_media_policy(8,0,19,20),0);
+    }
+}
+
+/// Return stable first-occurrence indexes, ignoring zero (blank ID).
+/// The adapter owns bounded scratch; no allocation or string encoding in Rust.
+/// # Safety
+/// The input and output must be valid, aligned and nonoverlapping for their lengths.
+#[no_mangle]
+pub unsafe extern "C" fn aay_queue_unique(input:*const i32,len:usize,output:*mut i32,cap:usize)->i32 {
+    if len > 4096 || cap < 40 || input.is_null() || output.is_null() { return -1; }
+    let ids = unsafe { core::slice::from_raw_parts(input,len) };
+    let out = unsafe { core::slice::from_raw_parts_mut(output,40) };
+    let mut seen = [0i32;40];
+    let mut n = 0;
+    for (i,&id) in ids.iter().enumerate() {
+        if id <= 0 || seen[..n].contains(&id) { continue; }
+        seen[n] = id;
+        out[n] = i as i32;
+        n += 1;
+        if n == 40 { break; }
+    }
+    n as i32
+}
+#[cfg(test)]
+mod app_state_tests {
+    use super::*;
+    #[test]
+    fn queue_boundaries_and_transport_fallback() {
+        assert_eq!(aay_media_policy(9,1,0,3),1);
+        assert_eq!(aay_media_policy(9,1,2,3),-1);
+        assert_eq!(aay_media_policy(9,5,-1,3),0);
+        assert_eq!(aay_media_policy(9,7,-1,3),-1);
+        assert_eq!(aay_media_policy(9,0,0,3),-1);
+        assert_eq!(aay_media_policy(9,0,2,3),1);
+        let ids = [0,5,5,6,0,1]; let mut out=[-1;40];
+        assert_eq!(unsafe { aay_queue_unique(ids.as_ptr(),ids.len(),out.as_mut_ptr(),40) },3);
+        assert_eq!(&out[..3], &[1,3,5]);
+        let many: [i32;100] = core::array::from_fn(|i| i as i32 + 1);
+        assert_eq!(unsafe { aay_queue_unique(many.as_ptr(),many.len(),out.as_mut_ptr(),40) },40);
+        assert_eq!(out[39],39);
+    }
+    #[test]
+    fn session_and_preferences() {
+        assert_eq!(aay_media_policy(10,0,0,0),1);
+        assert_eq!(aay_media_policy(10,0,1,1),-1);
+        assert_eq!(aay_media_policy(10,1,1,1),2);
+        assert_eq!(aay_media_policy(10,0,1,3),-1);
+        assert_eq!(aay_media_policy(10,0,2,2),0);
+        assert_eq!(aay_media_policy(11,0,7,0),10);
+        assert_eq!(aay_media_policy(11,0,30,0),30);
+        assert_eq!(aay_media_policy(12,0,1.125f32.to_bits() as i64,0),2);
+        assert_eq!(aay_media_policy(12,0,f32::NAN.to_bits() as i64,0),2);
     }
 }

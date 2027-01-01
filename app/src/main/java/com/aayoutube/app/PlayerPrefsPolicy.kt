@@ -10,9 +10,15 @@ internal object PlayerPrefsPolicy {
     const val YOUTUBE_SEEK_SECONDS = 10
 
     fun normalizeSpeed(value: Float): Float =
+        NativeMediaPolicy.call(12, 0, value.toRawBits().toLong())?.toInt()?.let { speeds.getOrNull(it) }
+            ?: normalizeSpeedKotlin(value)
+
+    internal fun normalizeSpeedKotlin(value: Float): Float =
         if (!value.isFinite()) 1f else speeds.minByOrNull { kotlin.math.abs(it - value) } ?: 1f
 
-    fun normalizeSeek(value: Int): Int = if (value in seekSeconds) value else YOUTUBE_SEEK_SECONDS
+    fun normalizeSeek(value: Int): Int =
+        NativeMediaPolicy.call(11, 0, value.toLong())?.toInt()
+            ?: if (value in seekSeconds) value else YOUTUBE_SEEK_SECONDS
 
     fun normalizeCaptions(value: String?): String = value?.takeIf { it in captions } ?: "default"
 

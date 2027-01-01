@@ -114,3 +114,23 @@ JNIEXPORT jlong JNICALL Java_com_aayoutube_app_NativeTimedTextBridge_mediaClock(
     (void)env; (void)type;
     return aay_media_clock(op,a,b,c,d,rate);
 }
+
+extern int32_t aay_queue_unique(const int32_t*,size_t,int32_t*,size_t);
+JNIEXPORT jintArray JNICALL Java_com_aayoutube_app_NativeTimedTextBridge_queueUnique(
+        JNIEnv *env,jclass type,jintArray input) {
+    (void)type;
+    if (!input) return NULL;
+    jsize n=(*env)->GetArrayLength(env,input);
+    if(n<0||n>4096)return NULL;
+    jintArray out;
+    if(n==0)return (*env)->NewIntArray(env,0);
+    jint *ids=(*env)->GetIntArrayElements(env,input,NULL);
+    if(!ids)return NULL;
+    int32_t indices[40];
+    int32_t used=aay_queue_unique((const int32_t*)ids,(size_t)n,indices,40);
+    (*env)->ReleaseIntArrayElements(env,input,ids,JNI_ABORT);
+    if(used<0||used>40)return NULL;
+    out=(*env)->NewIntArray(env,used);
+    if(out&&used)(*env)->SetIntArrayRegion(env,out,0,used,(const jint*)indices);
+    return out;
+}
