@@ -283,7 +283,7 @@
   // Decoder policy is independent of the fallback quality preference.
   function decoderWanted() {
     return !BROWSE && CFG.suspendBackgroundVideo !== false && CFG.backgroundPlay !== false &&
-      !!A.isBg && !A.inPip && !A.isCar && !A.isMini;
+      !!A.isBg && !A.inPip && !A.isCar && !A.isMini && (!song || Date.now() >= song.lookUntil);
   }
   var startsSmall = songModeOn() && !!window.__AAY_SONG_MODE && !window.__AAY_CAR;
   /* A video that starts while nobody can see it loads in the size that it is seen in later: on the way back another
@@ -666,15 +666,14 @@
   // try its existing visibility-based decoder suspension on the same media element.
   // This is a bounded attempt; Chromium may still decode, so measure rather than assume.
   A.unseenReady = function (someoneHears) {
+    if (!decoderWanted()) return 'seen';
     var v = getVideo();
     var no = !A.isBg || !unseen ? 'seen' : !v ? 'no video' : v.ended ? 'ended' :
       v.paused ? 'paused' : v.readyState < 3 ? 'loading' : isAd() ? 'ad' : streamJustStarted(v) ? 'just started' :
       useless && useless === qualityVideoId() ? 'decoded anyway' : '';
     if (no) return no;
-    if (!decoderWanted()) return 'seen';
     if (PAUSED || bgWatch.explicitPause || bgWatch.held || v.seeking || v.error || v.muted || v.volume === 0) return 'not healthy';
     if (!isFinite(v.duration)) return 'live';
-    if (Date.now() < song.lookUntil) return 'return expected';
     applyPreferredQuality();
     if (decodeSession || decodeCheck) return 'independent track pending or active';
     unseenTapUntil = Date.now() + 1000;
