@@ -5,7 +5,6 @@ mod song;
 mod player_state;
 mod media_diagnostics;
 mod media_policy;
-mod app_engine;
 pub const MAX_UNITS: usize = 512_000;
 const FORMAT: i32 = 1;
 const ASCII_SPACE: u16 = 32;

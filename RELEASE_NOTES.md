@@ -1,7 +1,7 @@
 ## Experimental
-- Fixed: Leaving the app or coming back loads no other stream, so the sound goes on without a cut.
-- Fixed: No 144p picture when you come back. Videos that start in the background load in up to 720p.
-- Changed: On mobile data those videos load in 480p, and what already plays is never made smaller.
+- Improved: Frequent playback-intent and focus reads now use lightweight Android state, without direct-buffer JNI copies.
+- Improved: Typed session-reset and terminal-command state keeps stale callback rejection and recovery limits.
+- Changed: Removed the unused native application-state ABI while retaining the Rust media and timed-text processing engines.
 
 ## Stable
 - Improved: Smart Song Mode and sharp video restoration when returning from background playback.

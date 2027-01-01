@@ -1,15 +1,34 @@
 package com.aayoutube.app
 
-/** Rust owns the phase and request serial. Synchronized adapter reads let
- * background bridge callbacks observe completed transitions atomically. */
+/** Typed session-reset state. Reads do not cross JNI; transitions serialize
+ * stale callbacks and cancellation exactly as before. */
 internal class SessionResetGate {
-    private val state = NativeAppState()
-    val clearing get() = state.get(0) != 0L
-    val cookiePending get() = state.get(0) == 1L
-    val homePending get() = state.get(0) == 2L
+    private enum class Phase { IDLE, COOKIES, HOME }
+    @Volatile private var phase=Phase.IDLE
+    private var serial=0L
+    val clearing get()=phase!=Phase.IDLE
+    val cookiePending get()=phase==Phase.COOKIES
+    val homePending get()=phase==Phase.HOME
 
-    fun begin(): Long? = state.dispatch(20).takeIf { it != 0L }
-    fun cookiesFinished(request: Long): Boolean = state.dispatch(21, request) == 1L
-    fun finish(): Boolean = state.dispatch(22) == 1L
-    fun cancelIfSafe(): Boolean = state.dispatch(23) == 1L
+    @Synchronized fun begin():Long? {
+        if(phase!=Phase.IDLE||serial==Long.MAX_VALUE)return null
+        phase=Phase.COOKIES
+        return ++serial
+    }
+    @Synchronized fun cookiesFinished(request:Long):Boolean {
+        if(phase!=Phase.COOKIES||request!=serial)return false
+        phase=Phase.HOME
+        return true
+    }
+    @Synchronized fun finish():Boolean {
+        if(phase!=Phase.HOME)return false
+        phase=Phase.IDLE
+        return true
+    }
+    @Synchronized fun cancelIfSafe():Boolean {
+        if(phase==Phase.COOKIES)return false
+        if(serial<Long.MAX_VALUE)serial++
+        phase=Phase.IDLE
+        return true
+    }
 }

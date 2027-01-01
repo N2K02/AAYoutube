@@ -36,14 +36,37 @@ internal class PlaybackRecovery {
 // loss. Retain the last explicit terminal command until the WebView actually
 // confirms it was paused. A later Play/selection supersedes that command.
 internal class TerminalTransportIntent {
-    private val state = NativeAppState()
-    val pendingCommand: Int? get() = state.get(0).toInt().takeIf { it != 0 }
-    val pendingId: Long? get() = state.get(1).takeIf { it != 0L }
+    private data class Pending(val command:Int,val id:Long)
+    @Volatile private var pending:Pending? = null
+    private var serial=0L
+    val pendingCommand: Int? get() = pending?.command
+    val pendingId: Long? get() = pending?.id
 
     /** Each NEW terminal command gets its own ID. Reconnect replays keep it. */
-    fun onCommand(command: Int): Long? = state.dispatch(10, command.toLong()).takeIf { it != 0L }
-
+    @Synchronized fun onCommand(command: Int): Long? {
+        when(command){
+            Msg.PAUSE,Msg.STOP -> {
+                if(serial==Long.MAX_VALUE)return null
+                pending=Pending(command,++serial)
+            }
+            Msg.OPEN,Msg.SEARCH,Msg.PLAY,Msg.NEXT,Msg.PREV,Msg.QUIT -> pending=null
+        }
+        return pending?.id
+    }
     /** An old Pause ACK must not acknowledge a newer Pause in the same epoch. */
-    fun acknowledge(command: Int, id: Long) { state.dispatch(11, command.toLong(), id) }
-    fun clear() { state.dispatch(12) }
+    @Synchronized fun acknowledge(command: Int, id: Long) {
+        if(pending==Pending(command,id))pending=null
+    }
+    @Synchronized fun clear() { pending=null }
+}
+
+/** Retry scheduling is a small platform state machine, not a native buffer. */
+internal class PlaybackResumeBudget {
+    private var tries=0L
+    private var window=0L
+    @Synchronized fun attempt(now:Long):Long {
+        if(now-window>60_000L){window=now;tries=0}
+        return if(tries>=2)0L else ++tries
+    }
+    @Synchronized fun reset(){tries=0;window=0}
 }

@@ -29,7 +29,6 @@ class NativeAppStateParityTest {
             assertEquals(if (value in PlayerPrefsPolicy.seekSeconds) value else 10,PlayerPrefsPolicy.normalizeSeek(value))
     }
     @Test fun resetTransitionsRejectStaleCallbacksAndUnsafeCancellation() {
-        if (System.getProperty("aay.requireNativeTimedText") != "true") return
         val gate=SessionResetGate()
         val first=gate.begin()!!
         assertNull(gate.begin())
