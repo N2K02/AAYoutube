@@ -1166,6 +1166,7 @@ fun FeaturesPage() {
             N2K02SettingsDivider()
             Toggle("Background play", "The sound goes on when you leave the app or turn the screen off. Background quality can be reduced to save data and decoding work.", f.backgroundPlay) { s, v -> s.copy(backgroundPlay = v) }
             N2K02SettingsDivider()
+            Toggle("Suspend background video decoding", "Automatically try audio-only decoding when the phone player is hidden. Video returns when visible. Some streams cannot suspend and may briefly interrupt audio.", f.suspendBackgroundVideo, enabled = f.backgroundPlay) { state, v -> state.copy(suspendBackgroundVideo = v) }
             Toggle("Low background video quality", "Videos that start while you can't see them load in 720p at most, and in 480p on mobile data, so the picture is clear when you come back. What already plays stays as it is.", f.smartSongMode, enabled = f.backgroundPlay) { s, v -> s.copy(smartSongMode = v) }
             N2K02SettingsDivider()
             Choice("Video quality", "Used for every video. A quality picked in YouTube's menu is saved here.",

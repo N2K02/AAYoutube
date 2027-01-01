@@ -87,6 +87,8 @@ data class FeatureFlags(
     val hideEndCards: Boolean = false,
     /** The smallest picture while nobody looks: in the background, with the screen off, in the car's music mode. */
     val smartSongMode: Boolean = true,
+    /** Attempt to suspend unseen video independently of its quality; audio remains on the same player. */
+    val suspendBackgroundVideo: Boolean = true,
     /** The phone's running Google Maps or Waze in a card over the car's video. Off: nothing of it is made or asked. */
     val mapCard: Boolean = false,
 ) {
@@ -110,6 +112,7 @@ data class FeatureFlags(
         .put("hideComments", hideComments)
         .put("hideEndCards", hideEndCards)
         .put("smartSongMode", smartSongMode)
+        .put("suspendBackgroundVideo", suspendBackgroundVideo)
 }
 
 /**
@@ -176,6 +179,7 @@ object Features {
             hideComments = prefs.getBoolean("hideComments", d.hideComments),
             hideEndCards = prefs.getBoolean("hideEndCards", d.hideEndCards),
             smartSongMode = prefs.getBoolean("smartSongMode", d.smartSongMode),
+            suspendBackgroundVideo = prefs.getBoolean("suspendBackgroundVideo", d.suspendBackgroundVideo),
             mapCard = prefs.getBoolean("mapCard", d.mapCard),
         )
     }
@@ -222,6 +226,7 @@ object Features {
             .putBoolean("hideComments", n.hideComments)
             .putBoolean("hideEndCards", n.hideEndCards)
             .putBoolean("smartSongMode", n.smartSongMode)
+            .putBoolean("suspendBackgroundVideo", n.suspendBackgroundVideo)
             .putBoolean("mapCard", n.mapCard)
             .apply()
     }

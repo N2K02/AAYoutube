@@ -280,6 +280,11 @@
   } catch (e) {}
   // One player, one stream. Retain the old preference key for existing installs.
   function songModeOn() { return !BROWSE && CFG.smartSongMode !== false && CFG.backgroundPlay !== false; }
+  // Decoder policy is independent of the fallback quality preference.
+  function decoderWanted() {
+    return !BROWSE && CFG.suspendBackgroundVideo !== false && CFG.backgroundPlay !== false &&
+      !!A.isBg && !A.inPip && !A.isCar && !A.isMini;
+  }
   var startsSmall = songModeOn() && !!window.__AAY_SONG_MODE && !window.__AAY_CAR;
   /* A video that starts while nobody can see it loads in the size that it is seen in later: on the way back another
    * stream would cost sound, and the smallest one is only blocks on a phone (reported Dec 31, 2026). 720p is clear on
@@ -666,19 +671,18 @@
       v.paused ? 'paused' : v.readyState < 3 ? 'loading' : isAd() ? 'ad' : streamJustStarted(v) ? 'just started' :
       useless && useless === qualityVideoId() ? 'decoded anyway' : '';
     if (no) return no;
-    if (A.inPip || A.isCar || A.isMini || BROWSE || CFG.backgroundPlay === false) return 'seen';
+    if (!decoderWanted()) return 'seen';
     if (PAUSED || bgWatch.explicitPause || bgWatch.held || v.seeking || v.error || v.muted || v.volume === 0) return 'not healthy';
-    if (songModeOn()) {
-      if (!isFinite(v.duration)) return 'live';
-      if (songWanted()) applyPreferredQuality();
-      if (decodeSession || decodeCheck) return 'independent track pending or active';
-    } else if (someoneHears) return 'a gap would be heard';
+    if (!isFinite(v.duration)) return 'live';
+    if (Date.now() < song.lookUntil) return 'return expected';
+    applyPreferredQuality();
+    if (decodeSession || decodeCheck) return 'independent track pending or active';
     unseenTapUntil = Date.now() + 1000;
     return 'ok';
   };
   A.unseenGo = function () {
     var v = getVideo();
-    if (!A.isBg || A.inPip || A.isCar || A.isMini || BROWSE || CFG.backgroundPlay === false || !v || v.paused || v.ended || v.seeking || v.readyState < 3 || PAUSED || bgWatch.explicitPause || bgWatch.held || isAd()) return 'not playing';
+    if (!decoderWanted() || !v || v.paused || v.ended || v.seeking || v.error || v.muted || v.volume === 0 || !isFinite(v.duration) || v.readyState < 3 || PAUSED || bgWatch.explicitPause || bgWatch.held || isAd()) return 'not playing';
     if (decodeSession || decodeCheck) return 'not playing';
     if (!(navigator.userActivation && navigator.userActivation.isActive)) return 'tap not counted';
     unseenSince = Date.now();
@@ -695,6 +699,28 @@
   A.unseenFrames = function () {
     var v = getVideo();
     try { return v.getVideoPlaybackQuality().totalVideoFrames; } catch (e) { return -1; }
+  };
+  // Sample the same actively playing stream across the native observation window.
+  // A paused clock or reset counter cannot establish decoder suspension.
+  var unseenProbe = null;
+  function probeEligible(v) {
+    return decoderWanted() && realHidden() && !!v && !v.paused && !v.ended && !v.seeking &&
+      !v.error && !isAd() && v.readyState >= 3 && !v.muted && v.volume !== 0 &&
+      !PAUSED && !bgWatch.explicitPause && !bgWatch.held && isFinite(v.currentTime) &&
+      isFinite(v.playbackRate) && v.playbackRate > 0;
+  }
+  A.unseenProbeStart = function () {
+    var v = getVideo(), frames = decodedCounter(v);
+    unseenProbe = probeEligible(v) && frames >= 0 ? {v:v, id:qualityVideoId(), src:v.currentSrc,
+      frames:frames, clock:v.currentTime, rate:v.playbackRate, at:Date.now()} : null;
+    return unseenProbe ? frames : -1;
+  };
+  A.unseenProbeFinish = function () {
+    var b = unseenProbe, v = getVideo(); unseenProbe = null;
+    if (!b || !probeEligible(v) || v !== b.v || qualityVideoId() !== b.id || v.currentSrc !== b.src || v.playbackRate !== b.rate) return -1;
+    var elapsed = Date.now() - b.at, frames = decodedCounter(v);
+    if (elapsed < 3000 || elapsed > 15000 || frames < b.frames || (v.currentTime - b.clock)*1000 < elapsed*b.rate*0.5) return -1;
+    return frames;
   };
   A.unseenFailed = function () {
     unseenPlayUntil = unseenQuietUntil = 0;
@@ -2559,7 +2585,7 @@
   };
 
   function backgroundWatchdog() {
-    if (decodeSession || decodeReturn) syncVideoTrack(getVideo(), qualityVideoId(), songWanted());
+    if (decodeSession || decodeReturn) syncVideoTrack(getVideo(), qualityVideoId(), decoderWanted());
     if (!A.audioOnly || A.backgroundAudioMode) {
       try { if (!decodeSession) overloadCheck(getVideo()); } catch (e) {}
       try { logPlayingFormat(getVideo()); } catch (e) {}
@@ -3124,7 +3150,9 @@
           refits: perf.refits, recoveries: perf.paintRecoveries,
           longTasks: perf.longTasks, frames: df, droppedPct: droppedPct, dropPolicyPct: policyDrop,
           // Decoded; presentedEst = decoded minus dropped (an estimate); displayed = compositor count.
-          decoded: df, presentedEst: Math.max(0, df - dd), displayed: displayed,
+          decoded: countersValid ? df : -1, presentedEst: countersValid ? Math.max(0, df - dd) : -1, displayed: displayed,
+          frameCountersValid: !!countersValid, clockProgressMs: same && ct >= perf.lastClock && perf.lastClock >= 0 ? Math.round((ct-perf.lastClock)*1000) : -1,
+          decoderMode: !decoderWanted() ? 'video' : decodeSession ? (decodeSession.verified ? 'track-verified' : 'track-testing') : realHidden() ? 'chromium-hidden' : 'background-fallback',
           // Buffering ('waiting' -> 'playing') and silent clock stalls are reported separately.
           bufferEvents: perf.stalls, bufferMs: perf.stallMs + (perf.stallAt ? now - perf.stallAt : 0),
           clockStallMs: clockStallMs,
@@ -4338,6 +4366,7 @@
     var blocked = !!(decodeFailed && decodeFailed.v === v && decodeFailed.id === id);
     var same = !!(d && d.v === v && d.id === id && d.track === track);
     var supported = !!(track && (track.selected || same));
+    if (!bgSaver.since && A.isBg) bgSaver.since = Date.now(); // document created already in background
     var settled = !!(bgSaver.since && Date.now() - bgSaver.since >= 1500 &&
       stream.video === v && stream.playingAt && Date.now() - stream.playingAt >= 1500);
     if (!d && !supported) {
@@ -4649,7 +4678,7 @@
     if (BROWSE || !song) return;
     var p = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
     var small = songWanted(), qualityId = qualityVideoId();
-    if (syncVideoTrack(getVideo(), qualityId, small)) return;
+    if (syncVideoTrack(getVideo(), qualityId, decoderWanted())) return;
     if (small !== song.stored) {
       song.stored = small;
       writeYouTubeQuality(small ? unseenTier() : savedQuality());

@@ -4532,3 +4532,18 @@ test('default song mode allows Chromium decoder fallback without exposed tracks'
   a.setBg(false);
   assert.equal(a.unseenReady(true), 'seen');
 });
+
+
+test('decoder suspension can be switched independently of background quality', () => {
+  const {p} = songPage({cfg:{smartSongMode:false, suspendBackgroundVideo:true}}), a = p.window.__aay;
+  const picture={selected:true};
+  p.video.videoTracks=[picture]; p.video.audioTracks=[{enabled:true}];
+  p.video.getVideoPlaybackQuality=()=>({totalVideoFrames:100,droppedVideoFrames:0});
+  leave(p); p.advance(1600); a.applyQuality();
+  assert.equal(picture.selected,false);
+  a.config({suspendBackgroundVideo:false});
+  assert.equal(picture.selected,true);
+  assert.equal(a.unseenReady(true),'seen');
+  assert.notEqual(a.unseenGo(),'ok');
+  assert.equal(p.video.audioTracks[0].enabled,true);
+});

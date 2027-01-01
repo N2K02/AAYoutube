@@ -235,9 +235,9 @@ internal class UnseenVideo(
     private fun watch() {
         val w = view() ?: return
         if (!w.unseen) return
-        ask("unseenFrames") { before ->
+        ask("unseenProbeStart") { before ->
             later(UnseenVideoPolicy.DECODER_WATCH_MS) {
-                ask("unseenFrames") { after ->
+                ask("unseenProbeFinish") { after ->
                     val first = before.toLongOrNull() ?: -1L
                     val last = after.toLongOrNull() ?: -1L
                     if (!UnseenVideoPolicy.comparableFrames(first, last)) {
@@ -248,7 +248,7 @@ internal class UnseenVideo(
                         failed(w)
                         ask("unseenUseless") {}
                     } else {
-                        state = "hidden, decoding stopped"
+                        state = if (last == first) "hidden, zero frames observed" else "hidden, residual frames observed"
                         failures = 0
                     }
                 }

@@ -626,6 +626,7 @@ object WebHost {
         installScript(w)
         js("window.__aay&&window.__aay.config(${PlaybackHabits.adapt(f.toJson(), f)})")
         syncWebAudioMode()
+        unseenVideo.refresh()
     }
 
     private fun sendHabits(changes: JSONObject) = js("window.__aay&&window.__aay.config($changes)")
@@ -1395,7 +1396,7 @@ object WebHost {
     }
 
     private val unseenVideo = UnseenVideo(main, { web as? BackgroundWebView }, { PerformanceMonitor.screenOn() }) {
-        UnseenVideoPolicy.mayHide(shown, inPip.value, carDisplay || carProjectionActive(), Features.current.backgroundPlay)
+        Features.current.suspendBackgroundVideo && UnseenVideoPolicy.mayHide(shown, inPip.value, carDisplay || carProjectionActive(), Features.current.backgroundPlay)
     }
 
     fun openUrl(url: String) {
@@ -1501,13 +1502,15 @@ object WebHost {
             PerformanceMonitor.onDroppedFrames(if (d.optBoolean("audioOnly", false)) -1 else dropPolicyPct)
             val tier = d.optString("tier").take(12).filter { it.isLetterOrDigit() }
             val codec = d.optString("codec").take(45).filter { it.isLetterOrDigit() || it in ".,- " }
+            val decoderMode = d.optString("decoderMode").takeIf { it in setOf("video", "track-verified", "track-testing", "chromium-hidden", "background-fallback") } ?: "unknown"
             AppLog.add("PERF", "sec=$sec webCpuPct=$pct webAvgPct=$avg webPeakPct=$peak previewPressure=${previewPressure.active(now)} " +
                 "rendererCpuPct=adb-only domTicks=${metric("ticks")} domMs=${metric("tickMs")} " +
                 "mutations=${metric("mutations")} resourceLoads=${metric("sourceLoads")} " +
                 "layoutChanges=${metric("layout")} refits=${metric("refits")} " +
                 "recoveries=${metric("recoveries")} longTasks=${metric("longTasks")} " +
                 "frames=${metric("frames")} droppedPct=$droppedPct dropPolicyPct=$dropPolicyPct " +
-                "decodedFrames=${metric("decoded")} presentedEstFrames=${metric("presentedEst")} " +
+                "decodedFrames=${d.optInt("decoded", -1).coerceIn(-1, 1_000_000)} presentedEstFrames=${d.optInt("presentedEst", -1).coerceIn(-1, 1_000_000)} " +
+                "frameCountersValid=${d.optBoolean("frameCountersValid", false)} clockProgressMs=${d.optInt("clockProgressMs", -1).coerceIn(-1, 600_000)} decoderMode=$decoderMode " +
                 "displayedFrames=${d.optInt("displayed", -1).coerceIn(-1, 1_000_000)} " +
                 "bufferEvents=${metric("bufferEvents", 1_000)} bufferMs=${metric("bufferMs", 600_000)} " +
                 "clockStallMs=${metric("clockStallMs", 600_000)} " +

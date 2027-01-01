@@ -52,6 +52,9 @@ class BackgroundAudioDefaultTest {
     @Test fun aNewInstallPlaysOnInTheBackgroundWithLowQuality() {
         assertTrue(FeatureFlags().backgroundPlay)
         assertTrue(FeatureFlags().smartSongMode)
+        assertTrue(FeatureFlags().suspendBackgroundVideo)
+        assertTrue(FeatureFlags().toJson().getBoolean("suspendBackgroundVideo"))
+        assertFalse(FeatureFlags(suspendBackgroundVideo = false).toJson().getBoolean("suspendBackgroundVideo"))
         assertTrue(UnseenVideoPolicy.mayHide(shown = false, inPip = false, car = false, FeatureFlags().backgroundPlay))
         val json = FeatureFlags().toJson()
         for (gone in listOf("lowQuality", "nativeAudio", "localSabr")) assertFalse(gone, json.has(gone))
