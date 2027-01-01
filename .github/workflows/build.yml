@@ -47,8 +47,14 @@ jobs:
           host-parity: 'true'
 
       - name: Configure APK build channel
+        env:
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ] && [ "$HEAD_REF" = "experimental-rust-timed-text" ]; then
+            echo "GECKO_ONLY=true" >> "$GITHUB_ENV"
+            echo "BUILD_VARIANT=Release" >> "$GITHUB_ENV"
+            echo "APK_INPUT=gecko/build/outputs/apk/release/gecko-release-unsigned.apk" >> "$GITHUB_ENV"
+          elif [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
             echo "BUILD_VARIANT=Debug" >> "$GITHUB_ENV"
             echo "APK_INPUT=app/build/outputs/apk/debug/app-debug.apk" >> "$GITHUB_ENV"
           else
@@ -129,8 +135,15 @@ jobs:
           python3 .github/scripts/experimental_naming.py "$GITHUB_REPOSITORY" "$APP" "$GITHUB_RUN_NUMBER" "$PR_NUMBER"
       - name: Verify injected JavaScript and mini-player behavior
         run: |
-          node --check app/src/main/assets/aay.js
-          node --test .github/scripts/miniplayer.test.cjs
+          if [ "${GECKO_ONLY:-}" = true ]; then
+            python3 .github/scripts/gecko_version.py --self-test
+            node --check gecko/src/main/assets/decoder-lab/probe.js
+            if grep -RE 'android\.webkit\.(WebView|CookieManager)|androidx\.webkit' gecko/src/main/java; then exit 1; fi
+            echo "Gecko pinned version: $(cat gecko/gecko-version.txt)"
+          else
+            node --check app/src/main/assets/aay.js
+            node --test .github/scripts/miniplayer.test.cjs
+          fi
 
       - name: Build APK
         env:
@@ -141,7 +154,14 @@ jobs:
           yes | "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
           chmod +x gradlew
           set -o pipefail
-          ./gradlew --no-daemon --refresh-dependencies testDebugUnitTest assemble$BUILD_VARIANT -PuseN2K02Libraries=true -PappVersion="$VERSION" -PappVersionCode="$VERSION_CODE" -PappVersionSuffix="$VERSION_SUFFIX" 2>&1 | tee build.log || {
+          if [ "${GECKO_ONLY:-}" = true ]; then
+            tasks=(:gecko:testReleaseUnitTest :gecko:assembleRelease)
+            suffix="$VERSION_SUFFIX-gecko"
+          else
+            tasks=(testDebugUnitTest "assemble$BUILD_VARIANT")
+            suffix="$VERSION_SUFFIX"
+          fi
+          ./gradlew --no-daemon --refresh-dependencies "${tasks[@]}" -PuseN2K02Libraries=true -PappVersion="$VERSION" -PappVersionCode="$VERSION_CODE" -PappVersionSuffix="$suffix" 2>&1 | tee build.log || {
             # One annotation with the full error text (GitHub caps annotations per step at 10).
             msg=$(grep -E '^e: |error:|What went wrong|Dependency .* requires|compileSdk|Android Gradle plugin' -A3 build.log | head -80 | sed -e 's/%/%25/g' | awk 'BEGIN{ORS="%0A"} {print}')
             echo "::error title=Build failed::$msg"
@@ -162,7 +182,11 @@ jobs:
             --out "${APK_NAME:-$APP-$VERSION}.apk" $APK_INPUT
           rm -rf "$K"
           "$BT/apksigner" verify --print-certs "${APK_NAME:-$APP-$VERSION}.apk" | grep -E "Signer.*(DN|SHA-256 digest)"
-          python3 .github/scripts/verify_timed_text_apk.py "${APK_NAME:-$APP-$VERSION}.apk"
+          if [ "${GECKO_ONLY:-}" = true ]; then
+            python3 .github/scripts/verify_gecko_apk.py "${APK_NAME:-$APP-$VERSION}.apk"
+          else
+            python3 .github/scripts/verify_timed_text_apk.py "${APK_NAME:-$APP-$VERSION}.apk"
+          fi
           "$BT/zipalign" -c -P 16 4 "${APK_NAME:-$APP-$VERSION}.apk"
 
       - name: Upload APK (workflow artifact)
@@ -183,7 +207,7 @@ jobs:
           make_latest: true
 
       - name: Publish signed experimental APK to source PR release
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && env.GECKO_ONLY != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -200,44 +224,3 @@ jobs:
               --title "$EXPERIMENTAL_TITLE" \
               --notes-file release-notes.md --prerelease --latest=false
           fi
-
-  decoder-lab:
-    # Separate optional test artifact; never publish it through the normal updater.
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.sha }}
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: ./.github/actions/setup-timed-text
-        with:
-          host-parity: 'true'
-      - name: Build and sign optional decoder lab
-        env:
-          N2K02_PACKAGES_TOKEN: ${{ secrets.N2K02_PACKAGES_TOKEN }}
-          SIGNING_PASSPHRASE: ${{ secrets.SIGNING_PASSPHRASE }}
-          VERSION: ${{ needs.build.outputs.version }}
-          VERSION_CODE: ${{ needs.build.outputs.version_code }}
-        run: |
-          set -euo pipefail
-          chmod +x gradlew
-          node --check app/src/geckoLab/assets/decoder-lab/probe.js
-          ./gradlew --no-daemon testDebugUnitTest assembleDebug -PenableGeckoLab=true -PuseN2K02Libraries=true -PappVersion="$VERSION" -PappVersionCode="$VERSION_CODE" -PappVersionSuffix="-experimental.$GITHUB_RUN_NUMBER-gecko-lab"
-          K="$RUNNER_TEMP/decoder-lab-keys"; mkdir -p "$K"; chmod 700 "$K"
-          trap 'rm -rf "$K"' EXIT
-          openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in signing/keys.tar.enc -pass env:SIGNING_PASSPHRASE | tar -xf - -C "$K"
-          BT=$(ls -d "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/* | sort -V | tail -1)
-          export RP=$(cat "$K/release.pass")
-          "$BT/apksigner" sign --ks "$K/release.p12" --ks-pass env:RP --ks-key-alias release --key-pass env:RP --out AAYoutube-decoder-lab.apk app/build/outputs/apk/debug/app-debug.apk
-          "$BT/apksigner" verify AAYoutube-decoder-lab.apk
-          python3 .github/scripts/verify_timed_text_apk.py AAYoutube-decoder-lab.apk
-          "$BT/zipalign" -c -P 16 4 AAYoutube-decoder-lab.apk
-      - uses: actions/upload-artifact@v7
-        with:
-          name: AAYoutube-decoder-lab
-          path: AAYoutube-decoder-lab.apk
