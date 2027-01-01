@@ -48,6 +48,7 @@ function playerPage(options = {}) {
     getBoundingClientRect() { return { left: 10, top: 30, right: 210, bottom: 48, width: 200 }; },
   };
   const navigator = { mediaSession: null };
+  if (options.audioDecodingInfo) navigator.mediaCapabilities = {decodingInfo: options.audioDecodingInfo};
 
   class Media {
     constructor() {
@@ -148,6 +149,7 @@ function playerPage(options = {}) {
     dispatchEvent(event) { if (event && event.type === 'resize') resizeEvents++; },
   };
   if (options.searchFrames) window.requestAnimationFrame = fn => { frames.push(fn); return frames.length; };
+  if (options.canPlayAudio) { Media.prototype.canPlayType = options.canPlayAudio; window.HTMLMediaElement = Media; }
   window.top = window;
   window.self = window;
   const location = {
@@ -156,8 +158,8 @@ function playerPage(options = {}) {
     href: 'https://m.youtube.com/watch?v=86p7SP34qSc' + (options.paused ? '&aay=paused' : (options.autoplay ? '&aay=1' : '')),
   };
   const clock = { t: 1_000_000 };
-  class FakeMediaSource { static isTypeSupported() { return true; } }
-  window.MediaSource = FakeMediaSource;
+  class FakeMediaSource { static isTypeSupported(t) { return options.mediaSupport ? options.mediaSupport(t) : true; } }
+  if (!options.noMediaSource) window.MediaSource = FakeMediaSource;
   const FakeDate = class extends Date { static now() { return clock.t; } };
   const context = {
     Date: FakeDate,
@@ -4673,4 +4675,85 @@ test('Smart Song stale HD label keeps the same return guard until confirmed fres
   const count=looks.length;
   p.window.__aay.applyQuality();
   assert.equal(looks.length,count,'fresh frame confirmation completes the return without recreating the mask');
+});
+
+// Bounded phone-only compatibility negotiation, never a new media path.
+const AAC_AUDIO = 'audio/mp4; codecs="mp4a.40.2"';
+const OPUS_AUDIO = 'audio/webm; codecs="opus"';
+test('audio Auto and unrecognized preferences are the exact original capability answers', () => {
+  for (const pref of ['auto', '', 'invalid', undefined]) {
+    const queried = [];
+    const p = playerPage({cfg:{audioCompatibility:pref}, mediaSupport:t=>{queried.push(t); return t===AAC_AUDIO;}});
+    assert.equal(p.MediaSource.isTypeSupported(AAC_AUDIO),true);
+    assert.equal(p.MediaSource.isTypeSupported(OPUS_AUDIO),false);
+    assert.deepEqual(queried,[AAC_AUDIO,OPUS_AUDIO]); // no extra support probes
+  }
+});
+test('optional hint restricts only a known alternate when original preferred support is real', () => {
+  for (const [choice, preferred, alternate] of [['aac-lc',AAC_AUDIO,OPUS_AUDIO],['opus',OPUS_AUDIO,AAC_AUDIO]]) {
+    const p=playerPage({cfg:{audioCompatibility:choice}});
+    assert.equal(p.MediaSource.isTypeSupported(preferred),true);
+    assert.equal(p.MediaSource.isTypeSupported(alternate),false);
+    const unsupported=playerPage({cfg:{audioCompatibility:choice},mediaSupport:t=>t!==preferred});
+    assert.equal(unsupported.MediaSource.isTypeSupported(preferred),false);
+    assert.equal(unsupported.MediaSource.isTypeSupported(alternate),true);
+    const unavailable=playerPage({cfg:{audioCompatibility:choice},mediaSupport:t=>{if(t===preferred)throw Error('not available');return true;}});
+    assert.equal(unavailable.MediaSource.isTypeSupported(alternate),true);
+  }
+});
+test('unknown, combined, malformed, HE-AAC and video MIME retain exact original behavior', () => {
+  const caps={vp9:0,av1:0,h264:1080};
+  const p=playerPage({cfg:{audioCompatibility:'aac-lc',decodeCaps:caps}});
+  const auto=playerPage({cfg:{audioCompatibility:'auto',decodeCaps:caps}});
+  for(const mime of ['audio/webm','audio/webm; codecs="opus, vp09.00.51.08"', 'audio/webm; codecs="opus"; channels=2',
+    'audio/ogg; codecs="opus"','audio/mp4; codecs="mp4a.40.5"','audio/mpeg','audio/webm; codecs="opus',
+    'video/mp4; codecs="avc1.4d401f, mp4a.40.2"']) assert.equal(p.MediaSource.isTypeSupported(mime),auto.MediaSource.isTypeSupported(mime),mime);
+  assert.equal(p.MediaSource.isTypeSupported('video/webm; codecs="vp09.00.51.08"; height=1080'),false);
+});
+test('car, browse, and car transfer preserve codec behavior; switching preference requires new page', () => {
+  for(const mode of [{car:true},{browse:true},{carSound:true}]){
+    const p=playerPage({...mode,cfg:{audioCompatibility:'aac-lc'}});
+    assert.equal(p.MediaSource.isTypeSupported(OPUS_AUDIO),true);
+  }
+  const p=playerPage({cfg:{audioCompatibility:'aac-lc'}});
+  assert.equal(p.MediaSource.isTypeSupported(OPUS_AUDIO),false);
+  p.window.__aay.isCar=true;
+  assert.equal(p.MediaSource.isTypeSupported(OPUS_AUDIO),true);
+  p.window.__aay.isCar=false;
+  p.window.__AAY_CFG.audioCompatibility='auto';
+  assert.equal(p.MediaSource.isTypeSupported(OPUS_AUDIO),true);
+  p.window.__AAY_CFG.audioCompatibility='opus';
+  assert.equal(p.MediaSource.isTypeSupported(AAC_AUDIO),true);
+});
+test('native HTMLMediaElement supports the preference, while absent APIs and real errors fail open', () => {
+  const p=playerPage({cfg:{audioCompatibility:'aac-lc'},canPlayAudio:t=>t===AAC_AUDIO?'probably':'maybe'});
+  assert.equal(p.video.canPlayType(AAC_AUDIO),'probably');
+  assert.equal(p.video.canPlayType(OPUS_AUDIO),'');
+  p.emit('error',{target:{tagName:'IMG',error:{code:4}}});
+  assert.equal(p.video.canPlayType(OPUS_AUDIO),'');
+  p.video.error={code:4};
+  p.emit('error',{target:p.video});
+  assert.equal(p.video.canPlayType(OPUS_AUDIO),'maybe');
+  assert.equal(p.MediaSource.isTypeSupported(OPUS_AUDIO),true);
+  const unsupported=playerPage({cfg:{audioCompatibility:'aac-lc'},noMediaSource:true,canPlayAudio:t=>t===AAC_AUDIO?'':'probably'});
+  assert.equal(unsupported.video.canPlayType(OPUS_AUDIO),'probably');
+  const maybe=playerPage({cfg:{audioCompatibility:'aac-lc'},canPlayAudio:t=>t===AAC_AUDIO?'maybe':'probably'});
+  assert.equal(maybe.video.canPlayType(OPUS_AUDIO),'probably');
+});
+test('MediaCapabilities returns original audio result unless preferred native config is supported', async () => {
+  const seen=[];
+  const native = cfg=>{seen.push(cfg);return Promise.resolve({supported:true,smooth:true,powerEfficient:false});};
+  const p=playerPage({cfg:{audioCompatibility:'opus',decodeCaps:{}},audioDecodingInfo:native});
+  const cfg={type:'media-source',audio:{contentType:AAC_AUDIO,channels:'2',bitrate:128000,samplerate:48000}};
+  const result=await p.navigator.mediaCapabilities.decodingInfo(cfg);
+  assert.equal(result.supported,false);
+  assert.equal(seen.length,2);
+  assert.equal(seen[1].audio.contentType,OPUS_AUDIO);
+  assert.equal(seen[1].audio.channels,'2');
+  assert.equal(cfg.audio.contentType,AAC_AUDIO);
+  const combined={...cfg,video:{contentType:'video/mp4; codecs="avc1.4d401f"',width:640,height:360,framerate:30}};
+  const mixed=await p.navigator.mediaCapabilities.decodingInfo(combined);
+  assert.equal(mixed.supported,true);
+  const unavailable=playerPage({cfg:{audioCompatibility:'opus',decodeCaps:{}},audioDecodingInfo:x=>Promise.resolve({supported:x.audio.contentType!==OPUS_AUDIO,smooth:true})});
+  assert.equal((await unavailable.navigator.mediaCapabilities.decodingInfo(cfg)).supported,true);
 });

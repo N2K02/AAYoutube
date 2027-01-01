@@ -10,6 +10,8 @@
   if (window.__aay) return;
   if (!/(^|\.)youtube\.com$/.test(location.hostname)) return;
 
+  var resetAudioHint = function () {};
+
   /* Automatic codec selection: Chromium and YouTube choose among supported
    * formats. Block only combinations beyond device decoder limits, keeping
    * unsupported software-intensive formats away from high resolutions. */
@@ -95,10 +97,65 @@
     if (caps) try {
       console.log('[aay] decode limits (hardware, from Android) ' + JSON.stringify(caps));
     } catch (e) {}
+    // Optional phone audio-format compatibility hint. This never claims
+    // support, touches a combined/video type, or changes Android Auto.
+    var audioChoice = C0.audioCompatibility;
+    var audioPreferredType = audioChoice === 'aac-lc' ? 'audio/mp4; codecs="mp4a.40.2"' :
+        audioChoice === 'opus' ? 'audio/webm; codecs="opus"' : '';
+    var audioDisabled = false, audioRestricted = false;
+    resetAudioHint = function () { audioDisabled = true; };
+    function audioHintActive() {
+      var a = window.__aay;
+      return !!audioPreferredType && !audioDisabled && C0.audioCompatibility === audioChoice &&
+          !window.__AAY_BROWSE && !window.__AAY_CAR && !window.__AAY_AUDIO_ONLY &&
+          !(a && (a.isCar || a.audioOnly));
+    }
+    function knownAudioFormat(type) {
+      // Deliberately narrow: no combined MIME, multiple codecs, ambiguous
+      // profile, other container, or parameter that could alter the meaning.
+      if (typeof type !== 'string' || type.length > 128) return '';
+      var m = /^\s*audio\/(mp4|webm)\s*;\s*codecs\s*=\s*(?:"(mp4a\.40\.2|opus)"|(mp4a\.40\.2|opus))\s*$/i.exec(type);
+      if (!m) return '';
+      var container = m[1].toLowerCase(), codec = (m[2] || m[3]).toLowerCase();
+      if (container === 'mp4' && codec === 'mp4a.40.2') return 'aac-lc';
+      if (container === 'webm' && codec === 'opus') return 'opus';
+      return '';
+    }
+    function audioAlternative(type) {
+      var known = audioHintActive() && knownAudioFormat(type);
+      return !!known && known !== audioChoice;
+    }
+    function restrictAudio(type, originalSupport) {
+      if (!audioAlternative(type)) return false;
+      // Probe only the original implementation; exceptions or missing APIs
+      // fail open. Never replace a native false/empty result with true.
+      try {
+        if (!originalSupport(audioPreferredType)) return false;
+      } catch (e) { return false; }
+      audioRestricted = true;
+      return true;
+    }
+    if (audioPreferredType) {
+      // A real media failure after our hint: release this document's hint
+      // once. Never initiate playback, seek, fetch, or reload automatically.
+      // If the provider offered no compatible track, Auto/reopen is the
+      // explicit escape hatch (no offer disclosure via capability APIs).
+      document.addEventListener('error', function (event) {
+        var target = event && event.target;
+        if (!audioDisabled && audioRestricted && target && /^(VIDEO|AUDIO)$/.test(target.tagName || '') && target.error) {
+          audioDisabled = true;
+          console.log('[aay] audio compatibility hint released for this page after media error');
+        }
+      }, true);
+    }
     function wrapStatic(Ctor) {
       if (!Ctor || typeof Ctor.isTypeSupported !== 'function' || Ctor.isTypeSupported.__aay) return;
       var orig = Ctor.isTypeSupported.bind(Ctor);
-      var f = function (type) { return blocked(type) ? false : orig(type); };
+      var f = function (type) {
+        if (blocked(type)) return false;
+        var supported = orig(type);
+        return supported && restrictAudio(type, orig) ? false : supported;
+      };
       f.__aay = true;
       Ctor.isTypeSupported = f;
     }
@@ -108,7 +165,11 @@
       var proto = window.HTMLMediaElement && HTMLMediaElement.prototype;
       if (proto && typeof proto.canPlayType === 'function' && !proto.canPlayType.__aay) {
         var origCan = proto.canPlayType;
-        var can = function (type) { return blocked(type) ? '' : origCan.call(this, type); };
+        var can = function (type) {
+          if (blocked(type)) return '';
+          var result = origCan.call(this, type), element = this;
+          return result && restrictAudio(type, function (t) { return origCan.call(element, t) === 'probably'; }) ? '' : result;
+        };
         can.__aay = true;
         proto.canPlayType = can;
       }
@@ -123,6 +184,18 @@
           var lt = String(t || '').toLowerCase();
           var big = tooLargeFor(codecFamily(lt), size, v0 && v0.framerate || 0, tenBit(lt));
           if (big || blocked(t)) return Promise.resolve({ supported: false, smooth: false, powerEfficient: false });
+          if (cfg && !cfg.video && cfg.audio && audioAlternative(cfg.audio.contentType)) {
+            return origInfo(cfg).then(function (result) {
+              if (!result || !result.supported || !audioAlternative(cfg.audio.contentType)) return result;
+              // Preserve all audio query constraints, use only native answers.
+              var preferred = Object.assign({}, cfg, {audio: Object.assign({}, cfg.audio, {contentType: audioPreferredType})});
+              return Promise.resolve().then(function () { return origInfo(preferred); }).then(function (choice) {
+                if (!choice || !choice.supported || !audioAlternative(cfg.audio.contentType)) return result;
+                audioRestricted = true;
+                return {supported: false, smooth: false, powerEfficient: false};
+              }, function () { return result; });
+            });
+          }
           return origInfo(cfg);
         };
         info.__aay = true;
@@ -3346,8 +3419,9 @@
   A.__cfg = function () { return CFG; };
   A.config = function (c) {
     var oldSponsor = CFG.sponsorBlock, oldExtra = CFG.sbExtra, oldDislike = CFG.returnDislike;
-    var oldQuality = CFG.preferredQuality, oldMetered = !!CFG.metered;
+    var oldQuality = CFG.preferredQuality, oldMetered = !!CFG.metered, oldAudioCompatibility = CFG.audioCompatibility;
     for (var k in c) { if (Object.prototype.hasOwnProperty.call(c, k)) CFG[k] = c[k]; }
+    if (CFG.audioCompatibility !== oldAudioCompatibility) resetAudioHint();
     applyCss();
     applyPlayerPrefs();
     if (oldSponsor !== CFG.sponsorBlock || oldExtra !== CFG.sbExtra) {

@@ -260,6 +260,30 @@ def quality():
     dashboard_toggle()
     select_mobile_quality("480p")
     wait_for("the choice for mobile data is saved", lambda: 'name="mobileQuality">large' in shell(f"cat {PREFS}"), 15)
+    # Actual installed minified Settings controls, persisted on-device.
+    find("Audio compatibility")
+    for label, value in (("Prefer AAC-LC", "aac-lc"), ("Prefer Opus", "opus")):
+        find(label)
+        tap(label)
+        wait_for("audio compatibility saves " + value, lambda:
+                 f'name="audioCompatibility">{value}<' in shell(f"cat {PREFS}"), 15)
+    screenshot("audio-compatibility-opus")
+    # Restart the disposable signed emulator app for the documented
+    # next-document apply path. This is never performed on the owner's phone.
+    shell(f"am force-stop {PACKAGE}")
+    launch(PACKAGE, ".MainActivity")
+    wait_for("audio preference persists after process restart", lambda:
+             'name="audioCompatibility">opus<' in shell(f"cat {PREFS}"), 20)
+    settings()
+    tap_setting("Features")
+    find("Prefer Opus")
+    screenshot("audio-compatibility-reopened")
+    find("Auto (default)")
+    tap("Auto (default)")
+    wait_for("audio compatibility restores Auto", lambda:
+             'name="audioCompatibility">auto<' in shell(f"cat {PREFS}"), 15)
+    screenshot("audio-compatibility-settings")
+    # Leave Auto, default behavior intact before all other playback checks.
     find("Learn the speed per channel")
     screenshot("6-speed")
     back()

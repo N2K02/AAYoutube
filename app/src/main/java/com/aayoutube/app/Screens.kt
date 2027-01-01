@@ -1192,6 +1192,11 @@ fun FeaturesPage() {
             Toggle("Desktop site", "Use desktop YouTube. Switching returns to Home and interrupts the current video.", f.desktopSite) { s, v -> s.copy(desktopSite = v) }
         }
         N2K02SettingsGroup("Player") {
+            Choice("Audio compatibility", "Experimental phone audio preference. Auto uses the original player. Prefer AAC-LC or Opus only when the WebView supports that format; the video may not offer it. Quit and reopen the app to apply. If sound or playback is worse, choose Auto and reopen. Does not change Android Auto.",
+                AudioCompatibilityPolicy.choices, f.audioCompatibility, AudioCompatibilityPolicy::label) { v ->
+                Features.update { it.copy(audioCompatibility = v) }
+            }
+            N2K02SettingsDivider()
             Choice("Playback speed", "Every video starts at this speed.",
                 PlayerPrefsPolicy.speeds, f.playbackSpeed, PlayerPrefsPolicy::speedLabel) { v ->
                 Features.update { it.copy(playbackSpeed = v) }
