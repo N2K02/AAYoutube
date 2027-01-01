@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 import unittest
 import struct
-from emulator_check import PACKAGE, active_jobs, launch_times, pss_kb, service_records, status_bar_contrast, title_matches, mobile_quality_target, audio_compatibility_target
+from emulator_check import PACKAGE, active_jobs, launch_times, pss_kb, service_records, status_bar_contrast, title_matches, mobile_quality_target, audio_compatibility_target, platform_palette_signature, exact_color_pixels
 
 class ReliabilityParserTest(unittest.TestCase):
     def test_cold_start(self):
@@ -37,6 +37,14 @@ class ReliabilityParserTest(unittest.TestCase):
         self.assertTrue(title_matches("About & updates", "About & updates"))
         self.assertFalse(title_matches("About & updates, Update check", "About"))
         self.assertFalse(title_matches("Playback & video", "Playback"))
+
+    def test_palette_signature_and_matching_pixels(self):
+        log="platform palette dark=true primary=AABBCC selected=223344 surface=171717 background=101010"
+        self.assertEqual(("AABBCC","223344","171717","101010"),platform_palette_signature(log,True))
+        self.assertIsNone(platform_palette_signature(log,False))
+        data=struct.pack("<III",100,100,1)+bytes.fromhex("AABBCCFF")*10000
+        self.assertGreater(exact_color_pixels(data,"AABBCC"),8)
+        self.assertEqual(0,exact_color_pixels(data,"CCBBAA"))
 
     def test_audio_compatibility_targets_exact_button_not_explanatory_text(self):
         points = [("Audio compatibility", 80, 400),

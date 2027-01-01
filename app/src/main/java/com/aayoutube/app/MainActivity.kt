@@ -16,6 +16,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.view.WindowCompat
+import dev.n2k02.theme.N2K02PlatformPalette
 
 /**
  * The screen. Runs in the ":web" process, next to the WebView. It also tells the media service
@@ -293,10 +294,15 @@ class MainActivity : ComponentActivity() {
     private fun updatePhoneSystemBarContrast(config: Configuration) {
         if (!onPhoneScreen()) return
         val dark = (config.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        val palette = N2K02PlatformPalette.resolve(this, darkTheme = dark)
         WindowCompat.getInsetsController(window, window.decorView).apply {
-            isAppearanceLightStatusBars = !dark
-            isAppearanceLightNavigationBars = !dark
+            // The native header uses surface; the native panel uses background.
+            isAppearanceLightStatusBars = android.graphics.Color.luminance(palette.surface) > 0.5f
+            isAppearanceLightNavigationBars = android.graphics.Color.luminance(palette.background) > 0.5f
         }
+        // Bounded platform palette facts; no wallpaper, theme identity or media data.
+        fun rgb(value: Int) = "%06X".format(java.util.Locale.ROOT, value and 0xffffff)
+        AppLog.add("UI", "platform palette dark=$dark primary=${rgb(palette.primary)} selected=${rgb(palette.selectedContainer)} surface=${rgb(palette.surface)} background=${rgb(palette.background)}")
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {

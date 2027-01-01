@@ -11,6 +11,7 @@ import json
 import os
 import re
 import struct
+import shlex
 import xml.etree.ElementTree as ET
 
 from emulator import (OUT, CheckFailed, adb, alive, back, become_root, focused, install, launch, nodes, ok, run, screenshot, see, shell, tap,
@@ -191,6 +192,15 @@ def pages():
             see("Duration")
         if row == "About & updates":
             find("Experimental updates")
+            if any("Automatic installation (Shizuku)" in text for text in texts()):
+                raise CheckFailed("Unsafe automatic installation control exposed on manual-only host")
+            package_dump = shell(f"dumpsys package {PACKAGE}")
+            if "moe.shizuku.manager.permission.API_V23" in package_dump or "rikka.shizuku.ShizukuProvider" in package_dump:
+                raise CheckFailed("Manual-only update host gained Shizuku privilege declaration")
+            jobs = shell("dumpsys jobscheduler", check=False)
+            if f"{PACKAGE}/dev.n2k02.updater.AutoUpdateJobService" in jobs:
+                raise CheckFailed("Manual-only host unexpectedly scheduled automatic install work")
+            ok("Manual updater remains available without Shizuku authorization or automatic switch")
             logs = shell("logcat -d -s N2K02Updater:I", check=False)
             native = "Rust metadata object scan active" in logs or "Rust metadata array scan active" in logs
             with open(os.path.join(OUT, "updater-native-metadata.json"), "w") as output:
@@ -312,6 +322,70 @@ def quality():
     back()
 
 
+def platform_palette_signature(log, dark):
+    mode = "true" if dark else "false"
+    pattern = rf"platform palette dark={mode} primary=([0-9A-F]{{6}}) selected=([0-9A-F]{{6}}) surface=([0-9A-F]{{6}}) background=([0-9A-F]{{6}})"
+    matches = re.findall(pattern, log)
+    return matches[-1] if matches else None
+
+
+def exact_color_pixels(raw, color):
+    w, h, fmt = struct.unpack_from("<III", raw)
+    head = len(raw) - w*h*4
+    if not (100 <= w <= 4096 and 100 <= h <= 4096 and fmt in (1,2,5) and head in (12,16)):
+        raise ValueError("invalid Settings screenshot")
+    expected = bytes.fromhex(color)
+    return sum(raw[head+(y*w+x)*4:head+(y*w+x)*4+3] == expected
+               for y in range(h*5//100,h*92//100)
+               for x in range(w*2//100,w*98//100))
+
+
+def check_system_palettes():
+    """Two actual Monet palettes in both modes on this disposable signed emulator.
+    App-reported platform roles must match pixels on the actual native Settings surface.
+    """
+    old = shell("settings get secure theme_customization_overlay_packages", check=False).strip()
+    def capture(seed, dark, previous, name):
+        shell("cmd uimode night " + ("yes" if dark else "no"))
+        payload = json.dumps({"android.theme.customization.system_palette": seed,
+                              "android.theme.customization.theme_style": "TONAL_SPOT"}, separators=(",",":"))
+        shell("settings put secure theme_customization_overlay_packages " + shlex.quote(payload))
+        time.sleep(3)
+        if not menu_visible():
+            settings()
+        def observed():
+            sig = platform_palette_signature(shell("logcat -d -s AAYouTube-UI:D", check=False), dark)
+            if not sig or (previous and (sig[0] == previous[0] or sig[1] == previous[1])):
+                return None
+            raw = adb("exec-out", "screencap", binary=True, timeout=15)
+            if not status_bar_contrast(raw, dark) or exact_color_pixels(raw, sig[0]) < 8:
+                return None
+            if dark:
+                assert_neutral_dark(raw)
+            return sig
+        sig = wait_for("actual Settings follows system palette " + name, observed, 50)
+        screenshot("system-palette-" + name)
+        return sig
+    try:
+        da = capture("006E3C", True, None, "dark-a")
+        db = capture("B3261E", True, da, "dark-b")
+        lb = capture("B3261E", False, None, "light-b")
+        la = capture("006E3C", False, lb, "light-a")
+        record = {"darkA":da,"darkB":db,"lightA":la,"lightB":lb}
+        with open(os.path.join(OUT,"system-palette.json"),"w") as f:
+            json.dump(record,f,indent=2)
+        print("SIGNED SYSTEM PALETTES",record,flush=True)
+    finally:
+        if old and old != "null":
+            shell("settings put secure theme_customization_overlay_packages " + shlex.quote(old))
+        else:
+            shell("settings delete secure theme_customization_overlay_packages")
+        shell("cmd uimode night no")
+        time.sleep(3)
+        if not menu_visible():
+            settings()
+
+
 def comes_back():
     """the app survives the background, rotation and dark mode"""
     back()
@@ -333,6 +407,7 @@ def comes_back():
     time.sleep(2)
     check_status_bar_contrast(False)
     screenshot("8-light-after-live-change")
+    check_system_palettes()
 
 
 def large_text():

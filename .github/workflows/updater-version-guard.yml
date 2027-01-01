@@ -35,7 +35,7 @@ jobs:
                   versions.append(match.group(1))
           if not versions:
               raise SystemExit("::error::Missing pinned dev.n2k02:updater dependency")
-          verified = "0.1.0-exp-80a6fbed752f"
+          verified = "0.1.0-exp-f5b2db900457"
           def allowed(version):
               return version == verified or (
                   re.fullmatch(r"\d+(?:\.\d+){2,}", version) is not None
@@ -49,7 +49,7 @@ jobs:
               if not allowed(version):
                   raise SystemExit(f"::error::Updater version '{version}' must be pinned >=0.1.19 or the exact approved experiment")
               if version == verified:
-                  required = ("04d7b9a984d327cf83e65a51c2598720efcfa4bae8dd1a4099fff578cde06fdc", "0.1.0-exp-0da0bf8b156e", "274d5549e4918b3be87618b368bcd51a68c9b189e5e4a87ead7b5eaf1c52bcb7",
+                  required = ("c0e408f754269ff56a32f541b53ec6b8178c3f95a1398bb4c5550e55590b6fa4", "0.1.0-exp-0da0bf8b156e", "274d5549e4918b3be87618b368bcd51a68c9b189e5e4a87ead7b5eaf1c52bcb7",
                               'dependsOn(verifyUpdaterArtifact, verifyNetworkCoreArtifact)',
                               'requested.version == networkCoreVersion')
                   if not all(marker in source for marker in required):

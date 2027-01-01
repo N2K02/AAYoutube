@@ -11,7 +11,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 
-/** Experimental shared updater integration. */
+/** Shared updater integration, manual-only.
+ * Android Auto/external media commands, PiP and the independently retained WebView
+ * have no common exclusive idle reservation yet. Do not register an auto-install
+ * guard just from isPlaying; that would race playback/resume or a new controller.
+ */
 internal object LiveUpdater {
     private lateinit var app: Context
     private var instance: UpdaterController? by mutableStateOf(null)

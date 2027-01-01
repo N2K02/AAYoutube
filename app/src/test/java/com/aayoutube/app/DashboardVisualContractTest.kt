@@ -42,10 +42,26 @@ class DashboardVisualContractTest {
             .substringBefore("override fun onConfigurationChanged(")
         assertTrue(update.contains("if (!onPhoneScreen()) return"))
         assertTrue(update.contains("UI_MODE_NIGHT_MASK"))
-        assertTrue(update.contains("isAppearanceLightStatusBars = !dark"))
-        assertTrue(update.contains("isAppearanceLightNavigationBars = !dark"))
+        assertTrue(update.contains("N2K02PlatformPalette.resolve(this, darkTheme = dark)"))
+        assertTrue(update.contains("isAppearanceLightStatusBars = android.graphics.Color.luminance(palette.surface) > 0.5f"))
+        assertTrue(update.contains("isAppearanceLightNavigationBars = android.graphics.Color.luminance(palette.background) > 0.5f"))
         assertFalse(update.contains(".hide(") || update.contains(".show("))
         val change=main.substringAfter("override fun onConfigurationChanged(").substringBefore("override fun onPictureInPicture")
         assertTrue(change.contains("updatePhoneSystemBarContrast(newConfig)"))
+    }
+    @Test fun normalWindowAliasesAndManualUpdaterStayPlatformSafe() {
+        for (mode in listOf("values", "values-night")) {
+            val path="app/src/main/res/$mode/themes.xml"
+            val theme=listOf(File(path),File("../$path")).first{it.isFile}.readText()
+            assertTrue(theme.contains("@color/n2k02_window_background"))
+            assertTrue(theme.contains("@color/n2k02_control_accent"))
+            assertTrue(theme.contains("android:windowLightStatusBar"))
+            assertTrue(theme.contains("android:windowLightNavigationBar"))
+        }
+        // Media and transparent bridge/car surfaces remain independent.
+        assertFalse(source("MainActivity").contains("setBackgroundColor"))
+        val updater=source("LiveUpdater")
+        assertFalse(updater.contains("configureAutoInstall("))
+        assertTrue(updater.contains("UpdateInstallGuard { true }"))
     }
 }
