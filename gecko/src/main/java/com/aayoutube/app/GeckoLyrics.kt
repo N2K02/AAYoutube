@@ -93,17 +93,22 @@ internal object LyricsLookup {
 internal fun GeckoLyricsPanel(){
     val context=LocalContext.current
     val prefs=context.getSharedPreferences("lyrics",0)
-    dev.n2k02.theme.N2K02SettingsToggleRow(title="Enable lyrics",subtitle="Query the enabled lyric providers for the current track.",checked=LyricsPrefs.enabled,onCheckedChange={LyricsPrefs.set(context,"enabled",it)})
-    dev.n2k02.theme.N2K02SettingsToggleRow(title="Show lyrics overlay",subtitle="Display lyrics over the video when found.",checked=LyricsPrefs.shown,onCheckedChange={LyricsPrefs.set(context,"show",it)})
-    Text("Providers (priority order)",style=MaterialTheme.typography.titleMedium)
+    dev.n2k02.theme.N2K02SettingsGroup("Lyrics overlay"){
+        dev.n2k02.theme.N2K02SettingsToggleRow(title="Enable lyrics",subtitle="Query enabled providers for the current track.",checked=LyricsPrefs.enabled,onCheckedChange={LyricsPrefs.set(context,"enabled",it)})
+        dev.n2k02.theme.N2K02SettingsDivider()
+        dev.n2k02.theme.N2K02SettingsToggleRow(title="Show lyrics overlay",subtitle="Display lyrics over the video when opened from the floating menu.",checked=LyricsPrefs.shown,enabled=LyricsPrefs.enabled,onCheckedChange={LyricsPrefs.set(context,"show",it)})
+    }
     val order=remember(LyricsPrefs.revision){prefs.getString("providers",LyricsProviders.ORDER).orEmpty().split(",").mapNotNull{id->LyricsProvider.entries.firstOrNull{it.name==id}}.distinct()}
-    for((index,provider) in order.withIndex()){
-        Row(verticalAlignment=Alignment.CenterVertically){
-            Text(provider.title,modifier=Modifier.weight(1f))
-            TextButton(enabled=index>0,onClick={LyricsProviders.reorder(context,provider,-1)}){Text("↑")}
-            TextButton(enabled=index<order.lastIndex,onClick={LyricsProviders.reorder(context,provider,1)}){Text("↓")}
-            val checked=remember(provider,LyricsPrefs.revision){prefs.getBoolean("provider_"+provider.name,provider!=LyricsProvider.NETEASE)}
-            Switch(checked,onCheckedChange={prefs.edit().putBoolean("provider_"+provider.name,it).apply();LyricsPrefs.providersChanged()})
+    dev.n2k02.theme.N2K02SettingsGroup("Providers · priority order"){
+        for((index,provider) in order.withIndex()){
+            if(index>0)dev.n2k02.theme.N2K02SettingsDivider()
+            Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically){
+                Text(provider.title,modifier=Modifier.weight(1f),style=MaterialTheme.typography.bodyLarge)
+                TextButton(enabled=index>0,onClick={LyricsProviders.reorder(context,provider,-1)}){Text("↑")}
+                TextButton(enabled=index<order.lastIndex,onClick={LyricsProviders.reorder(context,provider,1)}){Text("↓")}
+                val checked=remember(provider,LyricsPrefs.revision){prefs.getBoolean("provider_"+provider.name,provider!=LyricsProvider.NETEASE)}
+                Switch(checked,onCheckedChange={prefs.edit().putBoolean("provider_"+provider.name,it).apply();LyricsPrefs.providersChanged()},enabled=LyricsPrefs.enabled)
+            }
         }
     }
 }
