@@ -2,8 +2,10 @@ package com.aayoutube.app
 
 import org.junit.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
+import kotlin.test.assertNull
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 class GeckoArtworkLoaderTest {
 
@@ -21,40 +23,64 @@ class GeckoArtworkLoaderTest {
 
     @Test
     fun `allowedUrl accepts ytimg`() {
-        assertTrue(GeckoArtworkLoader.allowedUrl("https://i.ytimg.com/vi/abc/hqdefault.jpg"))
+        assertEquals("https://i.ytimg.com/vi/abc/hqdefault.jpg", GeckoArtworkLoader.allowedUrl("https://i.ytimg.com/vi/abc/hqdefault.jpg"))
     }
 
     @Test
     fun `allowedUrl accepts ggpht`() {
-        assertTrue(GeckoArtworkLoader.allowedUrl("https://lh3.ggpht.com/abc/photo.jpg"))
+        assertEquals("https://lh3.ggpht.com/abc/photo.jpg", GeckoArtworkLoader.allowedUrl("https://lh3.ggpht.com/abc/photo.jpg"))
     }
 
     @Test
     fun `allowedUrl accepts googleusercontent`() {
-        assertTrue(GeckoArtworkLoader.allowedUrl("https://lh3.googleusercontent.com/abc"))
+        assertEquals("https://lh3.googleusercontent.com/abc", GeckoArtworkLoader.allowedUrl("https://lh3.googleusercontent.com/abc"))
     }
 
     @Test
     fun `allowedUrl rejects unknown hosts`() {
-        assertFalse(GeckoArtworkLoader.allowedUrl("https://evil.com/image.jpg"))
-        assertFalse(GeckoArtworkLoader.allowedUrl("https://notytimg.com/vi/abc/hq.jpg"))
+        assertEquals("", GeckoArtworkLoader.allowedUrl("https://evil.com/image.jpg"))
+        assertEquals("", GeckoArtworkLoader.allowedUrl("https://notytimg.com/vi/abc/hq.jpg"))
     }
 
     @Test
     fun `allowedUrl rejects non-https`() {
-        assertFalse(GeckoArtworkLoader.allowedUrl("http://i.ytimg.com/vi/abc/hqdefault.jpg"))
+        assertEquals("", GeckoArtworkLoader.allowedUrl("http://i.ytimg.com/vi/abc/hqdefault.jpg"))
     }
 
     @Test
-    fun `allowedUrl handles null and blank`() {
-        assertFalse(GeckoArtworkLoader.allowedUrl(""))
-        assertFalse(GeckoArtworkLoader.allowedUrl("   "))
+    fun `allowedUrl handles empty and blank`() {
+        assertEquals("", GeckoArtworkLoader.allowedUrl(""))
+        assertEquals("", GeckoArtworkLoader.allowedUrl("   "))
     }
 
+    @Test
+    fun `allowedUrl rejects credentials alternate ports fragments and suffix lookalikes`() {
+        for (url in listOf(
+            "https://user@i.ytimg.com/a",
+            "https://i.ytimg.com:8443/a",
+            "https://i.ytimg.com/a#fragment",
+            "https://i.ytimg.com.evil.example/a",
+            "https://evil-ytimg.com/a",
+        )) assertEquals("", GeckoArtworkLoader.allowedUrl(url))
+    }
+
+    @Test
+    fun `urlFor rejects malformed ids`() {
+        for (id in listOf("short", "abcdefghij/", "abcdefghijkl"))
+            assertEquals("", GeckoArtworkLoader.urlFor(id))
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], manifest = Config.NONE)
+class GeckoArtworkLoaderLifecycleTest {
     @Test
     fun `bitmapFor returns null for unknown url`() {
         val loader = GeckoArtworkLoader(width = 320) {}
-        assertEquals(null, loader.bitmapFor("https://i.ytimg.com/vi/unknown/hq.jpg"))
-        loader.shutdown()
+        try {
+            assertNull(loader.bitmapFor("https://i.ytimg.com/vi/unknown/hq.jpg"))
+        } finally {
+            loader.shutdown()
+        }
     }
 }
