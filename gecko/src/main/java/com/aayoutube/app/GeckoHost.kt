@@ -19,6 +19,12 @@ internal object GeckoHost {
     private const val HOME = "https://m.youtube.com/"
     private lateinit var context: Context
     private var runtime: GeckoRuntime? = null
+    var browserDataBusy by mutableStateOf(false)
+        private set
+    var browserDataMessage by mutableStateOf("")
+        private set
+    private var forceFreshHome=false
+    private var maintenancePlaceholder:GeckoSession?=null
     var session: GeckoSession? = null
         private set
     private var media by mutableStateOf<MediaSession?>(null)
@@ -137,7 +143,6 @@ internal object GeckoHost {
         private set
     private var currentPageIsYoutube=false
     private var canGoBack=false
-    fun openAccount(){open("https://m.youtube.com/account")}
     private var layoutPort:WebExtension.Port?=null
     private var phonePip=false
     private var phoneMini=false
@@ -163,6 +168,7 @@ internal object GeckoHost {
     private var browse:GeckoBrowseSession?=null
     val canUseAppMini get()=layoutPort!=null&&playing&&watchSelected&&!authenticationActive&&!carShown
     fun newBrowseSession(onVideo:(String)->Unit):GeckoBrowseSession? {
+        if(browserDataBusy)return null
         val rt=runtime?:return null
         val ext=layoutExtension?:return null
         browse?.close()
@@ -253,6 +259,7 @@ internal object GeckoHost {
         if(!ready){ready=true;s.loadUri(pendingUri)}
     }
     fun ensure(ctx: Context): GeckoSession {
+        if(browserDataBusy)return maintenancePlaceholder?:GeckoSession().also{maintenancePlaceholder=it}
         session?.let { return it }
         context=ctx.applicationContext
         GeckoLibrary.init(context)
@@ -271,7 +278,8 @@ internal object GeckoHost {
             .userAgentMode(if(GeckoPreferences.desktop) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP else GeckoSessionSettings.USER_AGENT_MODE_MOBILE)
             .viewportMode(if(GeckoPreferences.desktop) GeckoSessionSettings.VIEWPORT_MODE_DESKTOP else GeckoSessionSettings.VIEWPORT_MODE_MOBILE).build())
         session=s;fullscreen=false;lastSessionActive=null;lastPriority=null;pageProgress=0;pageLoading=false;pageProblem="";authenticationActive=false;currentPageIsYoutube=false;canGoBack=false
-        ready=false; pendingUri=if(context.getSharedPreferences("aay_features",Context.MODE_PRIVATE).getBoolean("resumeLastPage",false)) GeckoLibrary.url(GeckoLibrary.lastId,GeckoLibrary.lastSeconds)?:HOME else HOME
+        ready=false; pendingUri=if(!forceFreshHome&&context.getSharedPreferences("aay_features",Context.MODE_PRIVATE).getBoolean("resumeLastPage",false)) GeckoLibrary.url(GeckoLibrary.lastId,GeckoLibrary.lastSeconds)?:HOME else HOME
+        forceFreshHome=false
         val mine=++generation
         s.contentDelegate=object : GeckoSession.ContentDelegate {
             override fun onFullScreen(session:GeckoSession,fullScreen:Boolean){if(GeckoHost.session===session)fullscreen=fullScreen&&currentPageIsYoutube}
@@ -456,7 +464,7 @@ internal object GeckoHost {
         val priority=if(GeckoPolicy.highPriority(foreground,playing))GeckoSession.PRIORITY_HIGH else GeckoSession.PRIORITY_DEFAULT
         if(lastPriority!=priority){lastPriority=priority;s.setPriorityHint(priority)}
     }
-    fun open(url: String) { if(allowed(url)) { clearTransport();videoId="";lyricTrack=null;lyricClock=GeckoLyricClock();lastPageVideoId="";resetRecovery();resetSong();pendingUri=url; if(ready) session?.loadUri(url) } }
+    fun open(url: String) { if(!browserDataBusy&&allowed(url)) { clearTransport();videoId="";lyricTrack=null;lyricClock=GeckoLyricClock();lastPageVideoId="";resetRecovery();resetSong();pendingUri=url; if(ready) session?.loadUri(url) } }
     fun search(query: String) { open("https://m.youtube.com/results?search_query=${java.net.URLEncoder.encode(query,"UTF-8")}") }
     fun home()=open(HOME)
     fun back() { if(fullscreen) session?.exitFullScreen() else if(canGoBack) session?.goBack() else if(authenticationActive) home() }
@@ -473,7 +481,24 @@ internal object GeckoHost {
     fun previous()=skipTrack(false)
     fun seek(ms: Long) { if(supports(MediaSession.Feature.SEEK_TO)) GeckoPolicy.seek(ms,durationMs)?.let { media?.seekTo(it / 1000.0,false) } }
     fun stopPlayback() { pauseRequested=true;stalls=0;media?.stop(); updatePlaying(false); GeckoPlaybackService.instance?.finishPlayback() }
-    fun quit() {
+    fun clearBrowserData(action:GeckoBrowserDataAction,detachView:()->Unit){
+        val rt=runtime
+        if(!GeckoBrowserDataPolicy.canStart(browserDataBusy,carShown,rt!=null)){browserDataMessage="Browser data cannot be cleared right now.";return}
+        browserDataBusy=true;browserDataMessage="";forceFreshHome=true
+        fun complete(success:Boolean){
+            maintenancePlaceholder=null
+            browserDataMessage=if(success)action.success else "Could not finish clearing browser data. Please retry."
+            status="Browser data maintenance finished";browserDataBusy=false
+            log("browser data action=${action.name} success=$success")
+        }
+        try{
+            detachView()
+            closeBrowser("Clearing browser data")
+            requireNotNull(rt).storageController.clearData(action.flags).accept({handler.post{complete(true)}},{handler.post{complete(false)}})
+        }catch(_:RuntimeException){complete(false)}
+    }
+    fun quit(){if(!browserDataBusy)closeBrowser("Stopped")}
+    private fun closeBrowser(finalStatus:String) {
         browse?.close();browse=null
         layoutPort?.disconnect();layoutPort=null;phonePip=false;phoneMini=false;layoutExtension=null;clearTransport()
         GeckoSleep.cancel();fullscreen=false;lyricTrack=null;lyricClock=GeckoLyricClock();videoId="";lastPageVideoId="";generation++; ready=false; handler.removeCallbacks(thermalSample)
@@ -481,7 +506,7 @@ internal object GeckoHost {
         session=null;media=null;resetMediaState();playing=false;lastSessionActive=null;lastPriority=null;loadEpoch++;pageLoading=false;pageProblem=""
         screenVisible=false;browserVisible=false;phoneStarted=false;phoneBrowserVisible=false;carShown=false;hiddenSince=-1L;songReduced=false;foreground=false;thermalLevel=0;thermalChanged=0;thermalCalm=Long.MIN_VALUE/2
         GeckoPlaybackService.instance?.finishPlayback()
-        oldMedia?.stop();oldSession?.close();authenticationActive=false;currentPageIsYoutube=false;canGoBack=false;status="Stopped"
+        oldMedia?.stop();oldSession?.close();authenticationActive=false;currentPageIsYoutube=false;canGoBack=false;status=finalStatus
     }
     private fun updatePlaying(value: Boolean) {
         if(value && (!GeckoPolicy.allowPlayback(currentPageIsYoutube,authenticationActive)||GeckoPolicy.pauseForVisibility(backgroundAudio,screenVisible,true))) {

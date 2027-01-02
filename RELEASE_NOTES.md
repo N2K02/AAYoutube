@@ -1,6 +1,6 @@
 ## Experimental
 - Fixed: Gecko PiP lifecycle, rendering stability and media notification controls.
-- Fixed: Separate YouTube account settings and remove the Logs submenu.
+- Added: Browser cache, cookie clearing and local YouTube sign-out controls.
 - Improved: Gecko video-only PiP layout and continuity of a single playback session.
 - Improved: Floating Home restores the app mini player over a temporary browse-only Gecko surface, keeping the existing playback session.
 - Improved: Explicit hardware video decoding preference and low-memory detection.

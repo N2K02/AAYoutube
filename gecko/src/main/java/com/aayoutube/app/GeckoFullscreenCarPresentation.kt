@@ -93,6 +93,8 @@ internal class GeckoFullscreenCarPresentation(
 
     /** Return the Surface used by GeckoDisplay for rendering. */
     fun contentSurface(): Surface? = surfaceView?.holder?.surface
+    var onSurfaceReady: ((Surface) -> Unit)? = null
+    var onSurfaceGone: (() -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         savedStateController.performAttach()
@@ -120,7 +122,7 @@ internal class GeckoFullscreenCarPresentation(
         val sv = SurfaceView(context).also { surfaceView = it }
         sv.holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(holder: SurfaceHolder) {
-                // GeckoDisplay is managed by GeckoFullscreenCarService
+                onSurfaceReady?.invoke(holder.surface)
             }
 
             override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
@@ -128,7 +130,7 @@ internal class GeckoFullscreenCarPresentation(
             }
 
             override fun surfaceDestroyed(holder: SurfaceHolder) {
-                // GeckoDisplay is released by GeckoFullscreenCarService
+                onSurfaceGone?.invoke()
             }
         })
         root.addView(sv, FrameLayout.LayoutParams(-1, -1))

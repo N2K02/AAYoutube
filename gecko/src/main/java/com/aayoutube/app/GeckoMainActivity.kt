@@ -96,17 +96,21 @@ class GeckoMainActivity : ComponentActivity() {
             // Use Gecko's default SurfaceView; establish stacking once before attaching.
             // The browse SurfaceView stays below the original player, both below Compose controls.
             for(i in 0 until player.childCount)(player.getChildAt(i) as? android.view.SurfaceView)?.setZOrderMediaOverlay(true)
-            player.setSession(GeckoHost.ensure(this))
+            if(!GeckoHost.browserDataBusy)player.setSession(GeckoHost.ensure(this))
         }
         GeckoHost.uiEvent("view attached")
         view=browser
         mini=savedInstanceState?.getBoolean("mini")==true&&GeckoHost.canUseAppMini
         GeckoHost.phoneMiniLayout(mini)
-        if(savedInstanceState==null) handle(intent)
+        if(savedInstanceState==null&&!GeckoHost.browserDataBusy) handle(intent)
         setContent { AAYoutubeTheme {
             LaunchedEffect(started,settings,pip,autoPip,mini,GeckoHost.playing,GeckoHost.thermalLevel,GeckoHost.authenticationActive,GeckoHost.carShown) { updatePip() }
             LaunchedEffect(GeckoHost.carShown,GeckoHost.authenticationActive){if(GeckoHost.carShown||GeckoHost.authenticationActive)changeMini(false)}
             LaunchedEffect(GeckoHost.status){if(GeckoHost.status=="Stopped")finishAndRemoveTask()}
+            LaunchedEffect(GeckoHost.browserDataBusy){
+                if(!GeckoHost.browserDataBusy&&GeckoHost.status!="Stopped"&&browser.session==null){browser.setSession(GeckoHost.ensure(this@GeckoMainActivity));syncVisibility()}
+            }
+            if(GeckoHost.browserDataBusy)AlertDialog(onDismissRequest={},title={Text("Clearing browser data")},text={Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(16.dp)){CircularProgressIndicator(Modifier.size(24.dp));Text("Please keep the app open.")}},confirmButton={})
             LaunchedEffect(GeckoHost.fullscreen,pip,settings){
                 val bars=WindowCompat.getInsetsController(window,window.decorView)
                 bars.systemBarsBehavior=WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -169,7 +173,7 @@ class GeckoMainActivity : ComponentActivity() {
                         GeckoSettingsScreen(page=GeckoSettingsPage.fromKey(subpage),
                             onSelect={subpage=it.key},
                             onHome={changeSettings(false)},
-                            onAccount={changeMini(false);changeSettings(false);GeckoHost.openAccount()},
+                            onBrowserData={action->changeMini(false);GeckoHost.clearBrowserData(action){view?.releaseSession()}},
                             onQuit={GeckoHost.quit();finishAndRemoveTask()},
                             pipSupported=pipSupported,autoPip=autoPip,
                             onAutoPip={autoPip=it;prefs.edit().putBoolean("auto_pip",it).apply();getSharedPreferences("aay_features",MODE_PRIVATE).edit().putBoolean("autoPip",it).apply();updatePip()},
@@ -187,6 +191,7 @@ class GeckoMainActivity : ComponentActivity() {
     private fun changeSettings(open:Boolean) {if(open)GeckoHost.exitFullscreen();settings=open;subpage="";GeckoHost.uiEvent(if(open)"settings opened" else "browser shown");if(!open)revealRail();syncVisibility()}
     private fun syncVisibility(){val visible=GeckoPolicy.phoneVisible(started,pip,pipPending);GeckoHost.visibility(visible,pip||pipPending||!settings);updatePip()}
     private fun handle(intent:Intent?) {
+        if(GeckoHost.browserDataBusy)return
         if(intent?.action=="android.media.action.MEDIA_PLAY_FROM_SEARCH"){
             val query=intent.getStringExtra(android.app.SearchManager.QUERY).orEmpty().trim().take(250)
             if(query.isNotEmpty()){changeMini(false);changeSettings(false);GeckoHost.search(query)}

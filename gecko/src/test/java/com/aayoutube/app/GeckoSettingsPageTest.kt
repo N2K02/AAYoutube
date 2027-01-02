@@ -10,8 +10,10 @@ class GeckoSettingsPageTest{
         all.forEach{assertEquals(it,GeckoSettingsPage.fromKey(it.key))}
         assertEquals(GeckoSettingsPage.ROOT,GeckoSettingsPage.fromKey("unknown"))
         assertEquals(GeckoSettingsPage.ROOT,GeckoSettingsPage.fromKey("Logs"))
+        assertEquals(GeckoSettingsPage.BROWSER_DATA,GeckoSettingsPage.fromKey("YouTube account"))
+        assertEquals("Browser data",GeckoSettingsPage.BROWSER_DATA.title)
         assertEquals(GeckoSettingsPage.ROOT,GeckoSettingsPage.fromKey(""))
         assertEquals(listOf("Playback","Tools","App"),GeckoSettingsPage.sections.keys.toList())
-        assertEquals(listOf(GeckoSettingsPage.ACCOUNT,GeckoSettingsPage.INFO,GeckoSettingsPage.UPDATES),GeckoSettingsPage.sections["App"])
+        assertEquals(listOf(GeckoSettingsPage.BROWSER_DATA,GeckoSettingsPage.INFO,GeckoSettingsPage.UPDATES),GeckoSettingsPage.sections["App"])
     }
 }

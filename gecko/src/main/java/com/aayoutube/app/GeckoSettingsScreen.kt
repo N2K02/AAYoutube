@@ -27,11 +27,11 @@ internal enum class GeckoSettingsPage(val key:String,val title:String,val sectio
     TIMER("Sleep timer","Sleep timer","Playback","Stop playback after a chosen duration"),
     AUTO("Android Auto","Android Auto","Tools","Car media controls and compatibility"),
     LYRICS("Lyrics","Lyrics","Tools","Overlay and lyrics provider preferences"),
-    ACCOUNT("YouTube account","YouTube account","App","Manage your YouTube account"),
+    BROWSER_DATA("Browser data","Browser data","App","Cache, cookies and YouTube sign-out"),
     INFO("Info","Info","App","App version and embedded engine"),
     UPDATES("About & updates","About & updates","App","Version, release channel and updates");
     companion object {
-        fun fromKey(key:String)=entries.firstOrNull{it.key==key}?:ROOT
+        fun fromKey(key:String)=if(key=="YouTube account")BROWSER_DATA else entries.firstOrNull{it.key==key}?:ROOT
         val sections get()=entries.filter{it!=ROOT}.groupBy{it.section}
     }
 }
@@ -43,12 +43,12 @@ private val GeckoSettingsPage.icon:ImageVector get()=when(this){
     GeckoSettingsPage.AUTO->Icons.Filled.DirectionsCar
     GeckoSettingsPage.LYRICS->Icons.Filled.MusicNote
     GeckoSettingsPage.INFO->Icons.Filled.Info
-    GeckoSettingsPage.ACCOUNT->Icons.Filled.AccountCircle
+    GeckoSettingsPage.BROWSER_DATA->Icons.Filled.Storage
     GeckoSettingsPage.UPDATES->Icons.Filled.SystemUpdate
 }
 
 @Composable
-internal fun GeckoSettingsScreen(page:GeckoSettingsPage,onSelect:(GeckoSettingsPage)->Unit,onHome:()->Unit,onAccount:()->Unit,onQuit:()->Unit,pipSupported:Boolean,autoPip:Boolean,onAutoPip:(Boolean)->Unit,openSaved:(String,Long)->Unit){
+internal fun GeckoSettingsScreen(page:GeckoSettingsPage,onSelect:(GeckoSettingsPage)->Unit,onHome:()->Unit,onBrowserData:(GeckoBrowserDataAction)->Unit,onQuit:()->Unit,pipSupported:Boolean,autoPip:Boolean,onAutoPip:(Boolean)->Unit,openSaved:(String,Long)->Unit){
     val holder=rememberSaveableStateHolder()
     Column(Modifier.fillMaxSize()){
         Surface(color=MaterialTheme.colorScheme.surface){
@@ -93,7 +93,7 @@ internal fun GeckoSettingsScreen(page:GeckoSettingsPage,onSelect:(GeckoSettingsP
                             }
                         }
                         GeckoSettingsPage.INFO->GeckoInfoPanel()
-                        GeckoSettingsPage.ACCOUNT->GeckoAccountPanel(onAccount)
+                        GeckoSettingsPage.BROWSER_DATA->GeckoBrowserDataPanel(onBrowserData)
                         GeckoSettingsPage.UPDATES->Unit
                     }
                 }
@@ -131,11 +131,23 @@ private fun GeckoSettingsMenu(onSelect:(GeckoSettingsPage)->Unit){
     }
 }
 @Composable
-private fun GeckoAccountPanel(onAccount:()->Unit){
-    N2K02SettingsGroup("YouTube account"){
-        GeckoDetail("Persistent browser profile","Your existing YouTube session is retained. YouTube displays the actual account status on its own page.")
+private fun GeckoBrowserDataPanel(onBrowserData:(GeckoBrowserDataAction)->Unit){
+    var confirmation by remember { mutableStateOf<GeckoBrowserDataAction?>(null) }
+    val enabled=!GeckoHost.browserDataBusy&&!GeckoHost.carShown
+    N2K02SettingsGroup("Storage"){
+        N2K02SettingsRow(title="Clear cache",icon=Icons.Filled.DeleteSweep,subtitle="Remove temporary images and web files. Keep your sign-in.",onClick={if(enabled)confirmation=GeckoBrowserDataAction.CACHE})
         N2K02SettingsDivider()
-        N2K02SettingsRow(title="Manage account",icon=Icons.Filled.AccountCircle,subtitle="Open YouTube account settings",onClick=onAccount)
+        N2K02SettingsRow(title="Clear cookies",icon=Icons.Filled.Cookie,subtitle="Remove website cookies. You may need to sign in again.",onClick={if(enabled)confirmation=GeckoBrowserDataAction.COOKIES})
+    }
+    N2K02SettingsGroup("Account"){
+        N2K02SettingsRow(title="Sign out of YouTube",icon=Icons.Filled.Logout,subtitle="Remove the saved browser login and website session data.",onClick={if(enabled)confirmation=GeckoBrowserDataAction.SIGN_OUT})
+    }
+    if(GeckoHost.carShown)Text("Disconnect Android Auto before clearing browser data.",Modifier.padding(horizontal=16.dp),color=MaterialTheme.colorScheme.onSurfaceVariant)
+    if(GeckoHost.browserDataMessage.isNotEmpty())Text(GeckoHost.browserDataMessage,Modifier.padding(horizontal=16.dp),color=MaterialTheme.colorScheme.onSurfaceVariant)
+    confirmation?.let{action->
+        AlertDialog(onDismissRequest={confirmation=null},title={Text(action.title+"?")},text={Text(action.confirmation)},confirmButton={
+            TextButton(onClick={confirmation=null;if(enabled)onBrowserData(action)}){Text(action.title)}
+        },dismissButton={TextButton(onClick={confirmation=null}){Text("Cancel")}})
     }
 }
 @Composable
