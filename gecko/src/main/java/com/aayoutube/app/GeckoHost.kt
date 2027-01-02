@@ -31,13 +31,13 @@ internal object GeckoHost {
 
     // ---- Car projection state -----------------------------------------------
     /** Whether Android Auto video projection is connected. */
-    var carShown by mutableStateOf(false)
-        private set
+    private var carShownState by mutableStateOf(false)
+    val carShown: Boolean get() = carShownState
     private var phoneStarted=false
     private var phoneBrowserVisible=false
     fun setCarShown(value:Boolean){
         if(carShown==value)return
-        carShown=value
+        carShownState=value
         visibility(phoneStarted,phoneBrowserVisible)
         GeckoPlaybackService.instance?.carVisibilityChanged(value)
     }
@@ -504,7 +504,7 @@ internal object GeckoHost {
         GeckoSleep.cancel();fullscreen=false;lyricTrack=null;lyricClock=GeckoLyricClock();videoId="";lastPageVideoId="";generation++; ready=false; handler.removeCallbacks(thermalSample)
         val oldSession=session;val oldMedia=media
         session=null;media=null;resetMediaState();playing=false;lastSessionActive=null;lastPriority=null;loadEpoch++;pageLoading=false;pageProblem=""
-        screenVisible=false;browserVisible=false;phoneStarted=false;phoneBrowserVisible=false;carShown=false;hiddenSince=-1L;songReduced=false;foreground=false;thermalLevel=0;thermalChanged=0;thermalCalm=Long.MIN_VALUE/2
+        screenVisible=false;browserVisible=false;phoneStarted=false;phoneBrowserVisible=false;carShownState=false;hiddenSince=-1L;songReduced=false;foreground=false;thermalLevel=0;thermalChanged=0;thermalCalm=Long.MIN_VALUE/2
         GeckoPlaybackService.instance?.finishPlayback()
         oldMedia?.stop();oldSession?.close();authenticationActive=false;currentPageIsYoutube=false;canGoBack=false;status=finalStatus
     }
