@@ -118,6 +118,8 @@ class PublicReleaseContract(unittest.TestCase):
         validation = (ROOT / '.github/workflows/validate-pr.yml').read_text()
         self.assertIn(':app:testDebugUnitTest', validation)
         self.assertIn(':gecko:testDebugUnitTest', validation)
+        self.assertIn('releaseSource = WebViewReleaseSource()', (ROOT / 'app/src/main/java/com/aayoutube/app/LiveUpdater.kt').read_text())
+        self.assertIn('releaseSource=GeckoReleaseSource()', (ROOT / 'gecko/src/main/java/com/aayoutube/app/GeckoUpdater.kt').read_text())
 
     def test_both_channels_keep_real_version_metadata(self):
         workflows = [p.read_text() for p in (ROOT / '.github/workflows').glob('*.yml')]

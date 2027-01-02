@@ -51,7 +51,9 @@ internal object LiveUpdater {
             installedVersionCode = versionCode(),
             experimentalEnabled = enabled,
         ),
-        offerPreferences = prefs(),
+        releaseSource = WebViewReleaseSource(),
+        // Keep the user's opt-in, but invalidate any previously cached cross-engine offer.
+        offerPreferences = app.getSharedPreferences("webview_tracked_updater_v1", Context.MODE_PRIVATE),
     )
 
     private fun logInitializationFailure(error: Exception) {
