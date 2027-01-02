@@ -26,6 +26,7 @@ import androidx.car.app.validation.HostValidator
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import org.mozilla.geckoview.GeckoDisplay
+import org.mozilla.geckoview.GeckoSession
 
 /**
  * Modern AndroidX Car App Library entry for fullscreen YouTube projection via GeckoView.
@@ -62,6 +63,7 @@ class GeckoFullscreenCarService : CarAppService() {
         private var virtualDisplay: VirtualDisplay? = null
         private var presentation: GeckoFullscreenCarPresentation? = null
         private var geckoDisplay: GeckoDisplay? = null
+        private var displayOwner: GeckoSession? = null
         private var hostSurface: Surface? = null
         private var surfaceWidth = 0
         private var surfaceHeight = 0
@@ -188,19 +190,20 @@ class GeckoFullscreenCarService : CarAppService() {
             )
             val display = virtualDisplay?.display ?: run { releaseDisplay(); return }
 
-            presentation = GeckoFullscreenCarPresentation(
+            val nextPresentation = GeckoFullscreenCarPresentation(
                 context = getCarContext(),
                 display = display,
                 carToken = carToken,
                 onQuit = { quitFromCar() },
-            ).also {
-                it.show()
-                it.updateVisibleArea(surfaceWidth, surfaceHeight, visibleArea)
-            }
+            )
+            presentation = nextPresentation
+            nextPresentation.onSurfaceReady = { if(presentation===nextPresentation && geckoDisplay==null) acquireGeckoDisplay() }
+            nextPresentation.onSurfaceGone = { if(presentation===nextPresentation) releaseGeckoDisplay() }
+            nextPresentation.show()
+            nextPresentation.updateVisibleArea(surfaceWidth, surfaceHeight, visibleArea)
             resetPointer()
-
-            // Acquire GeckoDisplay and attach to the VirtualDisplay's surface
-            acquireGeckoDisplay()
+            // Surface creation may be asynchronous; the callback retries when it is ready.
+            if(geckoDisplay==null && nextPresentation.contentSurface()?.isValid==true) acquireGeckoDisplay()
         }
 
         override fun onVisibleAreaChanged(visibleArea: Rect) {
@@ -223,29 +226,30 @@ class GeckoFullscreenCarService : CarAppService() {
 
         private fun acquireGeckoDisplay() {
             val session = GeckoHost.session ?: return
+            val displaySurface = presentation?.contentSurface()?.takeIf { it.isValid } ?: return
+            if(surfaceWidth<=0||surfaceHeight<=0)return
             releaseGeckoDisplay()
-            val gd = session.acquireDisplay()
+            val gd = try { session.acquireDisplay() } catch (_: IllegalStateException) {
+                Log.w(TAG, "Gecko display already in use; keeping existing playback")
+                return
+            }
+            displayOwner = session
             geckoDisplay = gd
             val gen = ++generation
             Log.i(TAG, "GeckoDisplay acquired gen=$gen")
 
-            val p = presentation ?: return
-            val displaySurface = p.contentSurface()
-            if (displaySurface != null && displaySurface.isValid) {
-                gd.surfaceChanged(
-                    GeckoDisplay.SurfaceInfo.Builder(displaySurface)
-                        .size(surfaceWidth, surfaceHeight)
-                        .build()
-                )
-                Log.i(TAG, "GeckoDisplay surfaceChanged ${surfaceWidth}x${surfaceHeight}")
-            }
+            gd.surfaceChanged(
+                GeckoDisplay.SurfaceInfo.Builder(displaySurface).size(surfaceWidth,surfaceHeight).build()
+            )
+            Log.i(TAG, "GeckoDisplay surfaceChanged ${surfaceWidth}x${surfaceHeight}")
         }
 
         private fun releaseGeckoDisplay() {
             val gd = geckoDisplay ?: return
             geckoDisplay = null
-            gd.surfaceDestroyed()
-            GeckoHost.session?.releaseDisplay(gd)
+            val owner = displayOwner
+            displayOwner = null
+            try { gd.surfaceDestroyed() } finally { owner?.releaseDisplay(gd) }
             Log.i(TAG, "GeckoDisplay released")
         }
 
@@ -316,8 +320,11 @@ class GeckoFullscreenCarService : CarAppService() {
         private fun releaseDisplay() {
             releaseGeckoDisplay()
             detachHostSurface()
-            presentation?.dismiss()
+            val oldPresentation = presentation
             presentation = null
+            oldPresentation?.onSurfaceReady = null
+            oldPresentation?.onSurfaceGone = null
+            oldPresentation?.dismiss()
             virtualDisplay?.release()
             virtualDisplay = null
             surfaceWidth = 0

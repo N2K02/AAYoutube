@@ -61,6 +61,7 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.google.android.apps.auto.sdk.CarActivity
 import kotlinx.coroutines.delay
 import org.mozilla.geckoview.GeckoDisplay
+import org.mozilla.geckoview.GeckoSession
 
 /**
  * Legacy AABrowser CarActivity for Gecko variant.
@@ -90,6 +91,7 @@ class GeckoLegacyProjectionActivity : CarActivity(),
     private val handler = Handler(Looper.getMainLooper())
     private var surfaceView: SurfaceView? = null
     private var geckoDisplay: GeckoDisplay? = null
+    private var displayOwner: GeckoSession? = null
     private var surfaceWidth = 0
     private var surfaceHeight = 0
     private var isActivityDestroyed = false
@@ -181,7 +183,11 @@ class GeckoLegacyProjectionActivity : CarActivity(),
     private fun acquireGeckoDisplay(holder: SurfaceHolder) {
         val session = GeckoHost.session ?: return
         releaseGeckoDisplay()
-        val gd = session.acquireDisplay()
+        val gd = try { session.acquireDisplay() } catch (_: IllegalStateException) {
+            Log.w(TAG, "Gecko display already in use; keeping existing playback")
+            return
+        }
+        displayOwner = session
         geckoDisplay = gd
         val surface = holder.surface
         if (surface.isValid) {
@@ -200,8 +206,9 @@ class GeckoLegacyProjectionActivity : CarActivity(),
     private fun releaseGeckoDisplay() {
         val gd = geckoDisplay ?: return
         geckoDisplay = null
-        gd.surfaceDestroyed()
-        GeckoHost.session?.releaseDisplay(gd)
+        val owner = displayOwner
+        displayOwner = null
+        try { gd.surfaceDestroyed() } finally { owner?.releaseDisplay(gd) }
         Log.i(TAG, "GeckoDisplay released")
     }
 
