@@ -26,6 +26,15 @@ internal object GeckoHost {
     // ---- Car projection state -----------------------------------------------
     /** Whether Android Auto video projection is connected. */
     var carShown by mutableStateOf(false)
+        private set
+    private var phoneStarted=false
+    private var phoneBrowserVisible=false
+    fun setCarShown(value:Boolean){
+        if(carShown==value)return
+        carShown=value
+        visibility(phoneStarted,phoneBrowserVisible)
+        GeckoPlaybackService.instance?.carVisibilityChanged(value)
+    }
     /** Called by the modern FullscreenCarService when it expects video projection. */
     fun expectCarVideo() { log("car video projection expected") }
     // ---- End car state ------------------------------------------------------
@@ -138,6 +147,7 @@ internal object GeckoHost {
     private fun clearTransport(){domNext=false;domPrevious=false;domSeek=false}
     fun canSkip(forward:Boolean)=hasMedia&&GeckoPolicy.skipAvailable(supports(if(forward)MediaSession.Feature.NEXT_TRACK else MediaSession.Feature.PREVIOUS_TRACK),supports(MediaSession.Feature.SEEK_TO)&&positionMs>=0,watchSelected&&layoutPort!=null&&(if(forward)domNext else domPrevious),watchSelected&&layoutPort!=null&&domSeek)
     private fun skipTrack(forward:Boolean){
+        if(!hasMedia)return
         val nativeTrack=supports(if(forward)MediaSession.Feature.NEXT_TRACK else MediaSession.Feature.PREVIOUS_TRACK)
         val nativeSeek=supports(MediaSession.Feature.SEEK_TO)&&positionMs>=0
         val domTrack=watchSelected&&layoutPort!=null&&(if(forward)domNext else domPrevious)
@@ -394,7 +404,7 @@ internal object GeckoHost {
                         }
                         if(d.optString("kind")=="playerState"){
                             val id=d.optString("id").takeIf(GeckoLibrary::validId).orEmpty()
-                            if(id!=lastPageVideoId){clearTransport();lastPageVideoId=id;videoId="";lyricTrack=null;lyricClock=GeckoLyricClock();resetRecovery();resetSong()}
+                            if(id!=lastPageVideoId){clearTransport();lastPageVideoId=id;videoId="";lyricTrack=null;lyricClock=GeckoLyricClock();resetRecovery();resetSong();GeckoPlaybackService.instance?.refresh()}
                             if(id.isNotEmpty() && d.optBoolean("played")){
                                 val duration=d.optLong("durationMs",-1)
                                 val name=d.optString("title").take(200).removeSuffix(" - YouTube")
@@ -427,6 +437,7 @@ internal object GeckoHost {
         return s
     }
     fun visibility(started: Boolean,browserVisible: Boolean) {
+        phoneStarted=started;phoneBrowserVisible=browserVisible
         val active=GeckoPolicy.sessionActive(started,carShown)
         if(foreground!=started||this.browserVisible!=(started&&browserVisible||carShown))log("visibility started=$started browser=$active")
         foreground=started
@@ -468,7 +479,7 @@ internal object GeckoHost {
         GeckoSleep.cancel();fullscreen=false;lyricTrack=null;lyricClock=GeckoLyricClock();videoId="";lastPageVideoId="";generation++; ready=false; handler.removeCallbacks(thermalSample)
         val oldSession=session;val oldMedia=media
         session=null;media=null;resetMediaState();playing=false;lastSessionActive=null;lastPriority=null;loadEpoch++;pageLoading=false;pageProblem=""
-        screenVisible=false;browserVisible=false;hiddenSince=-1L;songReduced=false;foreground=false;thermalLevel=0;thermalChanged=0;thermalCalm=Long.MIN_VALUE/2
+        screenVisible=false;browserVisible=false;phoneStarted=false;phoneBrowserVisible=false;carShown=false;hiddenSince=-1L;songReduced=false;foreground=false;thermalLevel=0;thermalChanged=0;thermalCalm=Long.MIN_VALUE/2
         GeckoPlaybackService.instance?.finishPlayback()
         oldMedia?.stop();oldSession?.close();authenticationActive=false;currentPageIsYoutube=false;canGoBack=false;status="Stopped"
     }
@@ -481,10 +492,10 @@ internal object GeckoHost {
         if(changed){handler.removeCallbacks(thermalSample);if(value) handler.post(thermalSample) else stalls=0}
         syncPriority()
         GeckoPlaybackService.instance?.let {
-            if(value && foreground && changed) runCatching { context.startForegroundService(Intent(context,GeckoPlaybackService::class.java)) }
+            if(value && GeckoPolicy.canStartPlaybackService(foreground,carShown) && changed) runCatching { context.startForegroundService(Intent(context,GeckoPlaybackService::class.java)) }
             it.refresh(); return
         }
-        if(value && foreground) {
+        if(value && GeckoPolicy.canStartPlaybackService(foreground,carShown)) {
             try { context.startForegroundService(Intent(context,GeckoPlaybackService::class.java)) }
             catch(_:RuntimeException) { media?.pause(); playing=false; log("Media service unavailable") }
         } else if(value) { media?.pause(); playing=false; log("Background start rejected without media service") }

@@ -28,21 +28,7 @@ class GeckoPlaybackService : MediaBrowserService() {
             private set
         private const val CHANNEL="aay_gecko_media"
         private const val ID=703
-        private const val ACTION_CAR_ATTACHED="com.aayoutube.app.CAR_ATTACHED"
-        private const val ACTION_CAR_DETACHED="com.aayoutube.app.CAR_DETACHED"
 
-        /** Called by the car screen when it is created / destroyed. */
-        fun carAttached(context: android.content.Context, attached: Boolean) {
-            runCatching {
-                val intent = Intent(context, GeckoPlaybackService::class.java)
-                    .setAction(if (attached) ACTION_CAR_ATTACHED else ACTION_CAR_DETACHED)
-                if (android.os.Build.VERSION.SDK_INT >= 26) {
-                    context.startForegroundService(intent)
-                } else {
-                    context.startService(intent)
-                }
-            }.onFailure { android.util.Log.w("GeckoMedia", "Car foreground request failed: ${it.javaClass.simpleName}") }
-        }
     }
     private lateinit var controls: MediaSession
     private val handler=Handler(Looper.getMainLooper())
@@ -57,6 +43,12 @@ class GeckoPlaybackService : MediaBrowserService() {
     private var lastState:String?=null
     private var lastMetadata:List<Any>?=null
     private var carAttached=false
+    internal fun carVisibilityChanged(attached:Boolean){
+        carAttached=attached
+        handler.removeCallbacks(idle);handler.removeCallbacks(demote)
+        if(attached){stopping=false;if(GeckoHost.playing)refresh()}
+        else if(!GeckoHost.playing&&hadPlayback)refresh()
+    }
     private val demote=Runnable { if(!GeckoHost.playing&&!carAttached&&foreground){stopForeground(STOP_FOREGROUND_DETACH);foreground=false} }
     private val idle=Runnable { if(!GeckoHost.playing && !carAttached) finishPlayback() }
     private val noisy=object:BroadcastReceiver(){
@@ -65,7 +57,7 @@ class GeckoPlaybackService : MediaBrowserService() {
         }
     }
     override fun onCreate() {
-        super.onCreate(); instance=this
+        super.onCreate(); instance=this;carAttached=GeckoHost.carShown
         GeckoLibrary.init(this)
         val filter=IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
         if(Build.VERSION.SDK_INT>=33) registerReceiver(noisy,filter,Context.RECEIVER_NOT_EXPORTED)
@@ -115,24 +107,10 @@ class GeckoPlaybackService : MediaBrowserService() {
         sessionToken=controls.sessionToken
     }
     override fun onStartCommand(intent: Intent?,flags: Int,startId: Int): Int {
-        when (intent?.action) {
-            ACTION_CAR_ATTACHED -> {
-                carAttached=true
-                handler.removeCallbacks(idle)
-                stopping=false
-                if (GeckoHost.playing || GeckoHost.hasMedia) refresh(requireForeground=true)
-                return START_NOT_STICKY
-            }
-            ACTION_CAR_DETACHED -> {
-                carAttached=false
-                if (!GeckoHost.playing) {
-                    val remaining=(pauseDeadline-SystemClock.elapsedRealtime()).coerceAtLeast(0L)
-                    if (remaining==0L) finishPlayback() else handler.postDelayed(idle,remaining)
-                }
-                return START_NOT_STICKY
-            }
+        if (intent?.action != null || GeckoHost.session == null || !GeckoHost.playing) {
+            if(!foreground)stopSelf(startId)
+            return START_NOT_STICKY
         }
-        if (intent?.action != null || GeckoHost.session == null) { if (!GeckoHost.playing) stopSelf(startId); return START_NOT_STICKY }
         stopping=false
         refresh(requireForeground=intent?.action==null); return START_NOT_STICKY
     }
@@ -146,15 +124,15 @@ class GeckoPlaybackService : MediaBrowserService() {
             if(GeckoHost.durationMs>=0)metadata.putLong(MediaMetadata.METADATA_KEY_DURATION,GeckoHost.durationMs)
             controls.setMetadata(metadata.build());lastMetadata=metadataKey
         }
-        var actions=PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP or PlaybackState.ACTION_PLAY_FROM_SEARCH or PlaybackState.ACTION_PLAY_FROM_MEDIA_ID or PlaybackState.ACTION_FAST_FORWARD or PlaybackState.ACTION_REWIND
+        var actions=PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP or PlaybackState.ACTION_PLAY_FROM_SEARCH or PlaybackState.ACTION_PLAY_FROM_MEDIA_ID
         if(GeckoHost.canSkip(true)) actions=actions or PlaybackState.ACTION_SKIP_TO_NEXT
         if(GeckoHost.canSkip(false)) actions=actions or PlaybackState.ACTION_SKIP_TO_PREVIOUS
-        if(GeckoHost.supports(GeckoMediaSession.Feature.SEEK_TO)) actions=actions or PlaybackState.ACTION_SEEK_TO
+        if(GeckoHost.supports(GeckoMediaSession.Feature.SEEK_TO)) actions=actions or PlaybackState.ACTION_SEEK_TO or PlaybackState.ACTION_FAST_FORWARD or PlaybackState.ACTION_REWIND
         val state=if(playing) PlaybackState.STATE_PLAYING else if(GeckoHost.hasMedia) PlaybackState.STATE_PAUSED else PlaybackState.STATE_NONE
         val mask=if(GeckoHost.hasMedia)actions else 0L
-        val key="$state/$mask/${GeckoHost.positionMs/1000}/${GeckoHost.speed}"
-        if(lastState!=key){lastState=key;controls.setPlaybackState(PlaybackState.Builder().setActions(mask)
-            .setState(state,GeckoHost.positionMs,if(playing) GeckoHost.speed else 0f).build())}
+        val key="${GeckoHost.videoId}/$state/$mask/${GeckoHost.positionMs/1000}/${GeckoHost.speed}"
+        if(lastState!=key){controls.setPlaybackState(PlaybackState.Builder().setActions(mask)
+            .setState(state,GeckoHost.positionMs,if(playing) GeckoHost.speed else 0f).build());lastState=key}
     }
     internal fun refresh(requireForeground:Boolean=false) {
         if(!::controls.isInitialized || stopping && !GeckoHost.playing && !requireForeground) return
@@ -192,7 +170,7 @@ class GeckoPlaybackService : MediaBrowserService() {
                 if(lastNotice!=key)getSystemService(NotificationManager::class.java).notify(ID,notification)
                 if(!carAttached){
                     val remaining=(pauseDeadline-SystemClock.elapsedRealtime()).coerceAtLeast(0L)
-                    if(remaining==0L) finishPlayback() else handler.postDelayed(idle,remaining)
+                    if(remaining==0L){finishPlayback();return}else handler.postDelayed(idle,remaining)
                 }
             }
             lastNotice=key

@@ -27,4 +27,9 @@ class GeckoRuntimeProfileTest {
         assertTrue(GeckoPolicy.skipAvailable(false,false,false,true))
         assertFalse(GeckoPolicy.skipAvailable(false,false,false,false))
     }
+    @Test fun foregroundPlaybackStartRequiresVisiblePhoneOrCar(){
+        assertTrue(GeckoPolicy.canStartPlaybackService(true,false))
+        assertTrue(GeckoPolicy.canStartPlaybackService(false,true))
+        assertFalse(GeckoPolicy.canStartPlaybackService(false,false))
+    }
 }

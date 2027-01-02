@@ -45,7 +45,7 @@
   function transportCapabilities(){
     const v=video(),node=document.querySelector("#movie_player")||document.querySelector(".html5-video-player"),p=node&&(node.wrappedJSObject||node);
     const seek=!!(v&&Number.isFinite(v.duration)&&v.duration>0&&v.seekable?.length);
-    return {v,p,next:typeof p?.nextVideo==="function",previous:typeof p?.previousVideo==="function",seek};
+    return {v,p,next:!!v&&typeof p?.nextVideo==="function",previous:!!v&&typeof p?.previousVideo==="function",seek};
   }
   function reportTransport(){
     if(browsing)return;
@@ -59,7 +59,7 @@
     try{
       if(kind==="next"&&c.next){c.p.nextVideo();return true;}
       if(kind==="previous"&&c.previous){c.p.previousVideo();return true;}
-      if((kind==="seekForward"||kind==="seekBack")&&c.seek){const n=Math.min(60,Math.max(1,Number(seconds)||10));c.v.currentTime=Math.min(c.v.duration,Math.max(0,c.v.currentTime+(kind==="seekForward"?n:-n)));return true;}
+      if((kind==="seekForward"||kind==="seekBack")&&c.seek){const n=Math.min(60,Math.max(1,Number.isFinite(Number(seconds))?Number(seconds):10));c.v.currentTime=Math.min(c.v.duration,Math.max(0,c.v.currentTime+(kind==="seekForward"?n:-n)));return true;}
     }catch(_){}
     return false;
   }

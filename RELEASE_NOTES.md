@@ -1,5 +1,5 @@
 ## Experimental
-- Stabilized Gecko PiP transition visibility, video ancestor layout and notification transport actions; added playback lifecycle diagnostics and reduced redundant media-state updates.
+- Fixed: Gecko PiP lifecycle, rendering stability and media notification controls.
 - Fixed: Separate YouTube account settings and remove the Logs submenu.
 - Improved: Gecko video-only PiP layout and continuity of a single playback session.
 - Improved: Floating Home restores the app mini player over a temporary browse-only Gecko surface, keeping the existing playback session.

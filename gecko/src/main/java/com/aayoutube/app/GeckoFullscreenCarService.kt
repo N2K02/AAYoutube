@@ -110,8 +110,8 @@ class GeckoFullscreenCarService : CarAppService() {
                 override fun onStart(owner: LifecycleOwner) {
                     Log.i(TAG, "screen onStart token=$carToken")
                     screenStarted = true
-                    GeckoHost.carShown = true
-                    GeckoPlaybackService.carAttached(getCarContext(), true)
+                    GeckoHost.setCarShown(true)
+
                 }
 
                 override fun onResume(owner: LifecycleOwner) {
@@ -121,8 +121,8 @@ class GeckoFullscreenCarService : CarAppService() {
                 override fun onStop(owner: LifecycleOwner) {
                     Log.i(TAG, "screen onStop token=$carToken")
                     screenStarted = false
-                    GeckoHost.carShown = false
-                    GeckoPlaybackService.carAttached(getCarContext(), false)
+                    GeckoHost.setCarShown(false)
+
                     releaseGeckoDisplay()
                 }
 
@@ -130,7 +130,7 @@ class GeckoFullscreenCarService : CarAppService() {
                     Log.i(TAG, "screen onDestroy token=$carToken")
                     handler.removeCallbacksAndMessages(null)
                     releaseDisplay()
-                    GeckoHost.carShown = false
+                    GeckoHost.setCarShown(false)
                 }
             })
         }

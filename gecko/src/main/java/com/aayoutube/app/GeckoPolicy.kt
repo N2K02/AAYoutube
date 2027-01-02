@@ -11,6 +11,7 @@ internal object GeckoPolicy {
     // Keep the same active compositor while native settings cover the phone view.
     fun sessionActive(phoneStarted:Boolean,carShown:Boolean)=phoneStarted||carShown
     fun phoneVisible(started:Boolean,pip:Boolean,pending:Boolean)=started||pip||pending
+    fun canStartPlaybackService(phoneVisible:Boolean,carVisible:Boolean)=phoneVisible||carVisible
     fun skipAvailable(nativeTrack:Boolean,nativeSeek:Boolean,domTrack:Boolean,domSeek:Boolean)=nativeTrack||nativeSeek||domTrack||domSeek
     fun skipRoute(preferSeek:Boolean,nativeTrack:Boolean,nativeSeek:Boolean,domTrack:Boolean,domSeek:Boolean):Int = when{
         preferSeek&&nativeSeek->2

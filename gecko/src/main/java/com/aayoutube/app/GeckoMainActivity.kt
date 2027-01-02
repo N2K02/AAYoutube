@@ -44,7 +44,7 @@ class GeckoMainActivity : ComponentActivity() {
     private var autoPip by mutableStateOf(false)
     private var mini by mutableStateOf(false)
     private var pipPending by mutableStateOf(false)
-    private var lastAutoPip:Boolean?=null
+    private var lastAutoPip:Pair<Boolean,Boolean>?=null
     private val pipHandler=android.os.Handler(android.os.Looper.getMainLooper())
     private val cancelPendingPip=Runnable{if(!isInPictureInPictureMode){pipPending=false;lastAutoPip=null;GeckoHost.phonePipLayout(false);syncVisibility()}}
     private fun preparePip(){
@@ -64,8 +64,9 @@ class GeckoMainActivity : ComponentActivity() {
     private fun updatePip() {
         if (!pipSupported||pip||pipPending||Build.VERSION.SDK_INT<31)return
         val enable=autoPip&&eligiblePip()&&GeckoHost.thermalLevel<3
-        if(lastAutoPip==enable)return
-        if(runCatching{setPictureInPictureParams(pipParams(enable))}.isSuccess)lastAutoPip=enable
+        val key=enable to mini
+        if(lastAutoPip==key)return
+        if(runCatching{setPictureInPictureParams(pipParams(enable))}.isSuccess)lastAutoPip=key
     }
     private fun enterPip() {
         if (eligiblePip()) {
@@ -218,5 +219,5 @@ class GeckoMainActivity : ComponentActivity() {
         syncVisibility();if(pip)GeckoHost.reassertVisibleSession()
     }
     override fun onSaveInstanceState(outState:Bundle){outState.putBoolean("settings",settings);outState.putString("subpage",subpage);outState.putBoolean("mini",mini);super.onSaveInstanceState(outState)}
-    override fun onDestroy(){pipHandler.removeCallbacks(cancelPendingPip);if(!isChangingConfigurations)GeckoHost.phoneMiniLayout(false);GeckoHost.uiEvent("view released");view?.releaseSession();view=null;super.onDestroy()}
+    override fun onDestroy(){pipHandler.removeCallbacks(cancelPendingPip);if(!isChangingConfigurations){GeckoHost.phonePipLayout(false);GeckoHost.phoneMiniLayout(false);GeckoHost.visibility(false,false)};GeckoHost.uiEvent("view released");view?.releaseSession();view=null;super.onDestroy()}
 }

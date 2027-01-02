@@ -148,15 +148,15 @@ class GeckoLegacyProjectionActivity : CarActivity(),
     override fun onStart() {
         super.onStart()
         lifecycleRegistry.currentState = Lifecycle.State.RESUMED
-        GeckoHost.carShown = true
-        GeckoPlaybackService.carAttached(this, true)
+        GeckoHost.setCarShown(true)
+
         Log.i(TAG, "Legacy projection activity started")
     }
 
     override fun onStop() {
         Log.i(TAG, "Legacy projection activity stopped")
-        GeckoHost.carShown = false
-        GeckoPlaybackService.carAttached(this, false)
+        GeckoHost.setCarShown(false)
+
         if (!isActivityDestroyed) lifecycleRegistry.currentState = Lifecycle.State.CREATED
         super.onStop()
     }
