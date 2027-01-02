@@ -131,6 +131,23 @@ internal object GeckoHost {
     private var layoutPort:WebExtension.Port?=null
     private var phonePip=false
     private var phoneMini=false
+    private var domNext=false
+    private var domPrevious=false
+    private var domSeek=false
+    private fun clearTransport(){domNext=false;domPrevious=false;domSeek=false}
+    fun canSkip(forward:Boolean)=hasMedia&&GeckoPolicy.skipAvailable(supports(if(forward)MediaSession.Feature.NEXT_TRACK else MediaSession.Feature.PREVIOUS_TRACK),supports(MediaSession.Feature.SEEK_TO)&&positionMs>=0,watchSelected&&layoutPort!=null&&(if(forward)domNext else domPrevious),watchSelected&&layoutPort!=null&&domSeek)
+    private fun skipTrack(forward:Boolean){
+        val nativeTrack=supports(if(forward)MediaSession.Feature.NEXT_TRACK else MediaSession.Feature.PREVIOUS_TRACK)
+        val nativeSeek=supports(MediaSession.Feature.SEEK_TO)&&positionMs>=0
+        val domTrack=watchSelected&&layoutPort!=null&&(if(forward)domNext else domPrevious)
+        val domSeekAvailable=watchSelected&&layoutPort!=null&&domSeek
+        when(GeckoPolicy.skipRoute(GeckoPreferences.skipSeeks,nativeTrack,nativeSeek,domTrack,domSeekAvailable)){
+            1->if(forward)media?.nextTrack() else media?.previousTrack()
+            2->seek(GeckoPolicy.skip(positionMs,durationMs,forward,GeckoPreferences.seekSeconds))
+            3->sendLayout(if(forward)"next" else "previous")
+            4->sendLayout(if(forward)"seekForward" else "seekBack",seconds=GeckoPreferences.seekSeconds)
+        }
+    }
     private var layoutExtension:WebExtension?=null
     private var browse:GeckoBrowseSession?=null
     val canUseAppMini get()=layoutPort!=null&&playing&&watchSelected&&!authenticationActive&&!carShown
@@ -143,14 +160,14 @@ internal object GeckoHost {
     fun releaseBrowse(session:GeckoBrowseSession){if(browse===session)browse=null;session.close()}
     fun browseHome(){browse?.home()}
     fun browseBack()=browse?.back()==true
-    private fun sendLayout(kind:String,enabled:Boolean=false):Boolean {
+    private fun sendLayout(kind:String,enabled:Boolean=false,seconds:Int=10):Boolean {
         val port=layoutPort?:return false
         if(!currentPageIsYoutube||authenticationActive)return false
-        return runCatching{port.postMessage(JSONObject().put("kind",kind).put("enabled",enabled));true}.getOrDefault(false)
+        return runCatching{port.postMessage(JSONObject().put("kind",kind).put("enabled",enabled).put("seconds",seconds));true}.getOrDefault(false)
     }
     fun phonePipLayout(enabled:Boolean){
         if(phonePip==enabled)return
-        phonePip=enabled
+        phonePip=enabled;log("pip layout requested=$enabled playing=$playing explicitPause=$pauseRequested")
         sendLayout("pip",phonePip||phoneMini)
     }
     fun phoneMiniLayout(enabled:Boolean){
@@ -169,6 +186,7 @@ internal object GeckoHost {
         val wasYoutube=currentPageIsYoutube
         currentPageIsYoutube=GeckoPolicy.playbackPage(url)
         if(!currentPageIsYoutube&&(wasYoutube||hasMedia||playing)){
+            clearTransport()
             val old=media
             media=null
             videoId="";lastPageVideoId="";lyricTrack=null;lyricClock=GeckoLyricClock()
@@ -315,15 +333,15 @@ internal object GeckoHost {
                     GeckoPlaybackService.instance?.refresh()
                 }
             }
-            override fun onDeactivated(session: GeckoSession,mediaSession: MediaSession) { if(GeckoHost.session===session && media===mediaSession) { media=null; resetMediaState(); updatePlaying(false) } }
+            override fun onDeactivated(session: GeckoSession,mediaSession: MediaSession) { if(GeckoHost.session===session && media===mediaSession) { log("media deactivated pip=$phonePip visible=$screenVisible");media=null; resetMediaState(); updatePlaying(false) } }
             override fun onPlay(session: GeckoSession,mediaSession: MediaSession) {
                 if(GeckoHost.session!==session)return
                 if(!GeckoPolicy.allowPlayback(currentPageIsYoutube,authenticationActive)){mediaSession.pause();return}
                 if(media!==mediaSession){resetMediaState();resetRecovery()}
-                media=mediaSession;pauseRequested=false;updatePlaying(true)
+                media=mediaSession;pauseRequested=false;log("media play pip=$phonePip visible=$screenVisible");updatePlaying(true)
             }
-            override fun onPause(session: GeckoSession,mediaSession: MediaSession) { if(GeckoHost.session===session && media===mediaSession) updatePlaying(false) }
-            override fun onStop(session: GeckoSession,mediaSession: MediaSession) { if(GeckoHost.session===session && media===mediaSession) updatePlaying(false) }
+            override fun onPause(session: GeckoSession,mediaSession: MediaSession) { if(GeckoHost.session===session && media===mediaSession){log("media pause pip=$phonePip visible=$screenVisible explicit=$pauseRequested");updatePlaying(false)} }
+            override fun onStop(session: GeckoSession,mediaSession: MediaSession) { if(GeckoHost.session===session && media===mediaSession){log("media stop pip=$phonePip visible=$screenVisible explicit=$pauseRequested");updatePlaying(false)} }
         }
         s.open(rt)
         // A broken extension must never leave a blank browser indefinitely.
@@ -336,7 +354,7 @@ internal object GeckoHost {
                         val sender=port.sender
                         if(generation!=mine||session!==s||sender.session!==s||!GeckoPolicy.allowedExtension(sender.url,sender.isTopLevel)){port.disconnect();return}
                         layoutPort?.disconnect()
-                        layoutPort=port
+                        layoutPort=port;clearTransport()
                         port.setDelegate(object:WebExtension.PortDelegate{
                             override fun onPortMessage(message:Any,port:WebExtension.Port){
                                 if(layoutPort!==port||session!==s||generation!=mine||!currentPageIsYoutube)return
@@ -345,9 +363,12 @@ internal object GeckoHost {
                                     "ready"->sendLayout("pip",phonePip||phoneMini)
                                     "pipApplied"->log("PiP video layout applied="+data.optBoolean("ok"))
                                     "homeResult"->log("Home native miniplayer requested="+data.optBoolean("ok"))
+                                    "transportState"->{val n=data.optBoolean("next");val p=data.optBoolean("previous");val k=data.optBoolean("seek");if(n!=domNext||p!=domPrevious||k!=domSeek){domNext=n;domPrevious=p;domSeek=k;GeckoPlaybackService.instance?.refresh()}}
+                                    "transportResult"->log("DOM transport accepted="+data.optBoolean("ok"))
+                                    "layoutMedia"->log("layout media event="+data.optString("event").takeIf{it in setOf("pause","playing","waiting","resize")}.orEmpty()+" hidden="+data.optBoolean("hidden")+" ready="+data.optInt("ready").coerceIn(0,4))
                                 }
                             }
-                            override fun onDisconnect(port:WebExtension.Port){if(layoutPort===port)layoutPort=null}
+                            override fun onDisconnect(port:WebExtension.Port){if(layoutPort===port){layoutPort=null;clearTransport();GeckoPlaybackService.instance?.refresh()}}
                         })
                     }
                     override fun onMessage(nativeApp: String,message: Any,sender: WebExtension.MessageSender): GeckoResult<Any>? {
@@ -372,7 +393,7 @@ internal object GeckoHost {
                         }
                         if(d.optString("kind")=="playerState"){
                             val id=d.optString("id").takeIf(GeckoLibrary::validId).orEmpty()
-                            if(id!=lastPageVideoId){lastPageVideoId=id;videoId="";lyricTrack=null;lyricClock=GeckoLyricClock();resetRecovery();resetSong()}
+                            if(id!=lastPageVideoId){clearTransport();lastPageVideoId=id;videoId="";lyricTrack=null;lyricClock=GeckoLyricClock();resetRecovery();resetSong()}
                             if(id.isNotEmpty() && d.optBoolean("played")){
                                 val duration=d.optLong("durationMs",-1)
                                 val name=d.optString("title").take(200).removeSuffix(" - YouTube")
@@ -417,10 +438,11 @@ internal object GeckoHost {
         if(s!=null && active!=lastSessionActive){lastSessionActive=active;s.setActive(active)}
         syncPriority()
     }
+    fun reassertVisibleSession(){if(screenVisible){session?.setActive(true);lastSessionActive=true;log("visible PiP session reasserted")}}
     private fun syncPriority(){
         session?.setPriorityHint(if(GeckoPolicy.highPriority(foreground,playing)) GeckoSession.PRIORITY_HIGH else GeckoSession.PRIORITY_DEFAULT)
     }
-    fun open(url: String) { if(allowed(url)) { videoId="";lyricTrack=null;lyricClock=GeckoLyricClock();lastPageVideoId="";resetRecovery();resetSong();pendingUri=url; if(ready) session?.loadUri(url) } }
+    fun open(url: String) { if(allowed(url)) { clearTransport();videoId="";lyricTrack=null;lyricClock=GeckoLyricClock();lastPageVideoId="";resetRecovery();resetSong();pendingUri=url; if(ready) session?.loadUri(url) } }
     fun search(query: String) { open("https://m.youtube.com/results?search_query=${java.net.URLEncoder.encode(query,"UTF-8")}") }
     fun home()=open(HOME)
     fun back() { if(fullscreen) session?.exitFullScreen() else if(canGoBack) session?.goBack() else if(authenticationActive) home() }
@@ -431,15 +453,15 @@ internal object GeckoHost {
         s.settings.viewportMode=if(GeckoPreferences.desktop) GeckoSessionSettings.VIEWPORT_MODE_DESKTOP else GeckoSessionSettings.VIEWPORT_MODE_MOBILE
     }
     fun play() { pauseRequested=false;media?.play() }
-    fun pause() { pauseRequested=true;stalls=0;media?.pause() }
+    fun pause() { pauseRequested=true;stalls=0;log("pause requested by app");media?.pause() }
     fun supports(feature: Long) = features and feature != 0L
-    fun next() { if(GeckoPreferences.skipSeeks && positionMs>=0 && supports(MediaSession.Feature.SEEK_TO)) seek(GeckoPolicy.skip(positionMs,durationMs,true,GeckoPreferences.seekSeconds)) else if(supports(MediaSession.Feature.NEXT_TRACK)) media?.nextTrack() }
-    fun previous() { if(GeckoPreferences.skipSeeks && positionMs>=0 && supports(MediaSession.Feature.SEEK_TO)) seek(GeckoPolicy.skip(positionMs,durationMs,false,GeckoPreferences.seekSeconds)) else if(supports(MediaSession.Feature.PREVIOUS_TRACK)) media?.previousTrack() }
+    fun next()=skipTrack(true)
+    fun previous()=skipTrack(false)
     fun seek(ms: Long) { if(supports(MediaSession.Feature.SEEK_TO)) GeckoPolicy.seek(ms,durationMs)?.let { media?.seekTo(it / 1000.0,false) } }
     fun stopPlayback() { pauseRequested=true;stalls=0;media?.stop(); updatePlaying(false); GeckoPlaybackService.instance?.finishPlayback() }
     fun quit() {
         browse?.close();browse=null
-        layoutPort?.disconnect();layoutPort=null;phonePip=false;phoneMini=false;layoutExtension=null
+        layoutPort?.disconnect();layoutPort=null;phonePip=false;phoneMini=false;layoutExtension=null;clearTransport()
         GeckoSleep.cancel();fullscreen=false;lyricTrack=null;lyricClock=GeckoLyricClock();videoId="";lastPageVideoId="";generation++; ready=false; handler.removeCallbacks(thermalSample)
         val oldSession=session;val oldMedia=media
         session=null;media=null;resetMediaState();playing=false;lastSessionActive=null;loadEpoch++;pageLoading=false;pageProblem=""

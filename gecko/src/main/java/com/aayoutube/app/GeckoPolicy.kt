@@ -10,6 +10,17 @@ internal object GeckoPolicy {
     // UI visibility is independent of media state, navigation URL and extension health.
     // Keep the same active compositor while native settings cover the phone view.
     fun sessionActive(phoneStarted:Boolean,carShown:Boolean)=phoneStarted||carShown
+    fun phoneVisible(started:Boolean,pip:Boolean,pending:Boolean)=started||pip||pending
+    fun skipAvailable(nativeTrack:Boolean,nativeSeek:Boolean,domTrack:Boolean,domSeek:Boolean)=nativeTrack||nativeSeek||domTrack||domSeek
+    fun skipRoute(preferSeek:Boolean,nativeTrack:Boolean,nativeSeek:Boolean,domTrack:Boolean,domSeek:Boolean):Int = when{
+        preferSeek&&nativeSeek->2
+        preferSeek&&domSeek->4
+        nativeTrack->1
+        domTrack->3
+        nativeSeek->2
+        domSeek->4
+        else->0
+    }
     fun floatingMenuAllowed(started:Boolean,settings:Boolean,pip:Boolean)=started&&!settings&&!pip
     fun loadStalled(loading:Boolean,idleMs:Long)=loading&&idleMs>=20000L
     fun railPosition(value:Float):Float=if(value.isNaN()) .5f else value.coerceIn(0f,1f)

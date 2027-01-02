@@ -2,9 +2,9 @@ const test=require("node:test"),assert=require("node:assert/strict"),fs=require(
 const source=fs.readFileSync(path.join(__dirname,"../../gecko/src/main/assets/decoder-lab/layout.js"),"utf8");
 function setup(button=true){
  const el=(parentElement=null)=>{const classes=new Set();return {parentElement,isConnected:true,classList:{add:k=>classes.add(k),remove:k=>classes.delete(k),contains:k=>classes.has(k)},appendChild(){},remove(){}}};
- const root=el(),parent=el(root),video=Object.assign(el(parent),{paused:false,ended:false,muted:false,autoplay:true,pause(){this.paused=true;}});let click=0,listener,disconnect,observe=0,unobserve=0;const replies=[],events=new Map();
+ const root=el(),parent=el(root),video=Object.assign(el(parent),{paused:false,ended:false,muted:false,autoplay:true,duration:100,currentTime:25,seekable:{length:1},pause(){this.paused=true;}});let click=0,listener,disconnect,observe=0,unobserve=0;const replies=[],events=new Map();
  const port={onMessage:{addListener:f=>listener=f},onDisconnect:{addListener:f=>disconnect=f},postMessage:m=>replies.push(m)};
- vm.runInNewContext(source,{URL,location:{href:"https://m.youtube.com/"},document:{documentElement:root,querySelector:s=>s===".html5-main-video"?video:button&&s.includes("miniplayer")?{click(){click++}}:null,querySelectorAll:()=>[video],addEventListener:(name,fn)=>events.set(name,fn),removeEventListener:name=>events.delete(name),createElement:()=>el()},MutationObserver:class{observe(){observe++}disconnect(){unobserve++}},browser:{runtime:{connectNative:()=>port}}});
+ vm.runInNewContext(source,{URL,setInterval:()=>1,clearInterval:()=>{},location:{href:"https://m.youtube.com/"},document:{documentElement:root,querySelector:s=>s===".html5-main-video"?video:button&&s.includes("miniplayer")?{click(){click++}}:null,querySelectorAll:()=>[video],addEventListener:(name,fn)=>events.set(name,fn),removeEventListener:name=>events.delete(name),createElement:()=>el()},MutationObserver:class{observe(){observe++}disconnect(){unobserve++}},browser:{runtime:{connectNative:()=>port}}});
  return {root,parent,video,replies,events,send:m=>listener(m),disconnect:()=>disconnect(),get clicks(){return click},get observed(){return observe},get unobserved(){return unobserve}};
 }
 test("PiP uses and restores the same video, no reparent or load",()=>{const h=setup();h.send({kind:"pip",enabled:true});assert.equal(h.video.parentElement,h.parent);assert(h.video.classList.contains("aay-gecko-pip-video"));assert(h.root.classList.contains("aay-gecko-pip"));assert.equal(h.observed,1);h.send({kind:"pip",enabled:false});assert(!h.video.classList.contains("aay-gecko-pip-video"));assert(!h.root.classList.contains("aay-gecko-pip"));assert.equal(h.unobserved,1);});
@@ -27,3 +27,6 @@ test("Gecko car overlays use plain Box without unnecessary constraint subcomposi
   assert(source.includes(".align(Alignment.BottomCenter)"),file);
  }
 });
+
+test("PiP leaves player ancestors visible instead of hiding the whole document",()=>{assert(!source.includes("body *{visibility:hidden"));assert(source.includes("aay-gecko-pip-ancestor > :not"));});
+test("DOM notification seek commands are bounded and browsing cannot use them",()=>{const h=setup();h.send({kind:"seekForward",seconds:10});assert.equal(h.video.currentTime,35);assert.equal(h.replies.at(-1).ok,true);h.send({kind:"seekBack",seconds:60});assert.equal(h.video.currentTime,0);h.send({kind:"browse",enabled:true});h.send({kind:"seekForward",seconds:10});assert.equal(h.video.currentTime,0);assert.equal(h.replies.at(-1).ok,false);});

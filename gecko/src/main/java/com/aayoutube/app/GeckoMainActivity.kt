@@ -43,6 +43,15 @@ class GeckoMainActivity : ComponentActivity() {
     private var pip by mutableStateOf(false)
     private var autoPip by mutableStateOf(false)
     private var mini by mutableStateOf(false)
+    private var pipPending by mutableStateOf(false)
+    private var lastAutoPip:Boolean?=null
+    private val pipHandler=android.os.Handler(android.os.Looper.getMainLooper())
+    private val cancelPendingPip=Runnable{if(!isInPictureInPictureMode){pipPending=false;GeckoHost.phonePipLayout(false);syncVisibility()}}
+    private fun preparePip(){
+        if(pipPending||pip)return
+        pipPending=true;GeckoHost.uiEvent("pip preparing");GeckoHost.phonePipLayout(true);syncVisibility()
+        pipHandler.removeCallbacks(cancelPendingPip);pipHandler.postDelayed(cancelPendingPip,2500L)
+    }
     private val prefs by lazy { getSharedPreferences("gecko_settings", MODE_PRIVATE) }
     private val pipSupported get() = packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
     private fun eligiblePip() = !GeckoHost.authenticationActive && !GeckoHost.carShown && GeckoPolicy.canEnterPip(pipSupported, started, settings, pip, GeckoHost.playing)
@@ -53,13 +62,17 @@ class GeckoMainActivity : ComponentActivity() {
         return builder.build()
     }
     private fun updatePip() {
-        if (pipSupported && !pip && Build.VERSION.SDK_INT >= 31)
-            runCatching { setPictureInPictureParams(pipParams(autoPip && eligiblePip() && GeckoHost.thermalLevel<3)) }
+        if (!pipSupported||pip||pipPending||Build.VERSION.SDK_INT<31)return
+        val enable=autoPip&&eligiblePip()&&GeckoHost.thermalLevel<3
+        if(lastAutoPip==enable)return
+        if(runCatching{setPictureInPictureParams(pipParams(enable))}.isSuccess)lastAutoPip=enable
     }
     private fun enterPip() {
         if (eligiblePip()) {
-            GeckoHost.phonePipLayout(true)
-            if(!runCatching { enterPictureInPictureMode(pipParams(false)) }.getOrDefault(false))GeckoHost.phonePipLayout(false)
+            preparePip()
+            if(!runCatching { enterPictureInPictureMode(pipParams(false)) }.getOrDefault(false)){
+                pipHandler.removeCallbacks(cancelPendingPip);pipPending=false;GeckoHost.phonePipLayout(false);syncVisibility()
+            }
         }
     }
     private var settings by mutableStateOf(false)
@@ -78,7 +91,7 @@ class GeckoMainActivity : ComponentActivity() {
         pip=isInPictureInPictureMode
         settings=savedInstanceState?.getBoolean("settings")==true && !pip
         subpage=GeckoSettingsPage.fromKey(savedInstanceState?.getString("subpage").orEmpty()).key
-        val browser=GeckoView(this).also { it.setSession(GeckoHost.ensure(this)) }
+        val browser=GeckoView(this).also { it.setSession(GeckoHost.ensure(this)) } // Default SurfaceView: never replace the backend during PiP.
         GeckoHost.uiEvent("view attached")
         view=browser
         mini=savedInstanceState?.getBoolean("mini")==true&&GeckoHost.canUseAppMini
@@ -104,17 +117,18 @@ class GeckoMainActivity : ComponentActivity() {
             }
             Surface(Modifier.fillMaxSize()) {
                 val immersive=GeckoHost.fullscreen&&!settings
-                Box(if(pip||immersive) Modifier.fillMaxSize() else Modifier.fillMaxSize().safeDrawingPadding()) {
+                val compact=pip||pipPending
+                Box(if(compact||immersive) Modifier.fillMaxSize() else Modifier.fillMaxSize().safeDrawingPadding()) {
                     // Keep one AndroidView at one composition position for the entire Activity.
                     BoxWithConstraints(Modifier.fillMaxSize()){
-                        val small=mini&&!pip&&!GeckoHost.carShown
+                        val small=mini&&!compact&&!GeckoHost.carShown
                         val miniWidth=minOf(224.dp,(maxWidth-24.dp).coerceAtLeast(120.dp))
                         if(small&&started&&!settings){
                             GeckoBrowsePane(onVideo={url->changeMini(false);GeckoHost.open(url)})
                         }
                         // Same player view and session: resize only; never detach or reload for Home.
                         Column(if(small)Modifier.align(Alignment.BottomEnd).padding(end=12.dp,bottom=76.dp).size(miniWidth,miniWidth*9f/16f+36.dp).zIndex(3f) else Modifier.fillMaxSize()){
-                            if(!settings&&!pip&&GeckoHost.authenticationActive)Surface(color=MaterialTheme.colorScheme.surface){
+                            if(!settings&&!compact&&GeckoHost.authenticationActive)Surface(color=MaterialTheme.colorScheme.surface){
                                 Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically){
                                     Text("Google account",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
                                     TextButton(onClick=GeckoHost::home){Text("Return to YouTube")}
@@ -133,7 +147,7 @@ class GeckoMainActivity : ComponentActivity() {
                                 }
                             }
                         }
-                        if(!settings&&started&&!pip){
+                        if(!settings&&started&&!compact){
                             if(!GeckoHost.authenticationActive&&!small)GeckoLyricsOverlay(Modifier.align(Alignment.BottomCenter))
                             if(GeckoHost.pageLoading&&GeckoHost.pageProblem.isEmpty())LinearProgressIndicator(progress={GeckoHost.pageProgress/100f},modifier=Modifier.align(Alignment.TopCenter).fillMaxWidth())
                             if(GeckoHost.pageProblem.isNotEmpty()&&!GeckoHost.playing&&!GeckoHost.authenticationActive){
@@ -145,7 +159,7 @@ class GeckoMainActivity : ComponentActivity() {
                                 onHome=::floatingHome,onSettings={changeSettings(true)},onQuit={GeckoHost.quit();finishAndRemoveTask()},onPip=if(pipSupported) ::enterPip else null)
                         }
                     }
-                    if(settings&&!pip) Surface(Modifier.fillMaxSize().zIndex(30f),color=MaterialTheme.colorScheme.background){
+                    if(settings&&!compact) Surface(Modifier.fillMaxSize().zIndex(30f),color=MaterialTheme.colorScheme.background){
                         GeckoSettingsScreen(page=GeckoSettingsPage.fromKey(subpage),
                             onSelect={subpage=it.key},
                             onHome={changeSettings(false)},
@@ -165,7 +179,7 @@ class GeckoMainActivity : ComponentActivity() {
         if(GeckoHost.canUseAppMini)changeMini(true) else GeckoHost.homeFromRail()
     }
     private fun changeSettings(open:Boolean) {if(open)GeckoHost.exitFullscreen();settings=open;subpage="";GeckoHost.uiEvent(if(open)"settings opened" else "browser shown");if(!open)revealRail();syncVisibility()}
-    private fun syncVisibility(){GeckoHost.visibility(started,pip||!settings);updatePip()}
+    private fun syncVisibility(){val visible=GeckoPolicy.phoneVisible(started,pip,pipPending);GeckoHost.visibility(visible,pip||pipPending||!settings);updatePip()}
     private fun handle(intent:Intent?) {
         if(intent?.action=="android.media.action.MEDIA_PLAY_FROM_SEARCH"){
             val query=intent.getStringExtra(android.app.SearchManager.QUERY).orEmpty().trim().take(250)
@@ -180,21 +194,24 @@ class GeckoMainActivity : ComponentActivity() {
         }
     }
     override fun onNewIntent(intent:Intent) {super.onNewIntent(intent);setIntent(intent);handle(intent)}
-    override fun onResume(){super.onResume();if(!isInPictureInPictureMode)GeckoHost.phonePipLayout(false);GeckoUpdater.resume(this)}
+    override fun onResume(){super.onResume();GeckoHost.uiEvent("resume pip=$pip pending=$pipPending");if(!isInPictureInPictureMode&&!pipPending)GeckoHost.phonePipLayout(false);GeckoUpdater.resume(this)}
+    override fun onPause(){GeckoHost.uiEvent("pause pip=$pip pending=$pipPending");super.onPause()}
     override fun onStart(){super.onStart();started=true;pip=isInPictureInPictureMode;syncVisibility()}
-    override fun onStop(){started=false;if(!isInPictureInPictureMode)GeckoHost.phonePipLayout(false);GeckoHost.visibility(false,false);super.onStop()}
+    override fun onStop(){started=false;pip=isInPictureInPictureMode;GeckoHost.uiEvent("stop pip=$pip pending=$pipPending");if(!pip&&!pipPending)GeckoHost.phonePipLayout(false);syncVisibility();super.onStop()}
     override fun onUserLeaveHint(){super.onUserLeaveHint();if(Build.VERSION.SDK_INT<31 && autoPip && GeckoHost.thermalLevel<3) enterPip()}
     override fun onPictureInPictureUiStateChanged(pipState:android.app.PictureInPictureUiState){
         super.onPictureInPictureUiStateChanged(pipState)
-        if(Build.VERSION.SDK_INT>=35&&pipState.isTransitioningToPip&&!GeckoHost.carShown)GeckoHost.phonePipLayout(true)
+        if(Build.VERSION.SDK_INT>=35&&pipState.isTransitioningToPip&&!GeckoHost.carShown)preparePip()
     }
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode:Boolean,newConfig:Configuration){
         super.onPictureInPictureModeChanged(isInPictureInPictureMode,newConfig)
-        pip=isInPictureInPictureMode
+        pip=isInPictureInPictureMode;pipPending=false;lastAutoPip=null
+        pipHandler.removeCallbacks(cancelPendingPip)
         if(pip) {settings=false;subpage=""}
+        GeckoHost.uiEvent("pip mode=$pip started=$started")
         GeckoHost.phonePipLayout(pip&&!GeckoHost.carShown)
-        syncVisibility()
+        syncVisibility();if(pip)GeckoHost.reassertVisibleSession()
     }
     override fun onSaveInstanceState(outState:Bundle){outState.putBoolean("settings",settings);outState.putString("subpage",subpage);outState.putBoolean("mini",mini);super.onSaveInstanceState(outState)}
-    override fun onDestroy(){if(!isChangingConfigurations)GeckoHost.phoneMiniLayout(false);GeckoHost.uiEvent("view released");view?.releaseSession();view=null;super.onDestroy()}
+    override fun onDestroy(){pipHandler.removeCallbacks(cancelPendingPip);if(!isChangingConfigurations)GeckoHost.phoneMiniLayout(false);GeckoHost.uiEvent("view released");view?.releaseSession();view=null;super.onDestroy()}
 }

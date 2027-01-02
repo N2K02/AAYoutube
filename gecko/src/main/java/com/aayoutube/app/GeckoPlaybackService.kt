@@ -52,6 +52,10 @@ class GeckoPlaybackService : MediaBrowserService() {
     private var receiverRegistered=false
     private var pauseDeadline=-1L
     private var hadPlayback=false
+    private data class NoticeKey(val playing:Boolean,val title:String,val artist:String,val previous:Boolean,val next:Boolean)
+    private var lastNotice:NoticeKey?=null
+    private var lastState:String?=null
+    private var lastMetadata:List<Any>?=null
     private var carAttached=false
     private val demote=Runnable { if(!GeckoHost.playing&&!carAttached&&foreground){stopForeground(STOP_FOREGROUND_DETACH);foreground=false} }
     private val idle=Runnable { if(!GeckoHost.playing && !carAttached) finishPlayback() }
@@ -69,6 +73,7 @@ class GeckoPlaybackService : MediaBrowserService() {
         receiverRegistered=true
         getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(CHANNEL,"AAYouTube playback",NotificationManager.IMPORTANCE_LOW))
         controls=MediaSession(this,"AAYouTube").apply {
+            setSessionActivity(PendingIntent.getActivity(this@GeckoPlaybackService,1,Intent(this@GeckoPlaybackService,GeckoMainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
             setCallback(object : MediaSession.Callback() {
                 override fun onPlay() { if(GeckoHost.hasMedia){stopping=false;GeckoHost.play()} }
                 override fun onPlayFromMediaId(mediaId:String?,extras:Bundle?){
@@ -137,13 +142,17 @@ class GeckoPlaybackService : MediaBrowserService() {
         val playing=GeckoHost.playing
         val metadata=MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE,GeckoHost.title).putString(MediaMetadata.METADATA_KEY_ARTIST,GeckoHost.artist)
         if(GeckoHost.durationMs>=0) metadata.putLong(MediaMetadata.METADATA_KEY_DURATION,GeckoHost.durationMs)
-        controls.setMetadata(metadata.build())
+        val metadataKey=listOf(GeckoHost.title,GeckoHost.artist,GeckoHost.durationMs)
+        if(lastMetadata!=metadataKey){controls.setMetadata(metadata.build());lastMetadata=metadataKey}
         var actions=PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP or PlaybackState.ACTION_PLAY_FROM_SEARCH or PlaybackState.ACTION_PLAY_FROM_MEDIA_ID or PlaybackState.ACTION_FAST_FORWARD or PlaybackState.ACTION_REWIND
-        if(GeckoHost.supports(GeckoMediaSession.Feature.NEXT_TRACK) || GeckoPreferences.skipSeeks && GeckoHost.supports(GeckoMediaSession.Feature.SEEK_TO)) actions=actions or PlaybackState.ACTION_SKIP_TO_NEXT
-        if(GeckoHost.supports(GeckoMediaSession.Feature.PREVIOUS_TRACK) || GeckoPreferences.skipSeeks && GeckoHost.supports(GeckoMediaSession.Feature.SEEK_TO)) actions=actions or PlaybackState.ACTION_SKIP_TO_PREVIOUS
+        if(GeckoHost.canSkip(true)) actions=actions or PlaybackState.ACTION_SKIP_TO_NEXT
+        if(GeckoHost.canSkip(false)) actions=actions or PlaybackState.ACTION_SKIP_TO_PREVIOUS
         if(GeckoHost.supports(GeckoMediaSession.Feature.SEEK_TO)) actions=actions or PlaybackState.ACTION_SEEK_TO
-        controls.setPlaybackState(PlaybackState.Builder().setActions(if(GeckoHost.hasMedia)actions else 0L)
-            .setState(if(playing) PlaybackState.STATE_PLAYING else if(GeckoHost.hasMedia) PlaybackState.STATE_PAUSED else PlaybackState.STATE_NONE,GeckoHost.positionMs,if(playing) GeckoHost.speed else 0f).build())
+        val state=if(playing) PlaybackState.STATE_PLAYING else if(GeckoHost.hasMedia) PlaybackState.STATE_PAUSED else PlaybackState.STATE_NONE
+        val mask=if(GeckoHost.hasMedia)actions else 0L
+        val key="$state/$mask/${GeckoHost.positionMs/1000}/${GeckoHost.speed}"
+        if(lastState!=key){lastState=key;controls.setPlaybackState(PlaybackState.Builder().setActions(mask)
+            .setState(state,GeckoHost.positionMs,if(playing) GeckoHost.speed else 0f).build())}
     }
     internal fun refresh(requireForeground:Boolean=false) {
         if(!::controls.isInitialized || stopping && !GeckoHost.playing && !requireForeground) return
@@ -154,9 +163,11 @@ class GeckoPlaybackService : MediaBrowserService() {
         if(browseTitle!=lastBrowseTitle){lastBrowseTitle=browseTitle;notifyChildrenChanged("root")}
         refreshState()
         val playing=GeckoHost.playing
-        val next=GeckoHost.supports(GeckoMediaSession.Feature.NEXT_TRACK)||GeckoPreferences.skipSeeks&&GeckoHost.supports(GeckoMediaSession.Feature.SEEK_TO)
-        val previous=GeckoHost.supports(GeckoMediaSession.Feature.PREVIOUS_TRACK)||GeckoPreferences.skipSeeks&&GeckoHost.supports(GeckoMediaSession.Feature.SEEK_TO)
-        val builder=Notification.Builder(this,CHANNEL).setSmallIcon(com.aayoutube.app.R.drawable.ic_stat_app).setContentTitle(GeckoHost.title).setContentText("AAYouTube · Gecko")
+        val next=GeckoHost.canSkip(true)
+        val previous=GeckoHost.canSkip(false)
+        val key=NoticeKey(playing,GeckoHost.title,GeckoHost.artist,previous,next)
+        val builder=Notification.Builder(this,CHANNEL).setSmallIcon(com.aayoutube.app.R.drawable.ic_stat_app).setContentTitle(GeckoHost.title).setContentText(GeckoHost.artist.ifBlank{"AAYouTube"})
+            .setCategory(Notification.CATEGORY_TRANSPORT).setOnlyAlertOnce(true).setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
             .setContentIntent(PendingIntent.getActivity(this,1,Intent(this,GeckoMainActivity::class.java),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
             .setOngoing(playing).setVisibility(Notification.VISIBILITY_PUBLIC)
         if(previous) builder.addAction(Notification.Action.Builder(android.R.drawable.ic_media_previous,"Previous",action("previous",4)).build())
@@ -171,21 +182,22 @@ class GeckoPlaybackService : MediaBrowserService() {
         val now=SystemClock.elapsedRealtime()
         pauseDeadline=GeckoPolicy.pausedDeadline(playing,pauseDeadline,now)
         try {
-            if(playing || requireForeground){startForeground(ID,notification);foreground=true}
+            if(playing || requireForeground){if(!foreground||lastNotice!=key||requireForeground){startForeground(ID,notification);foreground=true}}
             if(!playing){
                 if(foreground && !carAttached)handler.postDelayed(demote,2000L)
-                getSystemService(NotificationManager::class.java).notify(ID,notification)
+                if(lastNotice!=key)getSystemService(NotificationManager::class.java).notify(ID,notification)
                 if(!carAttached){
                     val remaining=(pauseDeadline-SystemClock.elapsedRealtime()).coerceAtLeast(0L)
                     if(remaining==0L) finishPlayback() else handler.postDelayed(idle,remaining)
                 }
             }
-        } catch(_:RuntimeException){GeckoHost.pause();finishPlayback()}
+            lastNotice=key
+        } catch(e:RuntimeException){android.util.Log.w("GeckoMedia","notification update failed: "+e.javaClass.simpleName);if(!foreground){GeckoHost.pause();finishPlayback()}}
     }
     internal fun finishPlayback(){
         handler.removeCallbacks(idle)
         handler.removeCallbacks(demote)
-        stopping=true;pauseDeadline=-1L;hadPlayback=false
+        stopping=true;pauseDeadline=-1L;hadPlayback=false;lastNotice=null;lastState=null;lastMetadata=null
         stopForeground(STOP_FOREGROUND_REMOVE);foreground=false
         getSystemService(NotificationManager::class.java).cancel(ID)
         stopSelf()
