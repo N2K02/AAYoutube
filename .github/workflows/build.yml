@@ -19,7 +19,8 @@ permissions:
 # Builds run one at a time, so two quick pushes never get the same version number.
 concurrency:
   group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.pull_request.number) || 'main' }}
-  cancel-in-progress: true
+  # Finish both main release jobs before starting another release pair.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   APP: AAYoutube
@@ -194,6 +195,9 @@ jobs:
             python3 .github/scripts/verify_timed_text_apk.py "${APK_NAME:-$APP-$VERSION}.apk"
           fi
           "$BT/zipalign" -c -P 16 4 "${APK_NAME:-$APP-$VERSION}.apk"
+          # Verify actual signed package/version and engine, not just the filename.
+          "$BT/aapt2" dump badging "${APK_NAME:-$APP-$VERSION}.apk" > apk-badging.txt
+          python3 .github/scripts/verify_apk_edition.py "${APK_NAME:-$APP-$VERSION}.apk" apk-badging.txt "$VERSION_CODE" "$VERSION$suffix" "${GECKO_ONLY:-false}"
 
       - name: Upload APK (workflow artifact)
         uses: actions/upload-artifact@v7
@@ -211,6 +215,7 @@ jobs:
           body_path: release-notes.md
           files: ${{ env.APP }}-${{ env.VERSION }}.apk
           make_latest: true
+          fail_on_unmatched_files: true
 
       - name: Publish signed experimental APK to source PR release
         if: github.event_name == 'pull_request' && env.GECKO_ONLY != 'true'
@@ -339,6 +344,9 @@ jobs:
             python3 .github/scripts/verify_timed_text_apk.py "${APK_NAME:-$APP-$VERSION}.apk"
           fi
           "$BT/zipalign" -c -P 16 4 "${APK_NAME:-$APP-$VERSION}.apk"
+          # Verify actual signed package/version and engine, not just the filename.
+          "$BT/aapt2" dump badging "${APK_NAME:-$APP-$VERSION}.apk" > apk-badging.txt
+          python3 .github/scripts/verify_apk_edition.py "${APK_NAME:-$APP-$VERSION}.apk" apk-badging.txt "$VERSION_CODE" "$VERSION$suffix" "${GECKO_ONLY:-false}"
 
       - name: Upload Gecko APK (workflow artifact)
         uses: actions/upload-artifact@v7

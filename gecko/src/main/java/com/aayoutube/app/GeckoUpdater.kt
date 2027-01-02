@@ -15,13 +15,14 @@ internal object GeckoUpdater {
     private var app:Context?=null
     private var controller by mutableStateOf<UpdaterController?>(null)
     val current get()=controller
-    var experimental by mutableStateOf(true)
+    private val experimentalDefault get()=BuildConfig.VERSION_NAME.contains("-experimental.")
+    var experimental by mutableStateOf(experimentalDefault)
         private set
     val guard=UpdateInstallGuard { !GeckoHost.playing }
     fun init(context:Context){
         if(controller!=null) return
         app=context.applicationContext
-        experimental=prefs(context).getBoolean("experimentalEnabled",true)
+        experimental=prefs(context).getBoolean("experimentalEnabled",experimentalDefault)
         controller=create(context,experimental)
     }
     private fun prefs(context:Context)=context.getSharedPreferences("gecko_tracked_updater_v1",Context.MODE_PRIVATE)

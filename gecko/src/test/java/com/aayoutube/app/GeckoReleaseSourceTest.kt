@@ -16,6 +16,8 @@ class GeckoReleaseSourceTest {
         assertNull(GeckoReleaseSource.parse(feed(item(tag="experimental-pr-74-run-1")),config()))
         assertNull(GeckoReleaseSource.parse(feed(item(name="AAYoutube-10.5-experimental.1.apk")),config()))
         assertNull(GeckoReleaseSource.parse(feed(item(hash="")),config()))
+        assertNull(GeckoReleaseSource.parse(feed(item(name="AAYoutube-gecko-wrong.apk")),config()))
+        assertNull(GeckoReleaseSource.parse(feed(item(tag="gecko-v10.5",name="AAYoutube-gecko-10.6.apk",pre=false)),config()))
         assertNull(GeckoReleaseSource.parse(feed(item(url="https://example.com/test.apk")),config()))
         assertNull(GeckoReleaseSource.parse(feed(item(version="100")),config()))
         assertNull(GeckoReleaseSource.parse(feed(item(version="101\nVersion code: 102")),config()))

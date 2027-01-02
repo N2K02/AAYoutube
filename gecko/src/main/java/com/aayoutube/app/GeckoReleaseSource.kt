@@ -56,7 +56,7 @@ internal class GeckoReleaseSource:GitHubReleaseSource(){
                 val assets=item.optJSONArray("assets")?:continue
                 val matching=(0 until assets.length()).mapNotNull{assets.optJSONObject(it)}.filter{
                     val name=it.optString("name")
-                    name.startsWith("AAYoutube-gecko-") &&
+                    (if(pre) Regex("^AAYoutube-gecko-[0-9]+[.][0-9]+-experimental[.][0-9]+[.]apk$").matches(name) else name=="AAYoutube-gecko-"+tag.removePrefix("gecko-v")+".apk") &&
                         GitHubReleaseSource.belongsToTrack(tag,name,"gecko") &&
                         it.optString("browser_download_url")=="https://github.com/N2K02/AAYoutube/releases/download/$tag/$name" &&
                         digest.matches(it.optString("digest")) && it.optLong("size")>0

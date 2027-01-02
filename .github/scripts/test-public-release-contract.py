@@ -120,6 +120,12 @@ class PublicReleaseContract(unittest.TestCase):
         self.assertIn(':gecko:testDebugUnitTest', validation)
         self.assertIn('releaseSource = WebViewReleaseSource()', (ROOT / 'app/src/main/java/com/aayoutube/app/LiveUpdater.kt').read_text())
         self.assertIn('releaseSource=GeckoReleaseSource()', (ROOT / 'gecko/src/main/java/com/aayoutube/app/GeckoUpdater.kt').read_text())
+        self.assertEqual(build.count('verify_apk_edition.py'), 2)
+        self.assertIn("cancel-in-progress: "+chr(36)+"{{ github.event_name == 'pull_request' }}", build)
+        retention = (ROOT / '.github/workflows/apk-retention.yml').read_text()
+        self.assertIn('adb|shizuku|gecko', retention)
+        self.assertIn("'stable:gecko'", retention)
+        self.assertIn("'experimental:gecko'", retention)
 
     def test_both_channels_keep_real_version_metadata(self):
         workflows = [p.read_text() for p in (ROOT / '.github/workflows').glob('*.yml')]
