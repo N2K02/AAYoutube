@@ -9,6 +9,7 @@ internal object GeckoPolicy {
     fun menuTimeoutMs(value:Int)=menuSeconds(value)*1000L
     // UI visibility is independent of media state, navigation URL and extension health.
     fun floatingMenuAllowed(started:Boolean,settings:Boolean,pip:Boolean)=started&&!settings&&!pip
+    fun loadStalled(loading:Boolean,idleMs:Long)=loading&&idleMs>=20000L
     fun railPosition(value:Float):Float=if(value.isNaN()) .5f else value.coerceIn(0f,1f)
     fun dragRail(position:Float,delta:Float,travel:Float):Float=
         if(!delta.isFinite()||!travel.isFinite()||travel<=0f)railPosition(position) else railPosition(railPosition(position)+delta/travel)

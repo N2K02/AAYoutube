@@ -7,6 +7,8 @@ import android.os.Build
 import android.util.Rational
 import android.os.Bundle
 import android.view.MotionEvent
+import android.view.View
+import androidx.compose.ui.zIndex
 import kotlinx.coroutines.delay
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -68,6 +70,7 @@ class GeckoMainActivity : ComponentActivity() {
         settings=savedInstanceState?.getBoolean("settings")==true && !pip
         subpage=savedInstanceState?.getString("subpage").orEmpty()
         val browser=GeckoView(this).also { it.setSession(GeckoHost.ensure(this)) }
+        GeckoHost.uiEvent("view attached")
         view=browser; if(savedInstanceState==null) handle(intent)
         setContent { AAYoutubeTheme {
             LaunchedEffect(started,settings,pip,autoPip,GeckoHost.playing,GeckoHost.thermalLevel) { updatePip() }
@@ -88,8 +91,27 @@ class GeckoMainActivity : ComponentActivity() {
             }
             Surface(Modifier.fillMaxSize()) {
                 val immersive=GeckoHost.fullscreen&&!settings
-                Column(if(pip||immersive) Modifier.fillMaxSize() else Modifier.fillMaxSize().safeDrawingPadding()) {
-                    if(settings&&!pip) {
+                Box(if(pip||immersive) Modifier.fillMaxSize() else Modifier.fillMaxSize().safeDrawingPadding()) {
+                    // Keep one AndroidView at one composition position for the entire Activity.
+                    BoxWithConstraints(Modifier.fillMaxSize()){
+                        AndroidView(factory={browser},modifier=Modifier.fillMaxSize(),update={v->
+                            v.importantForAccessibility=if(settings)View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                            if(settings&&v.hasFocus())v.clearFocus()
+                        })
+                        if(!settings&&started&&!pip){
+                            GeckoLyricsOverlay(Modifier.align(Alignment.BottomCenter))
+                            if(GeckoHost.pageLoading&&GeckoHost.pageProblem.isEmpty())LinearProgressIndicator(progress={GeckoHost.pageProgress/100f},modifier=Modifier.align(Alignment.TopCenter).fillMaxWidth())
+                            if(GeckoHost.pageProblem.isNotEmpty()&&!GeckoHost.playing){
+                                Surface(Modifier.align(Alignment.BottomCenter).padding(12.dp),shape=MaterialTheme.shapes.medium){
+                                    Row(Modifier.padding(8.dp),verticalAlignment=Alignment.CenterVertically){Text(GeckoHost.pageProblem,Modifier.weight(1f));TextButton(onClick=GeckoHost::reloadPage){Text("Retry")}}
+                                }
+                            }
+                            if(railAllowed&&railVisible)GeckoFloatingRail(maxWidth,maxHeight,onActivity=::revealRail,
+                                onSettings={changeSettings(true)},onQuit={GeckoHost.quit();finishAndRemoveTask()},onPip=if(pipSupported) ::enterPip else null)
+                        }
+                    }
+                    if(settings&&!pip) Surface(Modifier.fillMaxSize().zIndex(30f),color=MaterialTheme.colorScheme.surface){
+                    Column(Modifier.fillMaxSize()) {
                     Row(Modifier.fillMaxWidth().padding(12.dp),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
                         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                             if(settings&&subpage.isNotEmpty())IconButton(onClick={subpage=""}){Icon(Icons.AutoMirrored.Filled.ArrowBack,"Back")}
@@ -102,13 +124,12 @@ class GeckoMainActivity : ComponentActivity() {
                         }
                     }
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly) {
-                        TextButton(onClick={changeSettings(false);GeckoHost.home()}) { Icon(Icons.Filled.Home,null,Modifier.size(18.dp));Spacer(Modifier.width(4.dp));Text("Home") }
+                        TextButton(onClick={changeSettings(false)}) { Icon(Icons.Filled.Home,null,Modifier.size(18.dp));Spacer(Modifier.width(4.dp));Text("Home") }
                         TextButton(onClick={changeSettings(!settings)}) { Icon(Icons.Filled.Settings,null,Modifier.size(18.dp));Spacer(Modifier.width(4.dp));Text("Settings") }
                         if(pipSupported && !settings) TextButton(onClick={enterPip()},enabled=eligiblePip()) { Text("PiP") }
                         IconButton(onClick={GeckoHost.quit();finishAndRemoveTask()}) { Icon(Icons.Filled.Close,"Quit") }
                     }
-                    }
-                    if(settings && !pip) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                         when(subpage){
                         "" -> {
                             for((section,pages) in listOf("Playback" to listOf("Features","Library","Sleep timer"),"Tools" to listOf("Android Auto","Lyrics","Logs"),"App" to listOf("Info","About & updates"))){
@@ -140,21 +161,14 @@ class GeckoMainActivity : ComponentActivity() {
                         "Info" -> {Text(GeckoHost.status);Text("ARM64 · Embedded Gecko · No WebView fallback");Text("Thermal policy level: ${GeckoHost.thermalLevel}");Text("Decoder evidence: ${GeckoHost.evidence}")}
                         "Logs" -> Text(GeckoHost.logs,style=MaterialTheme.typography.bodySmall)
                         }
-                    } else {
-                        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()){
-                            AndroidView(factory={browser},modifier=Modifier.fillMaxSize())
-                            if(started&&!pip)GeckoLyricsOverlay(Modifier.align(Alignment.BottomCenter))
-                            if(railAllowed&&railVisible){
-                                GeckoFloatingRail(maxWidth,maxHeight,onActivity=::revealRail,
-                                    onSettings={changeSettings(true)},onQuit={GeckoHost.quit();finishAndRemoveTask()},onPip=if(pipSupported) ::enterPip else null)
-                            }
-                        }
+                    }
+                    }
                     }
                 }
             }
         } }
     }
-    private fun changeSettings(open:Boolean) {if(open)GeckoHost.exitFullscreen();settings=open;subpage="";if(!open)revealRail();syncVisibility()}
+    private fun changeSettings(open:Boolean) {if(open)GeckoHost.exitFullscreen();settings=open;subpage="";GeckoHost.uiEvent(if(open)"settings opened" else "browser shown");if(!open)revealRail();syncVisibility()}
     private fun syncVisibility(){GeckoHost.visibility(started,pip||!settings);updatePip()}
     private fun handle(intent:Intent?) {
         val url=when(intent?.action) {Intent.ACTION_VIEW->intent.dataString;Intent.ACTION_SEND->intent.getStringExtra(Intent.EXTRA_TEXT);else->null}
@@ -172,5 +186,5 @@ class GeckoMainActivity : ComponentActivity() {
         syncVisibility()
     }
     override fun onSaveInstanceState(outState:Bundle){outState.putBoolean("settings",settings);outState.putString("subpage",subpage);super.onSaveInstanceState(outState)}
-    override fun onDestroy(){view?.releaseSession();view=null;super.onDestroy()}
+    override fun onDestroy(){GeckoHost.uiEvent("view released");view?.releaseSession();view=null;super.onDestroy()}
 }

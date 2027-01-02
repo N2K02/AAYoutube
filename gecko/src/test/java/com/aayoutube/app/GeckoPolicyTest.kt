@@ -72,6 +72,9 @@ class GeckoPolicyTest {
         assertFalse(GeckoPolicy.floatingMenuAllowed(true,true,false))
         assertFalse(GeckoPolicy.floatingMenuAllowed(true,false,true))
     }
+    @Test fun pageLoadStallRequiresNoProgress(){
+        assertFalse(GeckoPolicy.loadStalled(false,60000));assertFalse(GeckoPolicy.loadStalled(true,19999));assertFalse(GeckoPolicy.loadStalled(true,-1));assertTrue(GeckoPolicy.loadStalled(true,20000))
+    }
     @Test fun proof(){
         assertEquals("zero-browser-frames-unverified",GeckoPolicy.evidence(30000,30000,0,1.0,true,false))
         assertEquals("zero-frames-observed",GeckoPolicy.evidence(30000,30000,0,1.0,true))
