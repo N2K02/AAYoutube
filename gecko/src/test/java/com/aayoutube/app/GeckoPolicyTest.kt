@@ -90,6 +90,21 @@ class GeckoPolicyTest {
         assertFalse(GeckoPolicy.allowedExtension("https://youtube.com.evil.example/",true))
         assertTrue(GeckoPolicy.allowedExtension("https://www.youtube.com/",true))
     }
+    @Test fun accountRoutesNeverBecomePlaybackOrExternalEntryPoints(){
+        for(url in listOf("https://accounts.google.com/","https://consent.youtube.com/","https://www.youtube.com/signin?next=%2F","https://m.youtube.com/logout/")){
+            assertTrue(GeckoPolicy.allowedNavigation(url))
+            assertTrue(GeckoPolicy.authenticationPage(url))
+            assertFalse(GeckoPolicy.playbackPage(url))
+            assertFalse(GeckoPolicy.allowedExternalIntent(url))
+            assertFalse(GeckoPolicy.allowedExtension(url,true))
+        }
+        assertTrue(GeckoPolicy.allowedExternalIntent("https://www.youtube.com/watch?v=12345678901"))
+        assertFalse(GeckoPolicy.allowedExternalIntent("https://example.org/"))
+        assertTrue(GeckoPolicy.allowPlayback(true,false))
+        assertFalse(GeckoPolicy.allowPlayback(false,false))
+        assertFalse(GeckoPolicy.allowPlayback(true,true))
+        assertFalse(GeckoPolicy.allowPlayback(false,true))
+    }
     @Test fun proof(){
         assertEquals("zero-browser-frames-unverified",GeckoPolicy.evidence(30000,30000,0,1.0,true,false))
         assertEquals("zero-frames-observed",GeckoPolicy.evidence(30000,30000,0,1.0,true))

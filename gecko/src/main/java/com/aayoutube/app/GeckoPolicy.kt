@@ -26,9 +26,17 @@ internal object GeckoPolicy {
         else uri.host?.lowercase(java.util.Locale.ROOT)
     }.getOrNull()
     fun youtubePage(url:String?)=trustedHost(url) in youtubeHosts
-    fun authenticationPage(url:String?)=trustedHost(url) in authHosts
+    fun authenticationPage(url:String?):Boolean {
+        if(trustedHost(url) in authHosts)return true
+        if(!youtubePage(url))return false
+        val path=runCatching{java.net.URI(url).path}.getOrNull().orEmpty().trimEnd('/')
+        return path in setOf("/signin","/login","/logout","/signout")
+    }
     fun allowedNavigation(url:String)=youtubePage(url)||authenticationPage(url)
-    fun allowedExtension(url:String?,topLevel:Boolean)=topLevel&&youtubePage(url)
+    fun playbackPage(url:String?)=youtubePage(url)&&!authenticationPage(url)
+    fun allowedExternalIntent(url:String)=playbackPage(url)
+    fun allowedExtension(url:String?,topLevel:Boolean)=topLevel&&playbackPage(url)
+    fun allowPlayback(youtube:Boolean,auth:Boolean)=youtube&&!auth
     fun allowedPopup(url:String,source:String?,gesture:Boolean,redirect:Boolean)=
         allowedNavigation(url)&&source!=null&&allowedNavigation(source)&&(gesture||redirect)
     fun pausedDeadline(playing:Boolean,previous:Long,now:Long):Long {

@@ -124,7 +124,18 @@ internal object GeckoHost {
     private fun pageKind(url:String?){
         val auth=GeckoPolicy.authenticationPage(url)
         if(auth!=authenticationActive){authenticationActive=auth;log(if(auth)"account navigation started" else "account navigation ended")}
-        currentPageIsYoutube=GeckoPolicy.youtubePage(url)
+        val wasYoutube=currentPageIsYoutube
+        currentPageIsYoutube=GeckoPolicy.playbackPage(url)
+        if(!currentPageIsYoutube&&(wasYoutube||hasMedia||playing)){
+            val old=media
+            media=null
+            videoId="";lastPageVideoId="";lyricTrack=null;lyricClock=GeckoLyricClock()
+            title="AAYouTube";fullscreen=false;resetMediaState();resetRecovery();resetSong();pauseRequested=true
+            old?.pause()
+            updatePlaying(false)
+            GeckoPlaybackService.instance?.finishPlayback()
+            log("media cleared outside YouTube playback")
+        }
     }
     var pageProgress by mutableIntStateOf(0)
         private set
@@ -192,9 +203,9 @@ internal object GeckoHost {
         ready=false; pendingUri=if(context.getSharedPreferences("aay_features",Context.MODE_PRIVATE).getBoolean("resumeLastPage",false)) GeckoLibrary.url(GeckoLibrary.lastId,GeckoLibrary.lastSeconds)?:HOME else HOME
         val mine=++generation
         s.contentDelegate=object : GeckoSession.ContentDelegate {
-            override fun onFullScreen(session:GeckoSession,fullScreen:Boolean){if(GeckoHost.session===session)fullscreen=fullScreen}
+            override fun onFullScreen(session:GeckoSession,fullScreen:Boolean){if(GeckoHost.session===session)fullscreen=fullScreen&&currentPageIsYoutube}
             override fun onTitleChange(session: GeckoSession,title: String?) {
-                if(GeckoHost.session===session) { GeckoHost.title=title?.take(200)?.ifBlank { "AAYouTube" } ?: "AAYouTube"; GeckoPlaybackService.instance?.refresh() }
+                if(GeckoHost.session===session&&currentPageIsYoutube) { GeckoHost.title=title?.take(200)?.ifBlank { "AAYouTube" } ?: "AAYouTube"; GeckoPlaybackService.instance?.refresh() }
             }
         }
         extensionMessageSeen=false
@@ -222,6 +233,9 @@ internal object GeckoHost {
             }
         }
         s.navigationDelegate=object : GeckoSession.NavigationDelegate {
+            override fun onLocationChange(session:GeckoSession,url:String?,perms:List<GeckoSession.PermissionDelegate.ContentPermission>,hasUserGesture:Boolean){
+                if(GeckoHost.session===session)pageKind(url)
+            }
             override fun onCanGoBack(session:GeckoSession,canGoBack:Boolean){
                 if(GeckoHost.session===session)GeckoHost.canGoBack=canGoBack
             }
@@ -242,7 +256,7 @@ internal object GeckoHost {
             }
         }
         s.mediaSessionDelegate=object : MediaSession.Delegate {
-            override fun onActivated(session: GeckoSession,mediaSession: MediaSession) { if(GeckoHost.session===session) { if(media!==mediaSession) { resetMediaState();resetRecovery() }; media=mediaSession } }
+            override fun onActivated(session: GeckoSession,mediaSession: MediaSession) { if(GeckoHost.session===session&&currentPageIsYoutube) { if(media!==mediaSession) { resetMediaState();resetRecovery() }; media=mediaSession } }
             override fun onFeatures(session: GeckoSession,mediaSession: MediaSession,features: Long) { if(GeckoHost.session===session && media===mediaSession) { GeckoHost.features=features; GeckoPlaybackService.instance?.refresh() } }
             override fun onPositionState(session: GeckoSession,mediaSession: MediaSession,state: MediaSession.PositionState) {
                 if(GeckoHost.session===session && media===mediaSession) {
@@ -260,7 +274,12 @@ internal object GeckoHost {
                 }
             }
             override fun onDeactivated(session: GeckoSession,mediaSession: MediaSession) { if(GeckoHost.session===session && media===mediaSession) { media=null; resetMediaState(); updatePlaying(false) } }
-            override fun onPlay(session: GeckoSession,mediaSession: MediaSession) { if(GeckoHost.session===session) { if(media!==mediaSession) {resetMediaState();resetRecovery()};media=mediaSession;pauseRequested=false;updatePlaying(true) } }
+            override fun onPlay(session: GeckoSession,mediaSession: MediaSession) {
+                if(GeckoHost.session!==session)return
+                if(!GeckoPolicy.allowPlayback(currentPageIsYoutube,authenticationActive)){mediaSession.pause();return}
+                if(media!==mediaSession){resetMediaState();resetRecovery()}
+                media=mediaSession;pauseRequested=false;updatePlaying(true)
+            }
             override fun onPause(session: GeckoSession,mediaSession: MediaSession) { if(GeckoHost.session===session && media===mediaSession) updatePlaying(false) }
             override fun onStop(session: GeckoSession,mediaSession: MediaSession) { if(GeckoHost.session===session && media===mediaSession) updatePlaying(false) }
         }
@@ -365,7 +384,7 @@ internal object GeckoHost {
         oldMedia?.stop();oldSession?.close();authenticationActive=false;currentPageIsYoutube=false;canGoBack=false;status="Stopped"
     }
     private fun updatePlaying(value: Boolean) {
-        if(value && GeckoPolicy.pauseForVisibility(backgroundAudio,screenVisible,true)) {
+        if(value && (!GeckoPolicy.allowPlayback(currentPageIsYoutube,authenticationActive)||GeckoPolicy.pauseForVisibility(backgroundAudio,screenVisible,true))) {
             pause();return
         }
         val changed=playing!=value

@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "AAYouTube decoder diagnostics",
-  "version": "1.3",
+  "version": "1.4",
   "browser_specific_settings": {
     "gecko": {
       "id": "decoder-lab@n2k02.dev"
@@ -20,7 +20,25 @@
         "features.js"
       ],
       "run_at": "document_idle",
-      "all_frames": false
+      "all_frames": false,
+      "exclude_matches": [
+        "https://www.youtube.com/signin*",
+        "https://www.youtube.com/login*",
+        "https://www.youtube.com/logout*",
+        "https://www.youtube.com/signout*",
+        "https://m.youtube.com/signin*",
+        "https://m.youtube.com/login*",
+        "https://m.youtube.com/logout*",
+        "https://m.youtube.com/signout*",
+        "https://youtube.com/signin*",
+        "https://youtube.com/login*",
+        "https://youtube.com/logout*",
+        "https://youtube.com/signout*",
+        "https://music.youtube.com/signin*",
+        "https://music.youtube.com/login*",
+        "https://music.youtube.com/logout*",
+        "https://music.youtube.com/signout*"
+      ]
     }
   ],
   "permissions": [

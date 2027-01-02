@@ -40,7 +40,7 @@ class GeckoMainActivity : ComponentActivity() {
     private var autoPip by mutableStateOf(false)
     private val prefs by lazy { getSharedPreferences("gecko_settings", MODE_PRIVATE) }
     private val pipSupported get() = packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
-    private fun eligiblePip() = GeckoPolicy.canEnterPip(pipSupported, started, settings, pip, GeckoHost.playing)
+    private fun eligiblePip() = !GeckoHost.authenticationActive && GeckoPolicy.canEnterPip(pipSupported, started, settings, pip, GeckoHost.playing)
     private fun pipParams(auto: Boolean): PictureInPictureParams {
         val builder = PictureInPictureParams.Builder().setAspectRatio(Rational(16,9))
         if (Build.VERSION.SDK_INT >= 31) builder.setAutoEnterEnabled(auto)
@@ -73,7 +73,7 @@ class GeckoMainActivity : ComponentActivity() {
         GeckoHost.uiEvent("view attached")
         view=browser; if(savedInstanceState==null) handle(intent)
         setContent { AAYoutubeTheme {
-            LaunchedEffect(started,settings,pip,autoPip,GeckoHost.playing,GeckoHost.thermalLevel) { updatePip() }
+            LaunchedEffect(started,settings,pip,autoPip,GeckoHost.playing,GeckoHost.thermalLevel,GeckoHost.authenticationActive) { updatePip() }
             LaunchedEffect(GeckoHost.status){if(GeckoHost.status=="Stopped")finishAndRemoveTask()}
             LaunchedEffect(GeckoHost.fullscreen,pip,settings){
                 val bars=WindowCompat.getInsetsController(window,window.decorView)
@@ -94,22 +94,24 @@ class GeckoMainActivity : ComponentActivity() {
                 Box(if(pip||immersive) Modifier.fillMaxSize() else Modifier.fillMaxSize().safeDrawingPadding()) {
                     // Keep one AndroidView at one composition position for the entire Activity.
                     BoxWithConstraints(Modifier.fillMaxSize()){
-                        AndroidView(factory={browser},modifier=Modifier.fillMaxSize(),update={v->
+                        Column(Modifier.fillMaxSize()){
+                            if(!settings&&!pip&&GeckoHost.authenticationActive)Surface(color=MaterialTheme.colorScheme.surface){
+                                Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically){
+                                    Text("Google account",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+                                    TextButton(onClick=GeckoHost::home){Text("Return to YouTube")}
+                                }
+                            }
+                            AndroidView(factory={browser},modifier=Modifier.weight(1f).fillMaxWidth(),update={v->
                             v.importantForAccessibility=if(settings)View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
                             if(settings&&v.hasFocus())v.clearFocus()
-                        })
+                            })
+                        }
                         if(!settings&&started&&!pip){
-                            GeckoLyricsOverlay(Modifier.align(Alignment.BottomCenter))
+                            if(!GeckoHost.authenticationActive)GeckoLyricsOverlay(Modifier.align(Alignment.BottomCenter))
                             if(GeckoHost.pageLoading&&GeckoHost.pageProblem.isEmpty())LinearProgressIndicator(progress={GeckoHost.pageProgress/100f},modifier=Modifier.align(Alignment.TopCenter).fillMaxWidth())
                             if(GeckoHost.pageProblem.isNotEmpty()&&!GeckoHost.playing&&!GeckoHost.authenticationActive){
                                 Surface(Modifier.align(Alignment.BottomCenter).padding(12.dp),shape=MaterialTheme.shapes.medium){
                                     Row(Modifier.padding(8.dp),verticalAlignment=Alignment.CenterVertically){Text(GeckoHost.pageProblem,Modifier.weight(1f));TextButton(onClick=GeckoHost::reloadPage){Text("Retry")}}
-                                }
-                            }
-                            if(GeckoHost.authenticationActive)Surface(Modifier.align(Alignment.TopCenter).fillMaxWidth(),color=MaterialTheme.colorScheme.surface){
-                                Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically){
-                                    Text("Google account",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
-                                    TextButton(onClick=GeckoHost::home){Text("Return to YouTube")}
                                 }
                             }
                             if(railAllowed&&railVisible)GeckoFloatingRail(maxWidth,maxHeight,onActivity=::revealRail,
@@ -134,7 +136,10 @@ class GeckoMainActivity : ComponentActivity() {
     private fun syncVisibility(){GeckoHost.visibility(started,pip||!settings);updatePip()}
     private fun handle(intent:Intent?) {
         val url=when(intent?.action) {Intent.ACTION_VIEW->intent.dataString;Intent.ACTION_SEND->intent.getStringExtra(Intent.EXTRA_TEXT);else->null}
-        if(url!=null) { changeSettings(false); val link=YouTubeSharedLink.find(url)?.replaceFirst("http://","https://");if(link!=null)GeckoHost.open(link) else if(intent?.action==Intent.ACTION_VIEW)GeckoHost.open(url.trim()) }
+        if(url!=null){
+            val link=YouTubeSharedLink.find(url)?.replaceFirst("http://","https://")?:url.trim().takeIf{intent?.action==Intent.ACTION_VIEW}
+            if(link!=null&&GeckoPolicy.allowedExternalIntent(link)){changeSettings(false);GeckoHost.open(link)}
+        }
     }
     override fun onNewIntent(intent:Intent) {super.onNewIntent(intent);setIntent(intent);handle(intent)}
     override fun onResume(){super.onResume();GeckoUpdater.resume(this)}
