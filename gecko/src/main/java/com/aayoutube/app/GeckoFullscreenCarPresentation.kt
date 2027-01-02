@@ -16,6 +16,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -41,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -92,12 +94,6 @@ internal class GeckoFullscreenCarPresentation(
     /** Return the Surface used by GeckoDisplay for rendering. */
     fun contentSurface(): Surface? = surfaceView?.holder?.surface
 
-    /** Callback invoked when the SurfaceView's surface is ready. */
-    var onSurfaceReady: ((Surface) -> Unit)? = null
-
-    /** Callback invoked when the SurfaceView's surface is destroyed. */
-    var onSurfaceGone: (() -> Unit)? = null
-
     override fun onCreate(savedInstanceState: Bundle?) {
         savedStateController.performAttach()
         savedStateController.performRestore(savedInstanceState)
@@ -124,7 +120,7 @@ internal class GeckoFullscreenCarPresentation(
         val sv = SurfaceView(context).also { surfaceView = it }
         sv.holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(holder: SurfaceHolder) {
-                onSurfaceReady?.invoke(holder.surface)
+                // GeckoDisplay is managed by GeckoFullscreenCarService
             }
 
             override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
@@ -132,7 +128,7 @@ internal class GeckoFullscreenCarPresentation(
             }
 
             override fun surfaceDestroyed(holder: SurfaceHolder) {
-                onSurfaceGone?.invoke()
+                // GeckoDisplay is released by GeckoFullscreenCarService
             }
         })
         root.addView(sv, FrameLayout.LayoutParams(-1, -1))
@@ -166,6 +162,12 @@ internal class GeckoFullscreenCarPresentation(
             Modifier
                 .fillMaxSize()
                 .background(Color.Transparent)
+                .pointerInput(Unit) {
+                    detectTapGestures {
+                        controlsVisible = !controlsVisible
+                        if (controlsVisible) controlsVersion++
+                    }
+                }
         ) {
             // Title bar
             AnimatedVisibility(
