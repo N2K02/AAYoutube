@@ -83,7 +83,7 @@ class GeckoMainActivity : ComponentActivity() {
             BackHandler(enabled=!pip) { if(settings&&subpage.isNotEmpty())subpage="" else if(settings)changeSettings(false) else GeckoHost.back() }
             // Legacy Tab.Watch is the entire browser (home/search/watch/account), not
             // a detected video. The menu must work even if the extension is unavailable.
-            val railAllowed=GeckoPolicy.floatingMenuAllowed(started,settings,pip)
+            val railAllowed=GeckoPolicy.floatingMenuAllowed(started,settings,pip)&&!GeckoHost.authenticationActive
             LaunchedEffect(railAllowed){if(railAllowed)revealRail()}
             LaunchedEffect(railAllowed,railEpoch,railVisible,GeckoPreferences.menuTimeout){
                 val timeout=GeckoPolicy.menuTimeoutMs(GeckoPreferences.menuTimeout)
@@ -101,9 +101,15 @@ class GeckoMainActivity : ComponentActivity() {
                         if(!settings&&started&&!pip){
                             GeckoLyricsOverlay(Modifier.align(Alignment.BottomCenter))
                             if(GeckoHost.pageLoading&&GeckoHost.pageProblem.isEmpty())LinearProgressIndicator(progress={GeckoHost.pageProgress/100f},modifier=Modifier.align(Alignment.TopCenter).fillMaxWidth())
-                            if(GeckoHost.pageProblem.isNotEmpty()&&!GeckoHost.playing){
+                            if(GeckoHost.pageProblem.isNotEmpty()&&!GeckoHost.playing&&!GeckoHost.authenticationActive){
                                 Surface(Modifier.align(Alignment.BottomCenter).padding(12.dp),shape=MaterialTheme.shapes.medium){
                                     Row(Modifier.padding(8.dp),verticalAlignment=Alignment.CenterVertically){Text(GeckoHost.pageProblem,Modifier.weight(1f));TextButton(onClick=GeckoHost::reloadPage){Text("Retry")}}
+                                }
+                            }
+                            if(GeckoHost.authenticationActive)Surface(Modifier.align(Alignment.TopCenter).fillMaxWidth(),color=MaterialTheme.colorScheme.surface){
+                                Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically){
+                                    Text("Google account",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+                                    TextButton(onClick=GeckoHost::home){Text("Return to YouTube")}
                                 }
                             }
                             if(railAllowed&&railVisible)GeckoFloatingRail(maxWidth,maxHeight,onActivity=::revealRail,
@@ -114,6 +120,7 @@ class GeckoMainActivity : ComponentActivity() {
                         GeckoSettingsScreen(page=GeckoSettingsPage.fromKey(subpage),
                             onSelect={subpage=it.key},
                             onHome={changeSettings(false)},
+                            onAccount={changeSettings(false);GeckoHost.openAccount()},
                             onQuit={GeckoHost.quit();finishAndRemoveTask()},
                             pipSupported=pipSupported,autoPip=autoPip,
                             onAutoPip={autoPip=it;prefs.edit().putBoolean("auto_pip",it).apply();getSharedPreferences("aay_features",MODE_PRIVATE).edit().putBoolean("autoPip",it).apply();updatePip()},

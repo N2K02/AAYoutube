@@ -116,6 +116,16 @@ internal object GeckoHost {
     private var generation = 0
     private var ready = false
     private var pendingUri = HOME
+    var authenticationActive by mutableStateOf(false)
+        private set
+    private var currentPageIsYoutube=false
+    private var canGoBack=false
+    fun openAccount(){open("https://www.youtube.com/signin?next=%2F")}
+    private fun pageKind(url:String?){
+        val auth=GeckoPolicy.authenticationPage(url)
+        if(auth!=authenticationActive){authenticationActive=auth;log(if(auth)"account navigation started" else "account navigation ended")}
+        currentPageIsYoutube=GeckoPolicy.youtubePage(url)
+    }
     var pageProgress by mutableIntStateOf(0)
         private set
     var pageLoading by mutableStateOf(false)
@@ -175,10 +185,10 @@ internal object GeckoHost {
             config.writeText("prefs:\n  media.suspend-background-video.enabled: true\n  media.suspend-background-video.delay-ms: 1000\n")
             GeckoRuntime.create(context,GeckoRuntimeSettings.Builder().configFilePath(config.absolutePath).remoteDebuggingEnabled(false).build()).also { runtime=it }
         }
-        val s=GeckoSession(GeckoSessionSettings.Builder().suspendMediaWhenInactive(false)
+        val s=GeckoSession(GeckoSessionSettings.Builder().usePrivateMode(false).suspendMediaWhenInactive(false)
             .userAgentMode(if(GeckoPreferences.desktop) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP else GeckoSessionSettings.USER_AGENT_MODE_MOBILE)
             .viewportMode(if(GeckoPreferences.desktop) GeckoSessionSettings.VIEWPORT_MODE_DESKTOP else GeckoSessionSettings.VIEWPORT_MODE_MOBILE).build())
-        session=s;fullscreen=false;lastSessionActive=null;pageProgress=0;pageLoading=false;pageProblem=""
+        session=s;fullscreen=false;lastSessionActive=null;pageProgress=0;pageLoading=false;pageProblem="";authenticationActive=false;currentPageIsYoutube=false;canGoBack=false
         ready=false; pendingUri=if(context.getSharedPreferences("aay_features",Context.MODE_PRIVATE).getBoolean("resumeLastPage",false)) GeckoLibrary.url(GeckoLibrary.lastId,GeckoLibrary.lastSeconds)?:HOME else HOME
         val mine=++generation
         s.contentDelegate=object : GeckoSession.ContentDelegate {
@@ -191,6 +201,7 @@ internal object GeckoHost {
         s.progressDelegate=object:GeckoSession.ProgressDelegate {
             override fun onPageStart(session:GeckoSession,url:String){
                 if(GeckoHost.session!==session)return
+                pageKind(url)
                 pageStartedAt=SystemClock.elapsedRealtime();lastPageProgressAt=pageStartedAt;pageProgress=0;pageLoading=true;pageProblem=""
                 val epoch=++loadEpoch
                 log("page start")
@@ -211,10 +222,23 @@ internal object GeckoHost {
             }
         }
         s.navigationDelegate=object : GeckoSession.NavigationDelegate {
+            override fun onCanGoBack(session:GeckoSession,canGoBack:Boolean){
+                if(GeckoHost.session===session)GeckoHost.canGoBack=canGoBack
+            }
             override fun onLoadRequest(session: GeckoSession,request: GeckoSession.NavigationDelegate.LoadRequest): GeckoResult<AllowOrDeny> {
-                if(allowed(request.uri))return GeckoResult.allow()
-                if(GeckoHost.session===session)log("navigation denied by origin policy")
-                return GeckoResult.deny()
+                if(GeckoHost.session!==session)return GeckoResult.deny()
+                if(!allowed(request.uri)){log("navigation denied by origin policy");return GeckoResult.deny()}
+                if(request.target==GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW){
+                    // Keep trusted user-initiated links in our existing browser profile.
+                    // Never replay form data or read authentication parameters.
+                    if(GeckoPolicy.allowedPopup(request.uri,request.triggerUri,request.hasUserGesture,request.isRedirect)){
+                        val url=request.uri
+                        handler.post{if(GeckoHost.session===session)session.loadUri(url)}
+                        log("trusted new-window navigation opened in current tab")
+                    }else log("unrequested new window blocked")
+                    return GeckoResult.deny()
+                }
+                return GeckoResult.allow()
             }
         }
         s.mediaSessionDelegate=object : MediaSession.Delegate {
@@ -247,7 +271,7 @@ internal object GeckoHost {
             if(generation==mine && session===s && extension!=null) {
                 s.webExtensionController.setMessageDelegate(extension,object : WebExtension.MessageDelegate {
                     override fun onMessage(nativeApp: String,message: Any,sender: WebExtension.MessageSender): GeckoResult<Any>? {
-                        if(generation!=mine || sender.session!==s || nativeApp!="decoderLab") return null
+                        if(generation!=mine || sender.session!==s || nativeApp!="decoderLab" || !currentPageIsYoutube || !GeckoPolicy.allowedExtension(sender.url,sender.isTopLevel)) return null
                         val d=message as? JSONObject ?: return null
                         if(!extensionMessageSeen){extensionMessageSeen=true;log("extension messaging active")}
                         if(d.optString("kind")=="lyricClock"){
@@ -318,7 +342,7 @@ internal object GeckoHost {
     }
     fun open(url: String) { if(allowed(url)) { videoId="";lyricTrack=null;lyricClock=GeckoLyricClock();lastPageVideoId="";resetRecovery();resetSong();pendingUri=url; if(ready) session?.loadUri(url) } }
     fun home()=open(HOME)
-    fun back() { if(fullscreen) session?.exitFullScreen() else session?.goBack() }
+    fun back() { if(fullscreen) session?.exitFullScreen() else if(canGoBack) session?.goBack() else if(authenticationActive) home() }
     fun exitFullscreen(){if(fullscreen) session?.exitFullScreen()}
     fun changeDesktopMode(){
         val s=session?:return
@@ -338,7 +362,7 @@ internal object GeckoHost {
         session=null;media=null;resetMediaState();playing=false;lastSessionActive=null;loadEpoch++;pageLoading=false;pageProblem=""
         screenVisible=false;browserVisible=false;hiddenSince=-1L;songReduced=false;foreground=false;thermalLevel=0;thermalChanged=0;thermalCalm=Long.MIN_VALUE/2
         GeckoPlaybackService.instance?.finishPlayback()
-        oldMedia?.stop();oldSession?.close();status="Stopped"
+        oldMedia?.stop();oldSession?.close();authenticationActive=false;currentPageIsYoutube=false;canGoBack=false;status="Stopped"
     }
     private fun updatePlaying(value: Boolean) {
         if(value && GeckoPolicy.pauseForVisibility(backgroundAudio,screenVisible,true)) {

@@ -75,6 +75,21 @@ class GeckoPolicyTest {
     @Test fun pageLoadStallRequiresNoProgress(){
         assertFalse(GeckoPolicy.loadStalled(false,60000));assertFalse(GeckoPolicy.loadStalled(true,19999));assertFalse(GeckoPolicy.loadStalled(true,-1));assertTrue(GeckoPolicy.loadStalled(true,20000))
     }
+    @Test fun youtubeAndAuthenticationAreSeparate(){
+        assertTrue(GeckoPolicy.youtubePage("https://m.youtube.com/watch?v=12345678901"))
+        assertTrue(GeckoPolicy.authenticationPage("https://accounts.google.com/ServiceLogin"))
+        assertTrue(GeckoPolicy.authenticationPage("https://accounts.youtube.com/"))
+        assertTrue(GeckoPolicy.allowedPopup("https://accounts.google.com/","https://m.youtube.com/",true,false))
+        assertTrue(GeckoPolicy.allowedPopup("https://consent.google.com/","https://accounts.google.com/",false,true))
+        assertFalse(GeckoPolicy.allowedPopup("https://accounts.google.com/","https://evil.example/",true,false))
+        assertFalse(GeckoPolicy.allowedPopup("https://accounts.google.com/","https://m.youtube.com/",false,false))
+        assertFalse(GeckoPolicy.allowedPopup("https://example.com/video","https://m.youtube.com/",true,false))
+        assertFalse(GeckoPolicy.youtubePage("https://accounts.google.com/"))
+        assertFalse(GeckoPolicy.allowedExtension("https://accounts.google.com/",true))
+        assertFalse(GeckoPolicy.allowedExtension("https://m.youtube.com/",false))
+        assertFalse(GeckoPolicy.allowedExtension("https://youtube.com.evil.example/",true))
+        assertTrue(GeckoPolicy.allowedExtension("https://www.youtube.com/",true))
+    }
     @Test fun proof(){
         assertEquals("zero-browser-frames-unverified",GeckoPolicy.evidence(30000,30000,0,1.0,true,false))
         assertEquals("zero-frames-observed",GeckoPolicy.evidence(30000,30000,0,1.0,true))

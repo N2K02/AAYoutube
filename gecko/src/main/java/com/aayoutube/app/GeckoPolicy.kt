@@ -18,12 +18,19 @@ internal object GeckoPolicy {
         val flags=(if(enabled)1 else 0) or (if(background)2 else 0) or (if(playing)4 else 0) or (if(hidden)8 else 0) or (if(decodedProgress)16 else 0)
         return native&&runCatching{NativeTimedTextBridge.mediaPolicy(37,flags,age,0L)==1L}.getOrDefault(false)
     }
-    private val allowedHosts=setOf("youtube.com","www.youtube.com","m.youtube.com","music.youtube.com","youtu.be","accounts.google.com","consent.google.com","consent.youtube.com")
-    fun allowedNavigation(url:String):Boolean=runCatching{
-        val uri=java.net.URI(url)
-        uri.scheme.equals("https",true) && uri.rawUserInfo==null && uri.port==-1 &&
-            uri.host?.lowercase(java.util.Locale.ROOT) in allowedHosts
-    }.getOrDefault(false)
+    private val youtubeHosts=setOf("youtube.com","www.youtube.com","m.youtube.com","music.youtube.com","youtu.be")
+    private val authHosts=setOf("accounts.google.com","accounts.youtube.com","consent.google.com","consent.youtube.com")
+    private fun trustedHost(url:String?):String?=runCatching{
+        val uri=java.net.URI(url?:return null)
+        if(!uri.scheme.equals("https",true)||uri.rawUserInfo!=null||uri.port!=-1)null
+        else uri.host?.lowercase(java.util.Locale.ROOT)
+    }.getOrNull()
+    fun youtubePage(url:String?)=trustedHost(url) in youtubeHosts
+    fun authenticationPage(url:String?)=trustedHost(url) in authHosts
+    fun allowedNavigation(url:String)=youtubePage(url)||authenticationPage(url)
+    fun allowedExtension(url:String?,topLevel:Boolean)=topLevel&&youtubePage(url)
+    fun allowedPopup(url:String,source:String?,gesture:Boolean,redirect:Boolean)=
+        allowedNavigation(url)&&source!=null&&allowedNavigation(source)&&(gesture||redirect)
     fun pausedDeadline(playing:Boolean,previous:Long,now:Long):Long {
         val result=if(native)runCatching{NativeTimedTextBridge.mediaPolicy(35,if(playing)1 else 0,previous,now)}.getOrNull() else null
         return result?:if(playing||now<0L)-1L else if(previous>=0L)previous else now.coerceAtMost(Long.MAX_VALUE-PAUSED_CONTROLS_MS)+PAUSED_CONTROLS_MS

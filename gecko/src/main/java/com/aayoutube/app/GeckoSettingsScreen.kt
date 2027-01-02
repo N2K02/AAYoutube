@@ -50,7 +50,7 @@ private val GeckoSettingsPage.icon:ImageVector get()=when(this){
 }
 
 @Composable
-internal fun GeckoSettingsScreen(page:GeckoSettingsPage,onSelect:(GeckoSettingsPage)->Unit,onHome:()->Unit,onQuit:()->Unit,pipSupported:Boolean,autoPip:Boolean,onAutoPip:(Boolean)->Unit,openSaved:(String,Long)->Unit){
+internal fun GeckoSettingsScreen(page:GeckoSettingsPage,onSelect:(GeckoSettingsPage)->Unit,onHome:()->Unit,onAccount:()->Unit,onQuit:()->Unit,pipSupported:Boolean,autoPip:Boolean,onAutoPip:(Boolean)->Unit,openSaved:(String,Long)->Unit){
     val holder=rememberSaveableStateHolder()
     Column(Modifier.fillMaxSize()){
         Surface(color=MaterialTheme.colorScheme.surface){
@@ -94,7 +94,7 @@ internal fun GeckoSettingsScreen(page:GeckoSettingsPage,onSelect:(GeckoSettingsP
                                 GeckoDetail("Not yet available","Parked video projection and map overlays have not been restored.")
                             }
                         }
-                        GeckoSettingsPage.INFO->GeckoInfoPanel()
+                        GeckoSettingsPage.INFO->GeckoInfoPanel(onAccount)
                         GeckoSettingsPage.LOGS->GeckoLogsPanel()
                         GeckoSettingsPage.UPDATES->Unit
                     }
@@ -133,7 +133,12 @@ private fun GeckoSettingsMenu(onSelect:(GeckoSettingsPage)->Unit){
     }
 }
 @Composable
-private fun GeckoInfoPanel(){
+private fun GeckoInfoPanel(onAccount:()->Unit){
+    N2K02SettingsGroup("YouTube account"){
+        GeckoDetail("Persistent browser profile","Sign in using YouTube and Google’s own pages. Your account status is managed by YouTube, not inferred from local data.")
+        N2K02SettingsDivider()
+        N2K02SettingsRow(title="Sign in or manage account",icon=Icons.Filled.AccountCircle,subtitle="Open the official YouTube sign-in page",onClick=onAccount)
+    }
     N2K02SettingsGroup("Application"){
         GeckoDetail("AAYouTube Gecko",BuildConfig.VERSION_NAME)
         N2K02SettingsDivider()
