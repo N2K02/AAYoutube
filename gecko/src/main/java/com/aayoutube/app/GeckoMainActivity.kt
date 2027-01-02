@@ -167,6 +167,12 @@ class GeckoMainActivity : ComponentActivity() {
     private fun changeSettings(open:Boolean) {if(open)GeckoHost.exitFullscreen();settings=open;subpage="";GeckoHost.uiEvent(if(open)"settings opened" else "browser shown");if(!open)revealRail();syncVisibility()}
     private fun syncVisibility(){GeckoHost.visibility(started,pip||!settings);updatePip()}
     private fun handle(intent:Intent?) {
+        if(intent?.action=="android.media.action.MEDIA_PLAY_FROM_SEARCH"){
+            val query=intent.getStringExtra(android.app.SearchManager.QUERY).orEmpty().trim().take(250)
+            if(query.isNotEmpty()){changeMini(false);changeSettings(false);GeckoHost.search(query)}
+            else if(GeckoHost.hasMedia)GeckoHost.play()
+            return
+        }
         val url=when(intent?.action) {Intent.ACTION_VIEW->intent.dataString;Intent.ACTION_SEND->intent.getStringExtra(Intent.EXTRA_TEXT);else->null}
         if(url!=null){
             val link=YouTubeSharedLink.find(url)?.replaceFirst("http://","https://")?:url.trim().takeIf{intent?.action==Intent.ACTION_VIEW}

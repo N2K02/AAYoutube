@@ -84,8 +84,9 @@ class GeckoPlaybackService : MediaBrowserService() {
                 override fun onSkipToPrevious()=GeckoHost.previous()
                 override fun onSeekTo(pos: Long)=GeckoHost.seek(pos)
                 override fun onPlayFromSearch(query: String?, extras: Bundle?) {
-                    if (query.isNullOrBlank()) onPlay()
-                    else GeckoHost.search(query)
+                    val bounded=query.orEmpty().trim().take(250)
+                    if (bounded.isEmpty()) onPlay()
+                    else GeckoHost.search(bounded)
                 }
                 override fun onFastForward() {
                     if (GeckoHost.positionMs>=0 && GeckoHost.supports(GeckoMediaSession.Feature.SEEK_TO)) {

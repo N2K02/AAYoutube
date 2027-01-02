@@ -85,7 +85,6 @@ internal fun GeckoBrowsePane(onVideo:(String)->Unit){
     val latest by rememberUpdatedState(onVideo)
     val browse=remember{GeckoHost.newBrowseSession{latest(it)}}
     if(browse==null){Text("Browsing is temporarily unavailable.");return}
-    DisposableEffect(browse){onDispose{GeckoHost.releaseBrowse(browse)}}
     AndroidView(factory={context->GeckoView(context).apply{
         setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW)
         setSession(browse.session)
