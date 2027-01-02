@@ -130,6 +130,19 @@ internal object GeckoHost {
     fun openAccount(){open("https://m.youtube.com/account")}
     private var layoutPort:WebExtension.Port?=null
     private var phonePip=false
+    private var phoneMini=false
+    private var layoutExtension:WebExtension?=null
+    private var browse:GeckoBrowseSession?=null
+    val canUseAppMini get()=layoutPort!=null&&playing&&watchSelected&&!authenticationActive&&!carShown
+    fun newBrowseSession(onVideo:(String)->Unit):GeckoBrowseSession? {
+        val rt=runtime?:return null
+        val ext=layoutExtension?:return null
+        browse?.close()
+        return GeckoBrowseSession(rt,ext,onVideo).also{browse=it}
+    }
+    fun releaseBrowse(session:GeckoBrowseSession){if(browse===session)browse=null;session.close()}
+    fun browseHome(){browse?.home()}
+    fun browseBack()=browse?.back()==true
     private fun sendLayout(kind:String,enabled:Boolean=false):Boolean {
         val port=layoutPort?:return false
         if(!currentPageIsYoutube||authenticationActive)return false
@@ -138,7 +151,12 @@ internal object GeckoHost {
     fun phonePipLayout(enabled:Boolean){
         if(phonePip==enabled)return
         phonePip=enabled
-        sendLayout("pip",enabled)
+        sendLayout("pip",phonePip||phoneMini)
+    }
+    fun phoneMiniLayout(enabled:Boolean){
+        if(phoneMini==enabled)return
+        phoneMini=enabled
+        sendLayout("pip",phonePip||phoneMini)
     }
     fun homeFromRail(){
         if(!playing||authenticationActive){home();return}
@@ -312,6 +330,7 @@ internal object GeckoHost {
         handler.postDelayed({if(!ready)loadInitial(s,mine,"Gecko running; extension still initializing")},5000L)
         rt.webExtensionController.ensureBuiltIn("resource://android/assets/decoder-lab/","decoder-lab@n2k02.dev").accept({ extension ->
             if(generation==mine && session===s && extension!=null) {
+                layoutExtension=extension
                 s.webExtensionController.setMessageDelegate(extension,object : WebExtension.MessageDelegate {
                     override fun onConnect(port:WebExtension.Port){
                         val sender=port.sender
@@ -323,7 +342,7 @@ internal object GeckoHost {
                                 if(layoutPort!==port||session!==s||generation!=mine||!currentPageIsYoutube)return
                                 val data=message as? JSONObject?:return
                                 when(data.optString("kind")){
-                                    "ready"->sendLayout("pip",phonePip)
+                                    "ready"->sendLayout("pip",phonePip||phoneMini)
                                     "pipApplied"->log("PiP video layout applied="+data.optBoolean("ok"))
                                     "homeResult"->log("Home native miniplayer requested="+data.optBoolean("ok"))
                                 }
@@ -419,7 +438,8 @@ internal object GeckoHost {
     fun seek(ms: Long) { if(supports(MediaSession.Feature.SEEK_TO)) GeckoPolicy.seek(ms,durationMs)?.let { media?.seekTo(it / 1000.0,false) } }
     fun stopPlayback() { pauseRequested=true;stalls=0;media?.stop(); updatePlaying(false); GeckoPlaybackService.instance?.finishPlayback() }
     fun quit() {
-        layoutPort?.disconnect();layoutPort=null;phonePip=false
+        browse?.close();browse=null
+        layoutPort?.disconnect();layoutPort=null;phonePip=false;phoneMini=false;layoutExtension=null
         GeckoSleep.cancel();fullscreen=false;lyricTrack=null;lyricClock=GeckoLyricClock();videoId="";lastPageVideoId="";generation++; ready=false; handler.removeCallbacks(thermalSample)
         val oldSession=session;val oldMedia=media
         session=null;media=null;resetMediaState();playing=false;lastSessionActive=null;loadEpoch++;pageLoading=false;pageProblem=""

@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "AAYouTube decoder diagnostics",
-  "version": "1.5",
+  "version": "1.6",
   "browser_specific_settings": {
     "gecko": {
       "id": "decoder-lab@n2k02.dev"

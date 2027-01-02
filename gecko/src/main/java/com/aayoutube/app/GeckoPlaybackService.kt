@@ -205,10 +205,6 @@ class GeckoPlaybackService : MediaBrowserService() {
         return if(trusted) BrowserRoot("root",null) else null
     }
     internal fun libraryChanged(){notifyChildrenChanged("recent");notifyChildrenChanged("favourites")}
-    override fun onSearch(query:String,extras:Bundle?,result:Result<MutableList<MediaBrowser.MediaItem>>){
-        result.sendResult(mutableListOf(MediaBrowser.MediaItem(MediaDescription.Builder().setMediaId("q:$query")
-            .setTitle("Play search results").setSubtitle(query).build(),MediaBrowser.MediaItem.FLAG_PLAYABLE)))
-    }
     override fun onLoadChildren(parentId:String,result:Result<MutableList<MediaBrowser.MediaItem>>){
         val items=mutableListOf<MediaBrowser.MediaItem>()
         if(parentId=="root" && GeckoHost.hasMedia) {

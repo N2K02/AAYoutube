@@ -37,6 +37,13 @@ internal object GeckoPolicy {
     fun allowedNavigation(url:String)=youtubePage(url)||authenticationPage(url)
     fun playbackPage(url:String?)=youtubePage(url)&&!authenticationPage(url)
     fun allowedExternalIntent(url:String)=playbackPage(url)
+    // Browse-only sessions may display feeds, but video destinations belong to the one player.
+    fun browseVideo(url:String?):Boolean {
+        if(!playbackPage(url))return false
+        val uri=runCatching{java.net.URI(url)}.getOrNull()?:return false
+        val path=uri.path.orEmpty().trimEnd('/')
+        return uri.host.equals("youtu.be",true)&&path.isNotEmpty()||path=="/watch"||path.startsWith("/shorts/")||path.startsWith("/live/")||path.startsWith("/embed/")
+    }
     fun allowedExtension(url:String?,topLevel:Boolean)=topLevel&&playbackPage(url)
     fun allowPlayback(youtube:Boolean,auth:Boolean)=youtube&&!auth
     fun allowedPopup(url:String,source:String?,gesture:Boolean,redirect:Boolean)=

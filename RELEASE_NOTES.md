@@ -1,7 +1,7 @@
 ## Experimental
 - Fixed: Separate YouTube account settings and remove the Logs submenu.
 - Improved: Gecko video-only PiP layout and continuity of a single playback session.
-- Improved: Floating Home uses YouTube’s existing miniplayer when available instead of reloading active playback.
+- Improved: Floating Home restores the app mini player over a temporary browse-only Gecko surface, keeping the existing playback session.
 - Improved: Explicit hardware video decoding preference and low-memory detection.
 - Added: Android Auto Gecko media and video integration.
 

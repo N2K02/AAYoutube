@@ -41,14 +41,44 @@
     button.click();
     return true;
   }
-  let port;
+  let port, browsing=false;
+  const stopMedia = v=>{if(v&&typeof v.pause==="function"){v.muted=true;v.autoplay=false;v.pause();}};
+  const mediaGuard=e=>stopMedia(e.target);
+  function videoLink(raw){
+    try{const u=new URL(raw,location.href);
+      if(u.protocol!=="https:"||u.username||u.password||u.port||!["www.youtube.com","m.youtube.com","youtube.com","music.youtube.com","youtu.be"].includes(u.hostname))return null;
+      if(u.pathname==="/watch"||/^\/(shorts|live|embed)\//.test(u.pathname)||u.hostname==="youtu.be"&&u.pathname.length>1)return u.href;
+    }catch(_){}
+    return null;
+  }
+  function browseClick(e){
+    if(!browsing||!e.isTrusted)return;
+    const link=e.target?.closest?.("a[href]"),url=link&&videoLink(link.href);
+    if(!url)return;
+    e.preventDefault();e.stopImmediatePropagation();
+    port.postMessage({kind:"browseVideo",url});
+  }
+  function setBrowse(on){
+    if(browsing===on)return;
+    browsing=on;
+    if(on){
+      setPip(false);
+      document.querySelectorAll("video,audio").forEach(stopMedia);
+      document.addEventListener("play",mediaGuard,true);
+      document.addEventListener("click",browseClick,true);
+    }else{
+      document.removeEventListener("play",mediaGuard,true);
+      document.removeEventListener("click",browseClick,true);
+    }
+  }
   try {
     port=browser.runtime.connectNative("decoderLab");
     port.onMessage.addListener(m=>{
-      if(m?.kind==="pip")port.postMessage({kind:"pipApplied",ok:setPip(m.enabled===true)});
+      if(m?.kind==="browse")setBrowse(m.enabled===true);
+      else if(m?.kind==="pip"&&!browsing)port.postMessage({kind:"pipApplied",ok:setPip(m.enabled===true)});
       else if(m?.kind==="home")port.postMessage({kind:"homeResult",ok:home()});
     });
-    port.onDisconnect.addListener(()=>setPip(false));
+    port.onDisconnect.addListener(()=>{setBrowse(false);setPip(false);});
     port.postMessage({kind:"ready"});
   } catch (_) {setPip(false);}
 })();

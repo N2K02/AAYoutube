@@ -24,7 +24,7 @@ import org.mozilla.geckoview.MediaSession
 
 /** One overlay, no change to Gecko's display geometry. Portrait rail / landscape pill. */
 @Composable
-internal fun BoxScope.GeckoFloatingRail(width:Dp,height:Dp,onActivity:()->Unit,onSettings:()->Unit,onQuit:()->Unit,onPip:(()->Unit)?=null){
+internal fun BoxScope.GeckoFloatingRail(width:Dp,height:Dp,onActivity:()->Unit,onHome:()->Unit,onSettings:()->Unit,onQuit:()->Unit,onPip:(()->Unit)?=null){
     val landscape=width>height
     val context=LocalContext.current
     val left=GeckoPreferences.controlsLeft
@@ -61,7 +61,7 @@ internal fun BoxScope.GeckoFloatingRail(width:Dp,height:Dp,onActivity:()->Unit,o
     val iconSize=minOf(24.dp,button*.55f)
     val controls:@Composable ()->Unit={
         RailIcon(Icons.AutoMirrored.Filled.ArrowBack,"Back",button,iconSize){activity();GeckoHost.back()}
-        RailIcon(Icons.Filled.Home,"YouTube home",button,iconSize){activity();GeckoHost.homeFromRail()}
+        RailIcon(Icons.Filled.Home,"YouTube home",button,iconSize){activity();onHome()}
         FilledTonalIconButton(onClick={
             activity();pending=if(playing)"pause" else "play";sourceId=videoId
             if(playing)GeckoHost.pause() else GeckoHost.play()
