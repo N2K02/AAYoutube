@@ -37,6 +37,9 @@ internal object GeckoPreferences {
             habitsPrefs.edit().putString("channelSpeeds",channelSpeeds.encode()).apply()
         }else if(rate!=speed)selectSpeed(rate)
     }
+    var smartSong by mutableStateOf(true)
+        private set
+    fun changeSmartSong(value:Boolean){smartSong=value;prefs.edit().putBoolean("smartSongMode",value).apply();if(!value)GeckoHost.clearSongReduction()}
     var desktop by mutableStateOf(false)
         private set
     var mobileQuality by mutableStateOf("")
@@ -76,6 +79,7 @@ internal object GeckoPreferences {
         controlsLeft=prefs.getBoolean("controlsOnLeft",false)
         portraitPosition=GeckoPolicy.railPosition(prefs.getFloat("controlsPosPortrait",.5f))
         landscapePosition=GeckoPolicy.railPosition(prefs.getFloat("controlsPosLandscape",.5f))
+        smartSong=prefs.getBoolean("smartSongMode",true)
         desktop=prefs.getBoolean("desktopSite",false)
         mobileQuality=prefs.getString("mobileQuality","")?.takeIf(qualities::contains).orEmpty()
         flags=defaults.mapValues{(key,default)->prefs.getBoolean(key,default)}
@@ -105,8 +109,8 @@ internal object GeckoPreferences {
     fun changeSkipSeeks(value:Boolean){skipSeeks=value;prefs.edit().putBoolean("skipSeeks",value).apply();GeckoPlaybackService.instance?.refresh()}
     fun selectSeek(value:Int){seekSeconds=GeckoPolicy.preferredSeek(value);prefs.edit().putInt("seekSeconds",seekSeconds).apply()}
     fun selectZoom(value:Int){zoom=value.coerceIn(50,200);prefs.edit().putInt("pageZoom",zoom).apply()}
-    fun json(channel:String=""):JSONObject=JSONObject().apply{
+    fun json(channel:String="",songReduced:Boolean=false):JSONObject=JSONObject().apply{
         flags.forEach{(k,v)->put(k,v)}
-        put("speed",effectiveSpeed(channel).toDouble());put("rememberSpeed",rememberSpeed);put("quality",effectiveQuality());put("fit",fit);put("captions",captions);put("zoom",zoom)
+        put("speed",effectiveSpeed(channel).toDouble());put("rememberSpeed",rememberSpeed);put("quality",if(smartSong&&songReduced)"tiny" else effectiveQuality());put("fit",fit);put("captions",captions);put("zoom",zoom)
     }
 }

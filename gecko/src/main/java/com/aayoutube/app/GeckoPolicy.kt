@@ -11,6 +11,10 @@ internal object GeckoPolicy {
     fun dragRail(position:Float,delta:Float,travel:Float):Float=
         if(!delta.isFinite()||!travel.isFinite()||travel<=0f)railPosition(position) else railPosition(railPosition(position)+delta/travel)
     fun transportReady(hasMedia:Boolean,supported:Boolean,pending:Boolean)=hasMedia&&supported&&!pending
+    fun songReduction(enabled:Boolean,background:Boolean,playing:Boolean,hidden:Boolean,decodedProgress:Boolean,age:Long):Boolean {
+        val flags=(if(enabled)1 else 0) or (if(background)2 else 0) or (if(playing)4 else 0) or (if(hidden)8 else 0) or (if(decodedProgress)16 else 0)
+        return native&&runCatching{NativeTimedTextBridge.mediaPolicy(37,flags,age,0L)==1L}.getOrDefault(false)
+    }
     private val allowedHosts=setOf("youtube.com","www.youtube.com","m.youtube.com","music.youtube.com","youtu.be","accounts.google.com","consent.google.com","consent.youtube.com")
     fun allowedNavigation(url:String):Boolean=runCatching{
         val uri=java.net.URI(url)

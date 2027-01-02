@@ -56,6 +56,12 @@ class GeckoPolicyTest {
         assertFalse(GeckoPolicy.transportReady(true,false,false))
         assertFalse(GeckoPolicy.transportReady(true,true,true))
     }
+    @Test fun songDoesNotReduceVisibleOrUnverifiedVideo(){
+        assertFalse(GeckoPolicy.songReduction(true,true,true,false,true,9000))
+        assertFalse(GeckoPolicy.songReduction(true,true,true,true,false,9000))
+        assertFalse(GeckoPolicy.songReduction(true,true,true,true,true,7999))
+        assertFalse(GeckoPolicy.songReduction(false,true,true,true,true,9000))
+    }
     @Test fun proof(){
         assertEquals("zero-browser-frames-unverified",GeckoPolicy.evidence(30000,30000,0,1.0,true,false))
         assertEquals("zero-frames-observed",GeckoPolicy.evidence(30000,30000,0,1.0,true))

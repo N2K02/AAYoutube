@@ -49,6 +49,17 @@ internal object GeckoHost {
     private var thermalChanged=0L
     private var thermalCalm=Long.MIN_VALUE/2
     private var screenVisible=false
+    private var hiddenSince=-1L
+    private var songReduced=false
+    private fun resetSong(){songReduced=false;hiddenSince=if(browserVisible)-1L else SystemClock.elapsedRealtime()}
+    fun clearSongReduction(){songReduced=false}
+    private fun considerSong(hidden:Boolean,decoded:Boolean,verdict:String){
+        if(songReduced||hiddenSince<0L)return
+        val age=SystemClock.elapsedRealtime()-hiddenSince
+        if(GeckoPolicy.songReduction(GeckoPreferences.smartSong,backgroundAudio,playing,!browserVisible&&hidden,decoded&&verdict=="frames-observed",age)){
+            songReduced=true;log("Smart Song: continued hidden decoded frames; requesting minimum video quality once")
+        }
+    }
     private val handler=Handler(Looper.getMainLooper())
     private val thermalSample=object:Runnable{
         override fun run(){
@@ -74,6 +85,7 @@ internal object GeckoHost {
     fun changeBackgroundAudio(value:Boolean){
         backgroundAudio=value;context.getSharedPreferences("gecko_settings",Context.MODE_PRIVATE).edit().putBoolean("background_audio",value).apply()
         context.getSharedPreferences("aay_features",Context.MODE_PRIVATE).edit().putBoolean("backgroundPlay",value).apply()
+        if(!value)clearSongReduction()
         if(GeckoPolicy.pauseForVisibility(value,screenVisible,playing)) pause()
     }
     fun changeRecoveryEnabled(value:Boolean){
@@ -192,7 +204,7 @@ internal object GeckoHost {
                         if(d.optString("kind")=="preferences"){
                             val id=d.optString("id")
                             val channel=if(id.isNotEmpty()&&id==lastPageVideoId)d.optString("channel").take(200).ifBlank{artist} else ""
-                            return GeckoResult.fromValue(GeckoPreferences.json(channel) as Any)
+                            return GeckoResult.fromValue(GeckoPreferences.json(channel,songReduced&&!browserVisible) as Any)
                         }
                         if(d.optString("kind")=="rememberSpeed"){
                             val id=d.optString("id");val rate=d.optDouble("rate")
@@ -202,7 +214,7 @@ internal object GeckoHost {
                         }
                         if(d.optString("kind")=="playerState"){
                             val id=d.optString("id").takeIf(GeckoLibrary::validId).orEmpty()
-                            if(id!=lastPageVideoId){lastPageVideoId=id;videoId="";lyricTrack=null;lyricClock=GeckoLyricClock();resetRecovery()}
+                            if(id!=lastPageVideoId){lastPageVideoId=id;videoId="";lyricTrack=null;lyricClock=GeckoLyricClock();resetRecovery();resetSong()}
                             if(id.isNotEmpty() && d.optBoolean("played")){
                                 val duration=d.optLong("durationMs",-1)
                                 val name=d.optString("title").take(200).removeSuffix(" - YouTube")
@@ -223,6 +235,7 @@ internal object GeckoHost {
                         val elapsed=d.optLong("elapsedMs",-1); val advance=d.optLong("advanceMs",-1); val frames=d.optLong("frames",-1)
                         evidence=GeckoPolicy.evidence(elapsed,advance,frames,d.optDouble("rate"),d.optBoolean("same"),kind=="gecko-decoded")
                         considerRecovery(evidence,d.optBoolean("hidden",true))
+                        considerSong(d.optBoolean("hidden",false),kind=="gecko-decoded",evidence)
                         log("counter=$kind hidden=${d.optBoolean("hidden")} elapsedMs=${elapsed.coerceIn(-1,120000)} clockProgressMs=${advance.coerceIn(-1,600000)} frames=${frames.coerceIn(-1,600000)} evidence=$evidence")
                         return null
                     }
@@ -234,7 +247,9 @@ internal object GeckoHost {
     }
     fun visibility(started: Boolean,browserVisible: Boolean) {
         foreground=started
+        val wasVisible=this.browserVisible
         this.browserVisible=started&&browserVisible
+        if(wasVisible!=this.browserVisible||hiddenSince<0L&&!this.browserVisible)resetSong()
         screenVisible=started
         if(GeckoPolicy.pauseForVisibility(backgroundAudio,screenVisible,playing)) pause()
         session?.setActive(GeckoPolicy.visible(started,!browserVisible))
@@ -243,7 +258,7 @@ internal object GeckoHost {
     private fun syncPriority(){
         session?.setPriorityHint(if(GeckoPolicy.highPriority(foreground,playing)) GeckoSession.PRIORITY_HIGH else GeckoSession.PRIORITY_DEFAULT)
     }
-    fun open(url: String) { if(allowed(url)) { videoId="";lyricTrack=null;lyricClock=GeckoLyricClock();lastPageVideoId="";resetRecovery();pendingUri=url; if(ready) session?.loadUri(url) } }
+    fun open(url: String) { if(allowed(url)) { videoId="";lyricTrack=null;lyricClock=GeckoLyricClock();lastPageVideoId="";resetRecovery();resetSong();pendingUri=url; if(ready) session?.loadUri(url) } }
     fun home()=open(HOME)
     fun back() { if(fullscreen) session?.exitFullScreen() else session?.goBack() }
     fun exitFullscreen(){if(fullscreen) session?.exitFullScreen()}
@@ -263,7 +278,7 @@ internal object GeckoHost {
         GeckoSleep.cancel();fullscreen=false;lyricTrack=null;lyricClock=GeckoLyricClock();videoId="";lastPageVideoId="";generation++; ready=false; handler.removeCallbacks(thermalSample)
         val oldSession=session;val oldMedia=media
         session=null;media=null;resetMediaState();playing=false
-        screenVisible=false;browserVisible=false;foreground=false;thermalLevel=0;thermalChanged=0;thermalCalm=Long.MIN_VALUE/2
+        screenVisible=false;browserVisible=false;hiddenSince=-1L;songReduced=false;foreground=false;thermalLevel=0;thermalChanged=0;thermalCalm=Long.MIN_VALUE/2
         GeckoPlaybackService.instance?.finishPlayback()
         oldMedia?.stop();oldSession?.close();status="Stopped"
     }

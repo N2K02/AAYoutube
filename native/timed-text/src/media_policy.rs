@@ -148,6 +148,8 @@ pub extern "C" fn aay_media_policy(op: i32, flags: i32, a: i64, b: i64) -> i64 {
         // Gecko paused media notification: retain its original absolute deadline.
         35 if (0..=1).contains(&flags) && b >= 0 => if f(0) {-1} else if a >= 0 {a} else {b.saturating_add(300_000)},
         36 => if matches!(a, 0 | 1 | 2 | 3 | 5 | 10 | 15) {a} else {3},
+        // Smart Song only when a valid hidden decoded-frame sample still shows progress.
+        37 => i64::from(flags == 31 && a >= 8_000 && b == 0),
         _ => -1,
     }
 }
@@ -476,4 +478,10 @@ mod gecko_notification_tests {
 mod gecko_rail_tests {
     use super::*;
     #[test] fn allowed_menu_timeouts(){for v in [0,1,2,3,5,10,15]{assert_eq!(aay_media_policy(36,0,v,0),v);}for v in [-1,4,60,i64::MAX]{assert_eq!(aay_media_policy(36,0,v,0),3);}}
+}
+
+#[cfg(test)]
+mod gecko_song_tests {
+    use super::*;
+    #[test] fn evidence_gates_song_reduction(){for flags in 0..32{assert_eq!(aay_media_policy(37,flags,8000,0),i64::from(flags==31));}assert_eq!(aay_media_policy(37,31,7999,0),0);assert_eq!(aay_media_policy(37,31,-1,0),0);assert_eq!(aay_media_policy(37,31,8000,1),0);}
 }

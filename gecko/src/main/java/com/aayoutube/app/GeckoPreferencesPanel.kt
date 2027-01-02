@@ -17,6 +17,7 @@ internal fun GeckoPreferencesPanel(){
     PreferenceChoice("Preferred video quality",GeckoPreferences.qualities,GeckoPreferences.quality,{when(it){"auto"->"Auto";"tiny"->"144p";"small"->"240p";"medium"->"360p";"large"->"480p";"highres"->"4320p";else->it.removePrefix("hd")+"p"}},GeckoPreferences::selectQuality)
     PreferenceChoice("Quality on mobile data",listOf("")+GeckoPreferences.qualities,GeckoPreferences.mobileQuality,{when(it){""->"Same as Wi-Fi";"auto"->"Auto";"tiny"->"144p";"small"->"240p";"medium"->"360p";"large"->"480p";"highres"->"4320p";else->it.removePrefix("hd")+"p"}},GeckoPreferences::selectMobileQuality)
     Text("Quality is a request to the YouTube player, not a guaranteed resolution.",style=MaterialTheme.typography.bodySmall)
+    dev.n2k02.theme.N2K02SettingsToggleRow(title="Smart Song Mode",subtitle="Prefer Gecko video suspension. If decoded video continues while hidden, request 144p once; restore your chosen quality when visible.",checked=GeckoPreferences.smartSong,onCheckedChange=GeckoPreferences::changeSmartSong)
     dev.n2k02.theme.N2K02SettingsToggleRow(title="Desktop site",subtitle="Change user agent and viewport for subsequent page navigation.",checked=GeckoPreferences.desktop,onCheckedChange=GeckoPreferences::changeDesktop)
     PreferenceChoice("Video fit",GeckoPreferences.fits,GeckoPreferences.fit,{it},GeckoPreferences::selectFit)
     PreferenceChoice("Captions",GeckoPreferences.captionModes,GeckoPreferences.captions,{it},GeckoPreferences::selectCaptions)
