@@ -53,6 +53,7 @@ class GeckoPlaybackService : MediaBrowserService() {
     private var pauseDeadline=-1L
     private var hadPlayback=false
     private var carAttached=false
+    private val demote=Runnable { if(!GeckoHost.playing&&!carAttached&&foreground){stopForeground(STOP_FOREGROUND_DETACH);foreground=false} }
     private val idle=Runnable { if(!GeckoHost.playing && !carAttached) finishPlayback() }
     private val noisy=object:BroadcastReceiver(){
         override fun onReceive(context:Context?,intent:Intent?){
@@ -165,12 +166,13 @@ class GeckoPlaybackService : MediaBrowserService() {
         val compact=IntArray(minOf(3,count)) { it }
         val notification=builder.setStyle(Notification.MediaStyle().setMediaSession(controls.sessionToken).setShowActionsInCompactView(*compact)).build()
         handler.removeCallbacks(idle)
+        handler.removeCallbacks(demote)
         val now=SystemClock.elapsedRealtime()
         pauseDeadline=GeckoPolicy.pausedDeadline(playing,pauseDeadline,now)
         try {
             if(playing || requireForeground){startForeground(ID,notification);foreground=true}
             if(!playing){
-                if(foreground && !carAttached){stopForeground(STOP_FOREGROUND_DETACH);foreground=false}
+                if(foreground && !carAttached)handler.postDelayed(demote,2000L)
                 getSystemService(NotificationManager::class.java).notify(ID,notification)
                 if(!carAttached){
                     val remaining=(pauseDeadline-SystemClock.elapsedRealtime()).coerceAtLeast(0L)
@@ -181,6 +183,7 @@ class GeckoPlaybackService : MediaBrowserService() {
     }
     internal fun finishPlayback(){
         handler.removeCallbacks(idle)
+        handler.removeCallbacks(demote)
         stopping=true;pauseDeadline=-1L;hadPlayback=false
         stopForeground(STOP_FOREGROUND_REMOVE);foreground=false
         getSystemService(NotificationManager::class.java).cancel(ID)
@@ -221,6 +224,7 @@ class GeckoPlaybackService : MediaBrowserService() {
     }
     override fun onDestroy(){
         handler.removeCallbacks(idle)
+        handler.removeCallbacks(demote)
         if(receiverRegistered){unregisterReceiver(noisy);receiverRegistered=false}
         if(instance===this){instance=null;if(GeckoHost.playing) GeckoHost.pause();getSystemService(NotificationManager::class.java).cancel(ID)}
         if(::controls.isInitialized){controls.isActive=false;controls.release()}

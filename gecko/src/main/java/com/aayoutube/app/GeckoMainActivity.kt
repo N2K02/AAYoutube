@@ -40,18 +40,21 @@ class GeckoMainActivity : ComponentActivity() {
     private var autoPip by mutableStateOf(false)
     private val prefs by lazy { getSharedPreferences("gecko_settings", MODE_PRIVATE) }
     private val pipSupported get() = packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
-    private fun eligiblePip() = !GeckoHost.authenticationActive && GeckoPolicy.canEnterPip(pipSupported, started, settings, pip, GeckoHost.playing)
+    private fun eligiblePip() = !GeckoHost.authenticationActive && !GeckoHost.carShown && GeckoPolicy.canEnterPip(pipSupported, started, settings, pip, GeckoHost.playing)
     private fun pipParams(auto: Boolean): PictureInPictureParams {
         val builder = PictureInPictureParams.Builder().setAspectRatio(Rational(16,9))
-        if (Build.VERSION.SDK_INT >= 31) builder.setAutoEnterEnabled(auto)
+        if (Build.VERSION.SDK_INT >= 31) builder.setAutoEnterEnabled(auto).setSeamlessResizeEnabled(false)
         return builder.build()
     }
     private fun updatePip() {
-        if (pipSupported && Build.VERSION.SDK_INT >= 31)
+        if (pipSupported && !pip && Build.VERSION.SDK_INT >= 31)
             runCatching { setPictureInPictureParams(pipParams(autoPip && eligiblePip() && GeckoHost.thermalLevel<3)) }
     }
     private fun enterPip() {
-        if (eligiblePip()) runCatching { enterPictureInPictureMode(pipParams(false)) }
+        if (eligiblePip()) {
+            GeckoHost.phonePipLayout(true)
+            if(!runCatching { enterPictureInPictureMode(pipParams(false)) }.getOrDefault(false))GeckoHost.phonePipLayout(false)
+        }
     }
     private var settings by mutableStateOf(false)
     private var subpage by mutableStateOf("")
@@ -142,14 +145,19 @@ class GeckoMainActivity : ComponentActivity() {
         }
     }
     override fun onNewIntent(intent:Intent) {super.onNewIntent(intent);setIntent(intent);handle(intent)}
-    override fun onResume(){super.onResume();GeckoUpdater.resume(this)}
+    override fun onResume(){super.onResume();if(!isInPictureInPictureMode)GeckoHost.phonePipLayout(false);GeckoUpdater.resume(this)}
     override fun onStart(){super.onStart();started=true;pip=isInPictureInPictureMode;syncVisibility()}
-    override fun onStop(){started=false;GeckoHost.visibility(false,false);super.onStop()}
+    override fun onStop(){started=false;if(!isInPictureInPictureMode)GeckoHost.phonePipLayout(false);GeckoHost.visibility(false,false);super.onStop()}
     override fun onUserLeaveHint(){super.onUserLeaveHint();if(Build.VERSION.SDK_INT<31 && autoPip && GeckoHost.thermalLevel<3) enterPip()}
+    override fun onPictureInPictureUiStateChanged(pipState:android.app.PictureInPictureUiState){
+        super.onPictureInPictureUiStateChanged(pipState)
+        if(Build.VERSION.SDK_INT>=35&&pipState.isTransitioningToPip&&!GeckoHost.carShown)GeckoHost.phonePipLayout(true)
+    }
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode:Boolean,newConfig:Configuration){
         super.onPictureInPictureModeChanged(isInPictureInPictureMode,newConfig)
         pip=isInPictureInPictureMode
         if(pip) {settings=false;subpage=""}
+        GeckoHost.phonePipLayout(pip&&!GeckoHost.carShown)
         syncVisibility()
     }
     override fun onSaveInstanceState(outState:Bundle){outState.putBoolean("settings",settings);outState.putString("subpage",subpage);super.onSaveInstanceState(outState)}

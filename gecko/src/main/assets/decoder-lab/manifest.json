@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "AAYouTube decoder diagnostics",
-  "version": "1.4",
+  "version": "1.5",
   "browser_specific_settings": {
     "gecko": {
       "id": "decoder-lab@n2k02.dev"
@@ -17,7 +17,8 @@
       ],
       "js": [
         "probe.js",
-        "features.js"
+        "features.js",
+        "layout.js"
       ],
       "run_at": "document_idle",
       "all_frames": false,

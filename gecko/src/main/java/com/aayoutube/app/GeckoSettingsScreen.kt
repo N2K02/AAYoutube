@@ -13,8 +13,6 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -29,8 +27,8 @@ internal enum class GeckoSettingsPage(val key:String,val title:String,val sectio
     TIMER("Sleep timer","Sleep timer","Playback","Stop playback after a chosen duration"),
     AUTO("Android Auto","Android Auto","Tools","Car media controls and compatibility"),
     LYRICS("Lyrics","Lyrics","Tools","Overlay and lyrics provider preferences"),
+    ACCOUNT("YouTube account","YouTube account","App","Manage your YouTube account"),
     INFO("Info","Info","App","App version and embedded engine"),
-    LOGS("Logs","Logs","App","Playback and decoder diagnostics"),
     UPDATES("About & updates","About & updates","App","Version, release channel and updates");
     companion object {
         fun fromKey(key:String)=entries.firstOrNull{it.key==key}?:ROOT
@@ -45,7 +43,7 @@ private val GeckoSettingsPage.icon:ImageVector get()=when(this){
     GeckoSettingsPage.AUTO->Icons.Filled.DirectionsCar
     GeckoSettingsPage.LYRICS->Icons.Filled.MusicNote
     GeckoSettingsPage.INFO->Icons.Filled.Info
-    GeckoSettingsPage.LOGS->Icons.Filled.Article
+    GeckoSettingsPage.ACCOUNT->Icons.Filled.AccountCircle
     GeckoSettingsPage.UPDATES->Icons.Filled.SystemUpdate
 }
 
@@ -94,8 +92,8 @@ internal fun GeckoSettingsScreen(page:GeckoSettingsPage,onSelect:(GeckoSettingsP
                                 GeckoDetail("Not yet available","Parked video projection and map overlays have not been restored.")
                             }
                         }
-                        GeckoSettingsPage.INFO->GeckoInfoPanel(onAccount)
-                        GeckoSettingsPage.LOGS->GeckoLogsPanel()
+                        GeckoSettingsPage.INFO->GeckoInfoPanel()
+                        GeckoSettingsPage.ACCOUNT->GeckoAccountPanel(onAccount)
                         GeckoSettingsPage.UPDATES->Unit
                     }
                 }
@@ -133,12 +131,15 @@ private fun GeckoSettingsMenu(onSelect:(GeckoSettingsPage)->Unit){
     }
 }
 @Composable
-private fun GeckoInfoPanel(onAccount:()->Unit){
+private fun GeckoAccountPanel(onAccount:()->Unit){
     N2K02SettingsGroup("YouTube account"){
-        GeckoDetail("Persistent browser profile","Sign in using YouTube and Google’s own pages. Your account status is managed by YouTube, not inferred from local data.")
+        GeckoDetail("Persistent browser profile","Your existing YouTube session is retained. YouTube displays the actual account status on its own page.")
         N2K02SettingsDivider()
-        N2K02SettingsRow(title="Sign in or manage account",icon=Icons.Filled.AccountCircle,subtitle="Open the official YouTube sign-in page",onClick=onAccount)
+        N2K02SettingsRow(title="Manage account",icon=Icons.Filled.AccountCircle,subtitle="Open YouTube account settings",onClick=onAccount)
     }
+}
+@Composable
+private fun GeckoInfoPanel(){
     N2K02SettingsGroup("Application"){
         GeckoDetail("AAYouTube Gecko",BuildConfig.VERSION_NAME)
         N2K02SettingsDivider()
@@ -152,22 +153,6 @@ private fun GeckoInfoPanel(onAccount:()->Unit){
         GeckoDetail("Thermal level",GeckoHost.thermalLevel.toString())
         N2K02SettingsDivider()
         GeckoDetail("Decoder evidence",GeckoHost.evidence)
-    }
-}
-@Composable
-private fun GeckoLogsPanel(){
-    val clipboard=LocalClipboardManager.current
-    var frozen by remember{mutableStateOf<String?>(null)}
-    val logs=frozen?:GeckoHost.logs
-    N2K02SettingsGroup("Diagnostics"){
-        GeckoDetail(if(frozen==null)"Live logs" else "Paused display","Pausing the display does not stop logging.")
-        Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-            TextButton(onClick={frozen=if(frozen==null)GeckoHost.logs else null}){Text(if(frozen==null)"Pause display" else "Resume display")}
-            TextButton(enabled=logs.isNotBlank(),onClick={clipboard.setText(AnnotatedString(logs))}){Text("Copy logs")}
-        }
-    }
-    N2K02SettingsGroup("Events"){
-        Text(logs.ifBlank{"No events recorded yet."},Modifier.fillMaxWidth().padding(16.dp),style=MaterialTheme.typography.bodySmall,fontFamily=androidx.compose.ui.text.font.FontFamily.Monospace)
     }
 }
 @Composable

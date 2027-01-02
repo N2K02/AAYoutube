@@ -1,7 +1,9 @@
 ## Experimental
-- Improved: Frequent playback-intent and focus reads now use lightweight Android state, without direct-buffer JNI copies.
-- Improved: Typed session-reset and terminal-command state keeps stale callback rejection and recovery limits.
-- Changed: Removed the unused native application-state ABI while retaining the Rust media and timed-text processing engines.
+- Fixed: Separate YouTube account settings and remove the Logs submenu.
+- Improved: Gecko video-only PiP layout and continuity of a single playback session.
+- Improved: Floating Home uses YouTube’s existing miniplayer when available instead of reloading active playback.
+- Improved: Explicit hardware video decoding preference and low-memory detection.
+- Added: Android Auto Gecko media and video integration.
 
 ## Stable
 - Improved: Smart Song Mode and sharp video restoration when returning from background playback.

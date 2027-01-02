@@ -61,7 +61,7 @@ internal fun BoxScope.GeckoFloatingRail(width:Dp,height:Dp,onActivity:()->Unit,o
     val iconSize=minOf(24.dp,button*.55f)
     val controls:@Composable ()->Unit={
         RailIcon(Icons.AutoMirrored.Filled.ArrowBack,"Back",button,iconSize){activity();GeckoHost.back()}
-        RailIcon(Icons.Filled.Home,"YouTube home",button,iconSize){activity();GeckoHost.home()}
+        RailIcon(Icons.Filled.Home,"YouTube home",button,iconSize){activity();GeckoHost.homeFromRail()}
         FilledTonalIconButton(onClick={
             activity();pending=if(playing)"pause" else "play";sourceId=videoId
             if(playing)GeckoHost.pause() else GeckoHost.play()

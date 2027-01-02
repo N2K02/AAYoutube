@@ -65,7 +65,7 @@ internal object GeckoHost {
         if(songReduced||hiddenSince<0L)return
         val age=SystemClock.elapsedRealtime()-hiddenSince
         if(GeckoPolicy.songReduction(GeckoPreferences.smartSong,backgroundAudio,playing,!browserVisible&&hidden,decoded&&verdict=="frames-observed",age)){
-            songReduced=true;log("Smart Song: continued hidden decoded frames; requesting minimum video quality once")
+            songReduced=true;log("Smart Song: hidden decoded frames remain; keeping stream quality for continuity")
         }
     }
     private val handler=Handler(Looper.getMainLooper())
@@ -127,7 +127,24 @@ internal object GeckoHost {
         private set
     private var currentPageIsYoutube=false
     private var canGoBack=false
-    fun openAccount(){open("https://www.youtube.com/signin?next=%2F")}
+    fun openAccount(){open("https://m.youtube.com/account")}
+    private var layoutPort:WebExtension.Port?=null
+    private var phonePip=false
+    private fun sendLayout(kind:String,enabled:Boolean=false):Boolean {
+        val port=layoutPort?:return false
+        if(!currentPageIsYoutube||authenticationActive)return false
+        return runCatching{port.postMessage(JSONObject().put("kind",kind).put("enabled",enabled));true}.getOrDefault(false)
+    }
+    fun phonePipLayout(enabled:Boolean){
+        if(phonePip==enabled)return
+        phonePip=enabled
+        sendLayout("pip",enabled)
+    }
+    fun homeFromRail(){
+        if(!playing||authenticationActive){home();return}
+        exitFullscreen()
+        if(!sendLayout("home"))log("Home: native miniplayer bridge unavailable; keeping playback")
+    }
     private fun pageKind(url:String?){
         val auth=GeckoPolicy.authenticationPage(url)
         if(auth!=authenticationActive){authenticationActive=auth;log(if(auth)"account navigation started" else "account navigation ended")}
@@ -200,8 +217,8 @@ internal object GeckoHost {
         resetRecovery()
         val rt=runtime ?: run {
             val config=File(context.filesDir,"gecko-config.yaml")
-            config.writeText("prefs:\n  media.suspend-background-video.enabled: true\n  media.suspend-background-video.delay-ms: 1000\n")
-            GeckoRuntime.create(context,GeckoRuntimeSettings.Builder().configFilePath(config.absolutePath).remoteDebuggingEnabled(false).build()).also { runtime=it }
+            config.writeText(GeckoRuntimeProfile.YAML)
+            GeckoRuntime.create(context,GeckoRuntimeSettings.Builder().configFilePath(config.absolutePath).remoteDebuggingEnabled(false).consoleOutput(false).lowMemoryDetection(true).build()).also { runtime=it }
         }
         val s=GeckoSession(GeckoSessionSettings.Builder().usePrivateMode(false).suspendMediaWhenInactive(false)
             .userAgentMode(if(GeckoPreferences.desktop) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP else GeckoSessionSettings.USER_AGENT_MODE_MOBILE)
@@ -296,6 +313,24 @@ internal object GeckoHost {
         rt.webExtensionController.ensureBuiltIn("resource://android/assets/decoder-lab/","decoder-lab@n2k02.dev").accept({ extension ->
             if(generation==mine && session===s && extension!=null) {
                 s.webExtensionController.setMessageDelegate(extension,object : WebExtension.MessageDelegate {
+                    override fun onConnect(port:WebExtension.Port){
+                        val sender=port.sender
+                        if(generation!=mine||session!==s||sender.session!==s||!GeckoPolicy.allowedExtension(sender.url,sender.isTopLevel)){port.disconnect();return}
+                        layoutPort?.disconnect()
+                        layoutPort=port
+                        port.setDelegate(object:WebExtension.PortDelegate{
+                            override fun onPortMessage(message:Any,port:WebExtension.Port){
+                                if(layoutPort!==port||session!==s||generation!=mine||!currentPageIsYoutube)return
+                                val data=message as? JSONObject?:return
+                                when(data.optString("kind")){
+                                    "ready"->sendLayout("pip",phonePip)
+                                    "pipApplied"->log("PiP video layout applied="+data.optBoolean("ok"))
+                                    "homeResult"->log("Home native miniplayer requested="+data.optBoolean("ok"))
+                                }
+                            }
+                            override fun onDisconnect(port:WebExtension.Port){if(layoutPort===port)layoutPort=null}
+                        })
+                    }
                     override fun onMessage(nativeApp: String,message: Any,sender: WebExtension.MessageSender): GeckoResult<Any>? {
                         if(generation!=mine || sender.session!==s || nativeApp!="decoderLab" || !currentPageIsYoutube || !GeckoPolicy.allowedExtension(sender.url,sender.isTopLevel)) return null
                         val d=message as? JSONObject ?: return null
@@ -308,7 +343,7 @@ internal object GeckoHost {
                         if(d.optString("kind")=="preferences"){
                             val id=d.optString("id")
                             val channel=if(id.isNotEmpty()&&id==lastPageVideoId)d.optString("channel").take(200).ifBlank{artist} else ""
-                            return GeckoResult.fromValue(GeckoPreferences.json(channel,songReduced&&!browserVisible) as Any)
+                            return GeckoResult.fromValue(GeckoPreferences.json(channel,false) as Any)
                         }
                         if(d.optString("kind")=="rememberSpeed"){
                             val id=d.optString("id");val rate=d.optDouble("rate")
@@ -351,16 +386,16 @@ internal object GeckoHost {
         return s
     }
     fun visibility(started: Boolean,browserVisible: Boolean) {
-        val active=started&&browserVisible
-        if(foreground!=started||this.browserVisible!=active)log("visibility started=$started browser=$active")
+        val active=GeckoPolicy.sessionActive(started,carShown)
+        if(foreground!=started||this.browserVisible!=(started&&browserVisible||carShown))log("visibility started=$started browser=$active")
         foreground=started
         val wasVisible=this.browserVisible
-        this.browserVisible=started&&browserVisible
+        this.browserVisible=started&&browserVisible||carShown
         if(wasVisible!=this.browserVisible||hiddenSince<0L&&!this.browserVisible)resetSong()
-        screenVisible=started
+        screenVisible=started||carShown
         if(GeckoPolicy.pauseForVisibility(backgroundAudio,screenVisible,playing)) pause()
         val s=session
-        if(s!=null && active!=lastSessionActive){lastSessionActive=active;s.setActive(GeckoPolicy.visible(started,!browserVisible))}
+        if(s!=null && active!=lastSessionActive){lastSessionActive=active;s.setActive(active)}
         syncPriority()
     }
     private fun syncPriority(){
@@ -384,6 +419,7 @@ internal object GeckoHost {
     fun seek(ms: Long) { if(supports(MediaSession.Feature.SEEK_TO)) GeckoPolicy.seek(ms,durationMs)?.let { media?.seekTo(it / 1000.0,false) } }
     fun stopPlayback() { pauseRequested=true;stalls=0;media?.stop(); updatePlaying(false); GeckoPlaybackService.instance?.finishPlayback() }
     fun quit() {
+        layoutPort?.disconnect();layoutPort=null;phonePip=false
         GeckoSleep.cancel();fullscreen=false;lyricTrack=null;lyricClock=GeckoLyricClock();videoId="";lastPageVideoId="";generation++; ready=false; handler.removeCallbacks(thermalSample)
         val oldSession=session;val oldMedia=media
         session=null;media=null;resetMediaState();playing=false;lastSessionActive=null;loadEpoch++;pageLoading=false;pageProblem=""
@@ -400,7 +436,7 @@ internal object GeckoHost {
         if(changed){handler.removeCallbacks(thermalSample);if(value) handler.post(thermalSample) else stalls=0}
         syncPriority()
         GeckoPlaybackService.instance?.let {
-            if(value && foreground) runCatching { context.startForegroundService(Intent(context,GeckoPlaybackService::class.java)) }
+            if(value && foreground && changed) runCatching { context.startForegroundService(Intent(context,GeckoPlaybackService::class.java)) }
             it.refresh(); return
         }
         if(value && foreground) {

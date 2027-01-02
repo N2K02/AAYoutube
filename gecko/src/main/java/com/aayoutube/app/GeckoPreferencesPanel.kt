@@ -20,7 +20,7 @@ internal fun GeckoPreferencesPanel(){
         N2K02SettingsDivider()
         PreferenceChoice("Mobile data quality",listOf("")+GeckoPreferences.qualities,GeckoPreferences.mobileQuality,::qualityLabel,GeckoPreferences::selectMobileQuality)
         N2K02SettingsDivider()
-        N2K02SettingsToggleRow(title="Smart Song Mode",subtitle="Prefer Gecko video suspension; request 144p if hidden video decoding continues.",checked=GeckoPreferences.smartSong,enabled=GeckoHost.backgroundAudio,onCheckedChange=GeckoPreferences::changeSmartSong)
+        N2K02SettingsToggleRow(title="Smart Song Mode",subtitle="Prefer Gecko video suspension without changing quality mid-song.",checked=GeckoPreferences.smartSong,enabled=GeckoHost.backgroundAudio,onCheckedChange=GeckoPreferences::changeSmartSong)
     }
     N2K02SettingsGroup("Playback speed & seeking"){
         PreferenceChoice("Playback speed",GeckoPreferences.speeds,GeckoPreferences.speed,{"${it}x"},GeckoPreferences::selectSpeed)
