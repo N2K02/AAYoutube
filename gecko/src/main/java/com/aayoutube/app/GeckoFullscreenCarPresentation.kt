@@ -16,7 +16,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -163,7 +162,7 @@ internal class GeckoFullscreenCarPresentation(
             }
         }
 
-        BoxWithConstraints(
+        Box(
             Modifier
                 .fillMaxSize()
                 .background(Color.Transparent)

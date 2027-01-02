@@ -13,3 +13,17 @@ test("Unavailable mini never navigates away or pauses",()=>{const h=setup(false)
 test("Disconnect restores presentation",()=>{const h=setup();h.send({kind:"pip",enabled:true});h.disconnect();assert(!h.root.classList.contains("aay-gecko-pip"));});
 test("Browsing mode mutes and pauses only the browsing document",()=>{const player=setup(),browse=setup();browse.send({kind:"browse",enabled:true});assert(browse.video.muted);assert(browse.video.paused);assert(!browse.video.autoplay);assert(!player.video.paused);assert(!player.video.muted);browse.disconnect();assert(!browse.events.has("play"));assert(!browse.events.has("click"));});
 test("Only trusted video link clicks are routed to the original player",()=>{const h=setup();h.send({kind:"browse",enabled:true});let prevented=0;const click=(href,isTrusted=true)=>h.events.get("click")({isTrusted,target:{closest:()=>({href})},preventDefault(){prevented++},stopImmediatePropagation(){}});click("https://evil.example/watch?v=abc");click("https://m.youtube.com/watch?v=abc",false);click("https://m.youtube.com/results?search_query=test");assert.equal(prevented,0);click("https://m.youtube.com/watch?v=abcdefghijk");assert.equal(prevented,1);assert.equal(h.replies.at(-1).kind,"browseVideo");assert.equal(h.replies.at(-1).url,"https://m.youtube.com/watch?v=abcdefghijk");});
+
+test("Gecko car descriptor matches supported and existing legacy capabilities",()=>{
+ const descriptor=fs.readFileSync(path.join(__dirname,"../../gecko/src/main/res/xml/gecko_automotive_app_desc.xml"),"utf8");
+ const uses=Array.from(descriptor.matchAll(/<uses\s+name="([^"]+)"/g),m=>m[1]);
+ assert.deepEqual(uses.sort(),["media","navigation","notification","projection","service","template"]);
+});
+test("Gecko car overlays use plain Box without unnecessary constraint subcomposition",()=>{
+ for(const file of ["GeckoFullscreenCarPresentation.kt","GeckoLegacyProjectionActivity.kt"]){
+  const source=fs.readFileSync(path.join(__dirname,"../../gecko/src/main/java/com/aayoutube/app",file),"utf8");
+  assert(!source.includes("BoxWithConstraints"),file);
+  assert(source.includes(".align(Alignment.TopStart)"),file);
+  assert(source.includes(".align(Alignment.BottomCenter)"),file);
+ }
+});

@@ -7,7 +7,6 @@
     <uses name="service" tools:ignore="InvalidUsesTagAttribute" />
     <uses name="projection" tools:ignore="InvalidUsesTagAttribute" />
     <uses name="media" />
-    <uses name="video" />
     <uses name="notification" />
     <uses name="template" />
     <uses name="navigation" tools:ignore="InvalidUsesTagAttribute" />
