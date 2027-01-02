@@ -1,6 +1,7 @@
 package com.aayoutube.app
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.*
@@ -70,10 +71,13 @@ private fun qualityLabel(value:String)=when(value){""->"Same as Wi-Fi";"auto"->"
 @Composable
 private fun <T> PreferenceChoice(label:String,choices:List<T>,selected:T,display:(T)->String,select:(T)->Unit){
     var expanded by remember{mutableStateOf(false)}
-    Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+    Row(Modifier.fillMaxWidth().heightIn(min=56.dp).clickable{expanded=true}.padding(horizontal=16.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
         Text(label,Modifier.weight(1f),style=MaterialTheme.typography.bodyLarge)
         Box{
-            TextButton(onClick={expanded=true}){Text(display(selected));Icon(Icons.Filled.ExpandMore,null,Modifier.size(18.dp))}
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                Text(display(selected),color=MaterialTheme.colorScheme.primary,style=MaterialTheme.typography.labelLarge)
+                Icon(Icons.Filled.ExpandMore,null,Modifier.size(18.dp))
+            }
             DropdownMenu(expanded=expanded,onDismissRequest={expanded=false}){
                 choices.forEach{value->DropdownMenuItem(text={Text(display(value))},onClick={select(value);expanded=false})}
             }

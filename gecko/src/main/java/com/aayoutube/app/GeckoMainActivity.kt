@@ -113,7 +113,7 @@ class GeckoMainActivity : ComponentActivity() {
                     if(settings&&!pip) Surface(Modifier.fillMaxSize().zIndex(30f),color=MaterialTheme.colorScheme.background){
                         GeckoSettingsScreen(page=GeckoSettingsPage.fromKey(subpage),
                             onSelect={subpage=it.key},
-                            onBack={if(subpage.isNotEmpty())subpage="" else changeSettings(false)},
+                            onHome={changeSettings(false)},
                             onQuit={GeckoHost.quit();finishAndRemoveTask()},
                             pipSupported=pipSupported,autoPip=autoPip,
                             onAutoPip={autoPip=it;prefs.edit().putBoolean("auto_pip",it).apply();getSharedPreferences("aay_features",MODE_PRIVATE).edit().putBoolean("autoPip",it).apply();updatePip()},

@@ -27,12 +27,17 @@ internal fun GeckoLibraryPanel(open:(String,Long)->Unit){
         }
     }
     var expanded by rememberSaveable {mutableStateOf("")}
+    var visibleCount by rememberSaveable {mutableIntStateOf(30)}
     for((key,label,items) in listOf(Triple("recent","Recently played",GeckoLibrary.recents),Triple("favs","Favourites",GeckoLibrary.favourites))){
         N2K02SettingsGroup(label){
-            N2K02SettingsRow(title="$label (${items.size})",icon=if(key=="recent")Icons.Filled.History else Icons.Filled.Favorite,subtitle=if(items.isEmpty())"No saved videos yet" else if(expanded==key)"Tap to collapse" else "Tap to browse",onClick={expanded=if(expanded==key)"" else key})
-            if(expanded==key)items.forEach{item->
+            N2K02SettingsRow(title="$label (${items.size})",icon=if(key=="recent")Icons.Filled.History else Icons.Filled.Favorite,subtitle=if(items.isEmpty())"No saved videos yet" else if(expanded==key)"Tap to collapse" else "Tap to browse",onClick={expanded=if(expanded==key)"" else key;visibleCount=30})
+            if(expanded==key)items.take(visibleCount).forEach{item->
                 N2K02SettingsDivider()
                 N2K02SettingsRow(title=item.title.ifBlank{"YouTube video"},icon=Icons.Filled.PlayArrow,subtitle=item.artist.ifBlank{"YouTube"},onClick={open(item.id,0)})
+            }
+            if(expanded==key&&items.size>visibleCount){
+                N2K02SettingsDivider()
+                TextButton(onClick={visibleCount=(visibleCount+30).coerceAtMost(items.size)},modifier=Modifier.fillMaxWidth()){Text("Show more (${items.size-visibleCount} remaining)")}
             }
         }
     }

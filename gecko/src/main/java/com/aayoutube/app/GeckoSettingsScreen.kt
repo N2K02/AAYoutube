@@ -1,10 +1,11 @@
 package com.aayoutube.app
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -19,6 +20,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.n2k02.theme.*
 import dev.n2k02.updater.N2K02AppIcon
+import dev.n2k02.updater.N2K02UpdateBadge
 
 internal enum class GeckoSettingsPage(val key:String,val title:String,val section:String,val detail:String){
     ROOT("","Settings","",""),
@@ -48,12 +50,11 @@ private val GeckoSettingsPage.icon:ImageVector get()=when(this){
 }
 
 @Composable
-internal fun GeckoSettingsScreen(page:GeckoSettingsPage,onSelect:(GeckoSettingsPage)->Unit,onBack:()->Unit,onQuit:()->Unit,pipSupported:Boolean,autoPip:Boolean,onAutoPip:(Boolean)->Unit,openSaved:(String,Long)->Unit){
+internal fun GeckoSettingsScreen(page:GeckoSettingsPage,onSelect:(GeckoSettingsPage)->Unit,onHome:()->Unit,onQuit:()->Unit,pipSupported:Boolean,autoPip:Boolean,onAutoPip:(Boolean)->Unit,openSaved:(String,Long)->Unit){
     val holder=rememberSaveableStateHolder()
     Column(Modifier.fillMaxSize()){
         Surface(color=MaterialTheme.colorScheme.surface){
-            Row(Modifier.fillMaxWidth().padding(end=16.dp,top=8.dp,bottom=8.dp),verticalAlignment=Alignment.CenterVertically){
-                IconButton(onClick=onBack){Icon(Icons.AutoMirrored.Filled.ArrowBack,if(page==GeckoSettingsPage.ROOT)"Return to player" else "Back to settings")}
+            Row(Modifier.fillMaxWidth().heightIn(min=56.dp).padding(horizontal=20.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
                 Row(Modifier.weight(1f),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                     Icon(page.icon,null,tint=MaterialTheme.colorScheme.primary,modifier=Modifier.size(24.dp))
                     Text(page.title,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)
@@ -68,23 +69,9 @@ internal fun GeckoSettingsScreen(page:GeckoSettingsPage,onSelect:(GeckoSettingsP
             if(page==GeckoSettingsPage.UPDATES){
                 Box(Modifier.weight(1f).fillMaxWidth()){GeckoUpdaterPanel()}
             }else{
-                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=12.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=12.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(if(page==GeckoSettingsPage.ROOT)4.dp else 12.dp)){
                     when(page){
-                        GeckoSettingsPage.ROOT->{
-                            for((section,pages) in GeckoSettingsPage.sections){
-                                N2K02SettingsGroup(section){
-                                    pages.forEachIndexed{index,destination->
-                                        if(index>0)N2K02SettingsDivider()
-                                        N2K02SettingsRow(title=destination.title,icon=destination.icon,subtitle=destination.detail,onClick={onSelect(destination)})
-                                    }
-                                }
-                            }
-                            N2K02SettingsGroup("Session"){
-                                N2K02SettingsRow(title="Return to player",icon=Icons.Filled.Home,subtitle="Keep your current YouTube page",onClick=onBack)
-                                N2K02SettingsDivider()
-                                N2K02SettingsRow(title="Quit",icon=Icons.Filled.Close,subtitle="Stop playback and close AAYouTube",onClick=onQuit)
-                            }
-                        }
+                        GeckoSettingsPage.ROOT->GeckoSettingsMenu(onSelect)
                         GeckoSettingsPage.FEATURES->{
                             N2K02SettingsGroup("Playback"){
                                 N2K02SettingsToggleRow(title="Background audio",subtitle="Continue sound when the app is hidden.",checked=GeckoHost.backgroundAudio,onCheckedChange=GeckoHost::changeBackgroundAudio)
@@ -113,6 +100,35 @@ internal fun GeckoSettingsScreen(page:GeckoSettingsPage,onSelect:(GeckoSettingsP
                     }
                 }
             }
+        }
+        // Persistent navigation across Settings and its subpages; the browser retains its rail.
+        HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant.copy(alpha=.45f))
+        NavigationBar(containerColor=MaterialTheme.colorScheme.surface,tonalElevation=0.dp,windowInsets=WindowInsets(0,0,0,0)){
+            NavigationBarItem(selected=false,onClick=onHome,icon={Icon(Icons.Filled.Home,null)},label={Text("Home")})
+            NavigationBarItem(selected=true,onClick={onSelect(GeckoSettingsPage.ROOT)},icon={Icon(Icons.Filled.Settings,null)},label={Text("Settings")})
+            NavigationBarItem(selected=false,onClick=onQuit,icon={Icon(Icons.Filled.Close,null)},label={Text("Quit")})
+        }
+    }
+}
+
+@Composable
+private fun GeckoSettingsMenu(onSelect:(GeckoSettingsPage)->Unit){
+    val updateStatus=GeckoUpdater.current?.status?.collectAsState()?.value
+    for((index,section) in GeckoSettingsPage.sections.entries.withIndex()){
+        if(index>0)HorizontalDivider(Modifier.padding(horizontal=8.dp,vertical=4.dp))
+        Text(section.key,Modifier.padding(start=16.dp,top=8.dp,bottom=2.dp),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)
+        section.value.forEach{destination->
+            ListItem(
+                headlineContent={Text(destination.title)},
+                supportingContent={Text(destination.detail)},
+                leadingContent={Icon(destination.icon,null,tint=MaterialTheme.colorScheme.primary)},
+                trailingContent={
+                    if(destination==GeckoSettingsPage.UPDATES&&updateStatus!=null)N2K02UpdateBadge(updateStatus)
+                    else Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight,null,tint=MaterialTheme.colorScheme.onSurfaceVariant)
+                },
+                modifier=Modifier.fillMaxWidth().clickable{onSelect(destination)},
+                colors=ListItemDefaults.colors(containerColor=MaterialTheme.colorScheme.background)
+            )
         }
     }
 }

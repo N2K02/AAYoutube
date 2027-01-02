@@ -2,6 +2,9 @@ package com.aayoutube.app
 import android.content.Context
 import android.os.SystemClock
 import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -104,8 +107,8 @@ internal fun GeckoLyricsPanel(){
             if(index>0)dev.n2k02.theme.N2K02SettingsDivider()
             Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically){
                 Text(provider.title,modifier=Modifier.weight(1f),style=MaterialTheme.typography.bodyLarge)
-                TextButton(enabled=index>0,onClick={LyricsProviders.reorder(context,provider,-1)}){Text("↑")}
-                TextButton(enabled=index<order.lastIndex,onClick={LyricsProviders.reorder(context,provider,1)}){Text("↓")}
+                IconButton(enabled=index>0,onClick={LyricsProviders.reorder(context,provider,-1)}){Icon(Icons.Filled.KeyboardArrowUp,"Move ${provider.title} up")}
+                IconButton(enabled=index<order.lastIndex,onClick={LyricsProviders.reorder(context,provider,1)}){Icon(Icons.Filled.KeyboardArrowDown,"Move ${provider.title} down")}
                 val checked=remember(provider,LyricsPrefs.revision){prefs.getBoolean("provider_"+provider.name,provider!=LyricsProvider.NETEASE)}
                 Switch(checked,onCheckedChange={prefs.edit().putBoolean("provider_"+provider.name,it).apply();LyricsPrefs.providersChanged()},enabled=LyricsPrefs.enabled)
             }
