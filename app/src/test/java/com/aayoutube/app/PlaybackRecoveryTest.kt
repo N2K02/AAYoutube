@@ -4,6 +4,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlaybackRecoveryTest {
+    @Test fun perVideoRetryBudgetResetRestoresTwoAttempts() {
+        val budget = PlaybackResumeBudget()
+        assertEquals(1L, budget.attempt(1000L))
+        assertEquals(2L, budget.attempt(2000L))
+        assertEquals(0L, budget.attempt(3000L))
+        budget.reset()
+        assertEquals(1L, budget.attempt(4000L))
+        assertEquals(2L, budget.attempt(5000L))
+        assertEquals(0L, budget.attempt(6000L))
+        assertEquals(1L, budget.attempt(66001L))
+    }
+
     @Test fun pauseAndStopAreReplayedUntilAcknowledged() {
         val intent = TerminalTransportIntent()
         val pause = intent.onCommand(Msg.PAUSE)!!

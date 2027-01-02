@@ -19,6 +19,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.*
+import dev.n2k02.theme.N2K02SettingsGroup
+import dev.n2k02.theme.N2K02SettingsToggleRow
+import dev.n2k02.theme.N2K02SettingsDivider
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,8 +41,6 @@ import org.json.JSONArray
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
-
-internal data class LyricLine(val atMs: Long, val text: String)
 
 /** The latest resolved lyrics belong to a specific video and title/artist combination. */
 internal data class LyricsContent(
@@ -73,22 +74,6 @@ internal data class LyricsRequestIdentity(
             )
         }
     }
-}
-
-internal object LyricsParser {
-    private val stamp = Regex("""\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?]""")
-    /** Karaoke files time every word too: "<00:12.34>word". The line's own time is enough here. */
-    private val wordStamp = Regex("""<\d{1,2}:\d{2}(?:\.\d{1,3})?>""")
-    private val spaces = Regex("""\s+""")
-    fun parse(input: String): List<LyricLine> = input.lineSequence().flatMap { line ->
-        val text = line.replace(stamp, "").replace(wordStamp, " ").replace(spaces, " ").trim()
-        if (text.isEmpty()) emptySequence() else stamp.findAll(line).map { m ->
-            val fraction = m.groupValues[3].padEnd(3, '0').take(3).toLongOrNull() ?: 0L
-            LyricLine(m.groupValues[1].toLong() * 60000L + m.groupValues[2].toLong() * 1000L + fraction, text)
-        }
-    }.sortedBy { it.atMs }.toList()
-    fun current(lines: List<LyricLine>, position: Long): Int =
-        lines.indexOfLast { it.atMs <= position }
 }
 
 internal object LyricsCache {
@@ -236,47 +221,53 @@ internal fun LyricsSettingsPage() {
     val context = androidx.compose.ui.platform.LocalContext.current
     val enabled by LyricsPrefs.enabledState.collectAsState()
     val shown by LyricsPrefs.shownState.collectAsState()
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-        ListItem(headlineContent = { Text("Enable lyrics") },
-            supportingContent = { Text("Search for lyrics when a video plays.") },
-            trailingContent = { Switch(enabled, onCheckedChange = { LyricsPrefs.set(context, "enabled", it) }) })
-        ListItem(headlineContent = { Text("Show lyrics overlay") },
-            supportingContent = { Text("Show lyrics when found. Use the music icon before Settings in the top header to show or hide them.") },
-            trailingContent = { Switch(shown, onCheckedChange = { LyricsPrefs.set(context, "show", it) }) })
-        Text("Free lyrics providers (priority order)", style = MaterialTheme.typography.titleMedium)
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        N2K02SettingsGroup("Lyrics display") {
+            N2K02SettingsToggleRow(title = "Enable lyrics", subtitle = "Search for lyrics when a video plays.",
+                checked = enabled, onCheckedChange = { LyricsPrefs.set(context, "enabled", it) })
+            N2K02SettingsDivider()
+            N2K02SettingsToggleRow(title = "Show lyrics overlay",
+                subtitle = "Show lyrics when found. Use the music icon before Settings in the top header to show or hide them.",
+                checked = shown, onCheckedChange = { LyricsPrefs.set(context, "show", it) })
+        }
         var revision by remember { mutableIntStateOf(0) }
         val prefs = context.getSharedPreferences("lyrics", 0)
         val providers = remember(revision) {
             prefs.getString("providers", LyricsProviders.ORDER).orEmpty().split(",")
                 .mapNotNull { id -> LyricsProvider.entries.firstOrNull { it.name == id } }
         }
-        providers.forEach { provider ->
-            var checked by remember(provider, revision) {
-                mutableStateOf(prefs.getBoolean("provider_" + provider.name, provider != LyricsProvider.NETEASE))
+        N2K02SettingsGroup("Free lyrics providers (priority order)") {
+            providers.forEachIndexed { index, provider ->
+                if (index > 0) N2K02SettingsDivider()
+                var checked by remember(provider, revision) {
+                    mutableStateOf(prefs.getBoolean("provider_" + provider.name, provider != LyricsProvider.NETEASE))
+                }
+                ListItem(
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    headlineContent = { Text(provider.title) },
+                    leadingContent = {
+                        Row {
+                            IconButton(onClick = { LyricsProviders.reorder(context, provider, -1); revision++ },
+                                enabled = provider != providers.first()) {
+                                Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Try ${provider.title} earlier")
+                            }
+                            IconButton(onClick = { LyricsProviders.reorder(context, provider, 1); revision++ },
+                                enabled = provider != providers.last()) {
+                                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Try ${provider.title} later")
+                            }
+                        }
+                    },
+                    trailingContent = {
+                        Switch(checked, onCheckedChange = {
+                            checked = it
+                            prefs.edit().putBoolean("provider_" + provider.name, it).apply()
+                            LyricsPrefs.providersChanged()
+                            revision++
+                        })
+                    },
+                )
             }
-            ListItem(
-                headlineContent = { Text(provider.title) },
-                leadingContent = {
-                    Row {
-                        IconButton(onClick = { LyricsProviders.reorder(context, provider, -1); revision++ },
-                            enabled = provider != providers.first()) {
-                            Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Try ${provider.title} earlier")
-                        }
-                        IconButton(onClick = { LyricsProviders.reorder(context, provider, 1); revision++ },
-                            enabled = provider != providers.last()) {
-                            Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Try ${provider.title} later")
-                        }
-                    }
-                },
-                trailingContent = {
-                    Switch(checked, onCheckedChange = {
-                        checked = it
-                        prefs.edit().putBoolean("provider_" + provider.name, it).apply()
-                        LyricsPrefs.providersChanged()
-                        revision++
-                    })
-                },
-            )
         }
         Text("Providers are tried in order. LRCLIB, SimpMusic, NetEase, RMM Revival, bLyrics and BiniLyrics can return timed lyrics; Lyrics.ovh offers plain text.", style = MaterialTheme.typography.bodyMedium)
     }

@@ -36,7 +36,8 @@ class UnseenVideoPolicyTest {
             .first { it.isFile }.readText()
         val publish = host.substringAfter("private fun publish(incoming: Snap) {").substringBefore("\n    }\n")
         assertTrue(publish.contains("if (s.playing) unseenVideo.refresh()"))
-        assertTrue(publish.contains("else if (unexpectedlySilent()) unseenVideo.onSilence { unexpectedlySilent() && !otherMediaActive() }"))
+        assertTrue(publish.contains("else if (unexpectedlySilent()) unseenVideo.onSilence {") &&
+            publish.contains("unexpectedlySilent() && recoveryAudioDecision() == OtherMediaHoldPolicy.AudioDecision.CLEAR"))
         // Each report used to restart the 15 s probe, so with a report every 10 s it never ran.
         assertTrue(host.contains("if (needed == probing) return"))
     }
@@ -97,6 +98,10 @@ class UnseenVideoPolicyTest {
         assertTrue(UnseenVideoPolicy.stillDecoding(539, 639))
         assertFalse(UnseenVideoPolicy.stillDecoding(539, 12)) // a new stream counts from zero
         assertFalse(UnseenVideoPolicy.stillDecoding(-1, 639))
+        assertFalse(UnseenVideoPolicy.comparableFrames(-1, 639))
+        assertFalse(UnseenVideoPolicy.comparableFrames(539, -1))
+        assertFalse(UnseenVideoPolicy.comparableFrames(539, 12))
+        assertTrue(UnseenVideoPolicy.comparableFrames(539, 539))
     }
 
     @Test fun aNewStreamHasTimeToLoadAndTheDecoderTimeToStop() {

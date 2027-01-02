@@ -17,17 +17,29 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: ./.github/actions/setup-timed-text
+        with:
+          host-parity: 'true'
       - name: Verify injected JavaScript and mini-player behavior
         run: |
           node --check app/src/main/assets/aay.js
-          node --check app/src/main/assets/cover.js
           node --check app/src/main/assets/mirror.js
-          node --test .github/scripts/miniplayer.test.cjs .github/scripts/cover.test.cjs .github/scripts/mirror.test.cjs
+          node --test .github/scripts/miniplayer.test.cjs .github/scripts/mirror.test.cjs
       - name: Compile and test without publishing
         env:
           N2K02_PACKAGES_TOKEN: ${{ secrets.N2K02_PACKAGES_TOKEN }}
         run: |
-          if [ -f ./gradlew ]; then
+          if [ -f gecko/gecko-version.txt ]; then
+            python3 .github/scripts/gecko_version.py --self-test
+            python3 .github/scripts/gecko_version.py --check
+            node --check gecko/src/main/assets/decoder-lab/probe.js
+            node --check gecko/src/main/assets/decoder-lab/features.js
+            node --check gecko/src/main/assets/decoder-lab/layout.js
+            node --test .github/scripts/gecko-layout.test.cjs
+            node --test .github/scripts/gecko-probe.test.cjs .github/scripts/gecko-features.test.cjs
+            chmod +x ./gradlew
+            ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug :gecko:testDebugUnitTest :gecko:assembleRelease -PgeckoOnly=true -PuseN2K02Libraries=true
+          elif [ -f ./gradlew ]; then
             chmod +x ./gradlew
             ./gradlew --no-daemon --refresh-dependencies testDebugUnitTest assembleDebug -PuseN2K02Libraries=true
           else

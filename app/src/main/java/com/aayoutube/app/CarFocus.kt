@@ -42,10 +42,10 @@ internal class CarFocus(
     private val paused: () -> Boolean,
 ) {
     private var request: AudioFocusRequest? = null
-    private var waiting = false
+    @Volatile private var waiting = false
 
     /** Another app wanted the sound after the pause. Android's isMusicActive counts our own player for ten seconds more. */
-    var taken = false
+    @Volatile var taken = false
         private set
     private val take = Runnable { ask() }
     private val limit = Runnable { release("no next video") }

@@ -34,6 +34,7 @@ class BatteryPolicyTest {
         assertFalse(f.contains("!realHidden()"))
         assertTrue(f.contains("if (isAd()) return false;"))
         assertTrue("live streams untouched", f.contains("if (!v || !isFinite(v.duration)) return false;"))
-        assertTrue("never a playing video", js.contains("if (now !== true && !eased && heard(activeVideo, qualityId)"))
+        assertTrue("automatic visibility and saver changes preserve established playback",
+            js.contains("if (now !== true && !sameRequest && continuity && !blackInSmallWindow(p))"))
     }
 }

@@ -28,6 +28,17 @@ internal object VideoQualityPolicy {
     }
 }
 
+/** Opt-in phone codec negotiation hint; never an assertion of decoder support. */
+internal object AudioCompatibilityPolicy {
+    val choices = listOf("auto", "aac-lc", "opus")
+    fun normalize(value: String?): String = value?.takeIf(choices::contains) ?: "auto"
+    fun label(value: String): String = when (normalize(value)) {
+        "aac-lc" -> "Prefer AAC-LC"
+        "opus" -> "Prefer Opus"
+        else -> "Auto (default)"
+    }
+}
+
 /** The switches on the Features page. Part of them is read by the page script (see aay.js). */
 data class FeatureFlags(
     val blockAds: Boolean = true,
@@ -38,6 +49,7 @@ data class FeatureFlags(
     val preferredQuality: String = "hd720",
     /** Quality on mobile data; empty follows [preferredQuality] until one is picked there. */
     val mobileQuality: String = "",
+    val audioCompatibility: String = "auto",
     val autoPip: Boolean = true,
     val autoContinue: Boolean = true,
     val sponsorBlock: Boolean = true,
@@ -75,6 +87,8 @@ data class FeatureFlags(
     val hideEndCards: Boolean = false,
     /** The smallest picture while nobody looks: in the background, with the screen off, in the car's music mode. */
     val smartSongMode: Boolean = true,
+    /** Attempt to suspend unseen video independently of its quality; audio remains on the same player. */
+    val suspendBackgroundVideo: Boolean = true,
     /** The phone's running Google Maps or Waze in a card over the car's video. Off: nothing of it is made or asked. */
     val mapCard: Boolean = false,
 ) {
@@ -84,6 +98,7 @@ data class FeatureFlags(
         .put("hidePromos", hidePromos)
         .put("backgroundPlay", backgroundPlay)
         .put("preferredQuality", preferredQuality)
+        .put("audioCompatibility", AudioCompatibilityPolicy.normalize(audioCompatibility))
         .put("autoContinue", autoContinue)
         .put("sponsorBlock", sponsorBlock)
         .put("sbExtra", sponsorExtra)
@@ -97,6 +112,7 @@ data class FeatureFlags(
         .put("hideComments", hideComments)
         .put("hideEndCards", hideEndCards)
         .put("smartSongMode", smartSongMode)
+        .put("suspendBackgroundVideo", suspendBackgroundVideo)
 }
 
 /**
@@ -135,6 +151,7 @@ object Features {
             backgroundPlay = prefs.getBoolean("backgroundPlay", d.backgroundPlay),
             preferredQuality = VideoQualityPolicy.normalize(prefs.getString("preferredQuality", d.preferredQuality)),
             mobileQuality = VideoQualityPolicy.optional(prefs.getString("mobileQuality", d.mobileQuality)),
+            audioCompatibility = AudioCompatibilityPolicy.normalize(runCatching { prefs.getString("audioCompatibility", d.audioCompatibility) }.getOrNull()),
             autoPip = prefs.getBoolean("autoPip", d.autoPip),
             autoContinue = prefs.getBoolean("autoContinue", d.autoContinue),
             sponsorBlock = prefs.getBoolean("sponsorBlock", d.sponsorBlock),
@@ -162,6 +179,7 @@ object Features {
             hideComments = prefs.getBoolean("hideComments", d.hideComments),
             hideEndCards = prefs.getBoolean("hideEndCards", d.hideEndCards),
             smartSongMode = prefs.getBoolean("smartSongMode", d.smartSongMode),
+            suspendBackgroundVideo = prefs.getBoolean("suspendBackgroundVideo", d.suspendBackgroundVideo),
             mapCard = prefs.getBoolean("mapCard", d.mapCard),
         )
     }
@@ -171,6 +189,7 @@ object Features {
             it.copy(topMenuTimeoutSeconds = TopMenuPolicy.normalize(it.topMenuTimeoutSeconds),
                 preferredQuality = VideoQualityPolicy.normalize(it.preferredQuality),
                 mobileQuality = VideoQualityPolicy.optional(it.mobileQuality),
+                audioCompatibility = AudioCompatibilityPolicy.normalize(it.audioCompatibility),
                 playbackSpeed = PlayerPrefsPolicy.normalizeSpeed(it.playbackSpeed),
                 seekSeconds = PlayerPrefsPolicy.normalizeSeek(it.seekSeconds),
                 captions = PlayerPrefsPolicy.normalizeCaptions(it.captions))
@@ -183,6 +202,7 @@ object Features {
             .putBoolean("backgroundPlay", n.backgroundPlay)
             .putString("preferredQuality", n.preferredQuality)
             .putString("mobileQuality", n.mobileQuality)
+            .putString("audioCompatibility", n.audioCompatibility)
             .putBoolean("autoPip", n.autoPip)
             .putBoolean("autoContinue", n.autoContinue)
             .putBoolean("sponsorBlock", n.sponsorBlock)
@@ -206,6 +226,7 @@ object Features {
             .putBoolean("hideComments", n.hideComments)
             .putBoolean("hideEndCards", n.hideEndCards)
             .putBoolean("smartSongMode", n.smartSongMode)
+            .putBoolean("suspendBackgroundVideo", n.suspendBackgroundVideo)
             .putBoolean("mapCard", n.mapCard)
             .apply()
     }

@@ -13,7 +13,7 @@ import urllib.request
 
 TAG = re.compile(r"^(?:sdcleaner-)?v?(\d+)\.(\d)$", re.I)
 EXPERIMENT = re.compile(r"^(.*?) (\d+\.\d)-experimental\.(\d+)$", re.I)
-LEGACY = re.compile(r"^experimental-pr-(\d+)-run-(\d+)$", re.I)
+LEGACY = re.compile(r"^experimental-(?:gecko-)?pr-(\d+)-run-(\d+)$", re.I)
 MAX_PAGES = 20
 
 def next_base(stable_tag):
@@ -56,7 +56,11 @@ def api(repo, path):
             return None
         raise
 
-def naming(repo, app, run, pr):
+def apk_name(app, base, sequence, gecko=False):
+    return f"{app}{'-gecko' if gecko else ''}-{base}-experimental.{sequence}"
+
+
+def naming(repo, app, run, pr, gecko=False):
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
         raise ValueError("invalid repository")
     if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,60}", app):
@@ -81,7 +85,7 @@ def naming(repo, app, run, pr):
     return {
         "VERSION": base,
         "VERSION_SUFFIX": f"-experimental.{sequence}",
-        "APK_NAME": f"{app}-{base}-experimental.{sequence}",
+        "APK_NAME": apk_name(app, base, sequence, gecko),
         "EXPERIMENTAL_TITLE": f"{app} {base}-experimental.{sequence}",
         "EXPERIMENTAL_NUMBER": str(sequence),
     }
@@ -96,6 +100,11 @@ def tests():
     assert latest_sequence(releases, "VREC", "8.4", 7, 1) == 4
     assert latest_sequence(releases, "VREC", "8.4", 5, 1) == 2
     assert latest_sequence(releases, "VREC", "8.5", 7, 1) == 1
+    gecko = {"name": "AAYoutube 10.5-experimental.32", "tag_name": "experimental-gecko-pr-74-run-1270", "prerelease": True}
+    assert latest_sequence([gecko], "AAYoutube", "10.5", 1270, 74) == 32
+    assert latest_sequence([gecko], "AAYoutube", "10.5", 1271, 74) == 33
+    assert apk_name("AAYoutube", "10.5", 32, True) == "AAYoutube-gecko-10.5-experimental.32"
+    assert apk_name("AAYoutube", "10.5", 32) == "AAYoutube-10.5-experimental.32"
 
 if __name__ == "__main__":
     try:
@@ -103,7 +112,7 @@ if __name__ == "__main__":
         if len(sys.argv) == 2 and sys.argv[1] == "--self-test":
             print("release naming policy tests passed")
         elif len(sys.argv) == 5:
-            data = naming(sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4]))
+            data = naming(sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), gecko=os.environ.get("GECKO_ONLY") == "true")
             dest = os.environ.get("GITHUB_ENV")
             if not dest:
                 raise ValueError("GITHUB_ENV is not set")

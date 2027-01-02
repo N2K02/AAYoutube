@@ -44,7 +44,8 @@ class AndroidAutoInstallHelpContractTest {
         assertTrue(screens.contains("phoneDisplay && AndroidAutoInstallHelp.shouldPrompt"))
         assertTrue(screens.contains("onOpenGuide = { hide ->"))
         assertTrue(screens.contains("Tab.InstallationHelp -> AndroidAutoInstallationPage()"))
-        assertTrue(screens.contains("Tab.SleepTimer, Tab.InstallationHelp"))
+        assertTrue(screens.contains("\"Tools\" to listOf(Tab.InstallationHelp, Tab.Lyrics)"))
+        assertTrue(screens.contains("onClick = { onSelect(destination) }"))
     }
 
     @Test fun visibleStatusIsNotMisrepresentedAndServiceRemainsUnchanged() {
@@ -71,7 +72,9 @@ class AndroidAutoInstallHelpContractTest {
     @Test fun updatesRetainExistingUpdaterAndOfferInstallerGuidance() {
         assertFalse(help.contains("Updating AAYouTube"))
         assertFalse(help.contains("Download the signed APK from the existing updater/release"))
-        assertTrue(help.contains("Card(colors = CardDefaults.cardColors("))
+        assertTrue(help.contains("N2K02DashboardPanel(Modifier.fillMaxWidth())"))
+        assertTrue(help.contains("if (declared) N2K02DashboardTone.GOOD else N2K02DashboardTone.WARN"))
+        assertTrue(help.contains("AndroidAutoInstallHelp.openLink(context, installer.url)"))
         assertTrue(help.contains("installer.description"))
         assertTrue(help.contains("if (installed)"))
         assertTrue(help.contains("AndroidAutoInstallHelp.isInstalled(context, installer)"))

@@ -14,12 +14,21 @@ class BackgroundQualityRecoveryContractTest {
         val web = source("app/src/main/java/com/aayoutube/app/WebHost.kt")
         val js = source("app/src/main/assets/aay.js")
 
-        // Native recovery observes real transitions; the page watchdog continues
-        // at a capped rate even after native's short retry budget has expired.
+        // Recovery observes real transitions; the page watchdog continues
+        // at a capped rate even after the short retry budget has expired.
         assertTrue(web.contains("val background = !shown && !inPip.value && !carShown"))
         assertTrue(web.contains("if (background && !Features.current.backgroundPlay"))
         assertTrue(web.contains("now - userPausedAt <= 5_000L"))
-        assertTrue(web.contains("resumeTries >= 2"))
+        assertTrue(web.contains("val resumeTries = resumeBudget.attempt(now)"))
+        assertTrue(web.contains("if (resumeTries == 0L)"))
+        // Exercise the actual two-attempt budget, including exact window boundaries.
+        val engine = PlaybackResumeBudget()
+        assertEquals(1L, engine.attempt(1))
+        assertEquals(2L, engine.attempt(60_000))
+        assertEquals(0L, engine.attempt(60_000))
+        assertEquals(1L, engine.attempt(60_001))
+        engine.reset()
+        assertEquals(1L, engine.attempt(60_001))
         assertTrue(web.contains("cmd(\"play\")"))
         assertTrue(js.contains("setInterval(backgroundWatchdog, 5000)"))
         assertTrue(js.contains("Math.min(60000, 5000 * Math.pow(2, Math.min(bgWatch.attempts, 4)))"))
@@ -55,7 +64,16 @@ class BackgroundQualityRecoveryContractTest {
         assertTrue(protocol.contains("putBoolean(\"userPaused\", userPaused)"))
         assertTrue(protocol.contains("userPaused = b.getBoolean(\"userPaused\")"))
         assertTrue(js.contains("userPaused: !!(bgWatch && bgWatch.explicitPause && v.paused)"))
-        assertTrue(web.contains("userPaused = o.optBoolean(\"userPaused\")"))
+        val parser = source("app/src/main/java/com/aayoutube/app/StateReportParser.kt")
+        assertTrue(web.contains("StateReportParser.decode(json)"))
+        assertTrue(parser.contains("userPaused=o.optBoolean(\"userPaused\")"))
+        assertTrue(parser.contains("userPaused=flag(1)"))
+        val report = """{"id":"synthetic","userPaused":true,"playing":false,"queue":["""+
+            (0..20).joinToString(","){"""{"id":"$it","t":"Fixture title $it"}"""}+"]}"
+        assertTrue(StateReportParser.decode(report)?.report?.userPaused==true)
+        assertTrue(StateReportParser.managed(report)?.report?.userPaused==true)
+        if(System.getProperty("aay.requireNativeTimedText")=="true")
+            assertTrue(StateReportParser.native(report)?.report?.userPaused==true)
         assertTrue(web.contains("publish(snapshot.value.copy(playing = false, buffering = false, userPaused = true))"))
         assertTrue(service.contains("if (fresh.userPaused) recovery.cancel()"))
     }

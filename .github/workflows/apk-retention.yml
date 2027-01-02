@@ -35,9 +35,9 @@ jobs:
             const wait=()=>new Promise(r=>setTimeout(r,200));
             const now=Date.now(), day=86400000;
             const parse=tag=>{
-              let m=/^experimental-(?:(adb|shizuku)-)?pr-(\d+)-run-(\d+)$/.exec(tag);
+              let m=/^experimental-(?:(adb|shizuku|gecko)-)?pr-(\d+)-run-(\d+)$/.exec(tag);
               if(m)return {channel:'experimental',track:m[1]||'legacy',pr:Number(m[2]),number:Number(m[3])};
-              m=/^(?:(adb|shizuku)-)?(?:sdcleaner-)?v(\d+(?:\.\d+)+)$/.exec(tag);
+              m=/^(?:(adb|shizuku|gecko)-)?(?:sdcleaner-)?v(\d+(?:\.\d+)+)$/.exec(tag);
               return m?{channel:'stable',track:m[1]||'legacy',version:m[2]}:null;
             };
             const key=p=>p.channel+':'+p.track;
@@ -45,7 +45,7 @@ jobs:
               const p=parse(r.tag_name);
               if(!p||r.draft||r.prerelease!==(p.channel==='experimental'))return null;
               const prefix=repo.toUpperCase()+'-'+(p.track==='legacy'?'':p.track.toUpperCase()+'-');
-              const assets=(r.assets||[]).filter(a=>a.name.toUpperCase().startsWith(prefix)&&a.name.toLowerCase().endsWith('.apk')&&(p.track!=='legacy'||! /-(ADB|SHIZUKU)-/i.test(a.name))&&a.state==='uploaded'&&a.size>0&&/^sha256:[a-f0-9]{64}$/.test(a.digest||''));
+              const assets=(r.assets||[]).filter(a=>a.name.toUpperCase().startsWith(prefix)&&a.name.toLowerCase().endsWith('.apk')&&(p.track!=='legacy'||! /-(ADB|SHIZUKU|GECKO)-/i.test(a.name))&&a.state==='uploaded'&&a.size>0&&/^sha256:[a-f0-9]{64}$/.test(a.digest||''));
               const codes=[...(r.body||'').matchAll(/^Version code:[ \t]*(\d+)\s*$/gmi)];
               if(assets.length!==1||codes.length!==1||Number(codes[0][1])<=0)return null;
               return {...p,code:Number(codes[0][1]),time:Date.parse(r.published_at||r.created_at)};
@@ -59,6 +59,8 @@ jobs:
             const stale=(c,protectedRefs)=>!protectedRefs.has(c.ref)&&Number.isFinite(Date.parse(c.last_accessed_at))&&now-Date.parse(c.last_accessed_at)>14*day;
             assert.equal(key(parse('experimental-adb-pr-7-run-337')),'experimental:adb');
             assert.equal(key(parse('shizuku-v1.0')),'stable:shizuku');
+            assert.equal(key(parse('gecko-v10.5')),'stable:gecko');
+            assert.equal(key(parse('experimental-gecko-pr-74-run-1300')),'experimental:gecko');
             assert.equal(parse('downloads-stable'),null);
             assert.equal(lane({head_branch:'main-adb',event:'push'}),'stable:adb');
             assert.equal(lane({head_branch:'experimental/shizuku',event:'push'}),'experimental:shizuku');

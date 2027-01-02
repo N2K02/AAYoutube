@@ -577,12 +577,13 @@ object WebHost {
         val source = jsSource ?: run {
             fun asset(name: String) = app.assets.open(name).bufferedReader().use { it.readText() }
             // Experimental builds also log what YouTube's page does while nobody sees it.
-            asset("cover.js") + (if (BuildConfig.DEBUG) asset("page-meter.js") else "") + asset("aay.js")
+            (if (BuildConfig.DEBUG) asset("page-meter.js") else "") + asset("aay.js")
         }.also { jsSource = it }
         registerThermalWatch()
         val cfg = Features.current.toJson().put("decodeCaps", DecoderCapabilities.json())
             .put("thermal", thermalStatus())
             .put("perfLevel", PerformanceMonitor.level.value.ordinal)
+            .put("optionalWorkPressure", PerformanceMonitor.optionalWorkPressure)
             .put("diagMs", PerformanceMonitor.diagnosticsIntervalMs())
         PlaybackHabits.adapt(cfg, Features.current)
         return "if(window.top===window.self)window.__AAY_BRIDGE_TOKEN=" +
@@ -590,10 +591,13 @@ object WebHost {
             ";window.__AAY_CAR=" + (carDisplay || carShown) +
             ";window.__AAY_AUDIO_ONLY=" + carAudioRetained.value +
             ";window.__AAY_QUIET_UNTIL=" + handover.until +
-            ";window.__AAY_SONG_MODE=" + smartSong.active + ";\n" + source
+            ";window.__AAY_SONG_MODE=" + backgroundQualityActive() + ";\n" + source
     }
 
-    private fun scriptPlace() = Triple(carDisplay || carShown, carAudioRetained.value, smartSong.active)
+    private fun backgroundQualityActive(): Boolean = Features.current.smartSongMode && Features.current.backgroundPlay &&
+        (backgroundWebAudio() || (carAudioRetained.value && !carDisplay && !carShown && !inPip.value))
+
+    private fun scriptPlace() = Triple(carDisplay || carShown, carAudioRetained.value, backgroundQualityActive())
 
     private fun installScript(w: WebView) {
         runCatching { scriptHandler?.remove() }
@@ -622,6 +626,7 @@ object WebHost {
         installScript(w)
         js("window.__aay&&window.__aay.config(${PlaybackHabits.adapt(f.toJson(), f)})")
         syncWebAudioMode()
+        unseenVideo.refresh()
     }
 
     private fun sendHabits(changes: JSONObject) = js("window.__aay&&window.__aay.config($changes)")
@@ -1123,9 +1128,11 @@ object WebHost {
 
     /** Set while the app itself resumes playback (recovery), so it is not taken for the user's Play. */
     private var automaticPlay = false
-    private fun autoPlay() {
+    private var recoveringPlay = false
+    private fun autoPlay(recovery: Boolean = false) {
         automaticPlay = true
-        try { cmd("play") } finally { automaticPlay = false }
+        recoveringPlay = recovery
+        try { cmd("play") } finally { automaticPlay = false; recoveringPlay = false }
     }
 
     /** Player buttons for the car screen: play, pause, next, prev. */
@@ -1151,7 +1158,9 @@ object WebHost {
         val userPlay = name == "play" && !automaticPlay
         if (userPlay && otherMediaHeldSince != 0L) endOtherMediaHold("user pressed Play")
         if (name == "play" && !snapshot.value.playing) unseenVideo.beforePlay()
-        js(if (userPlay) "window.__aay&&window.__aay.cmd('play','user')" else "window.__aay&&window.__aay.cmd('$name')")
+        js(if (userPlay) "window.__aay&&window.__aay.cmd('play','user')"
+            else if (name == "play" && recoveringPlay) "window.__aay&&window.__aay.cmd('play','recovery')"
+            else "window.__aay&&window.__aay.cmd('$name')")
         if (name == "pause") {
             // The new player can be seconds ahead of the one that was heard.
             if (heardMs != null) cmd("seek", (heardMs / 1000.0).toString())
@@ -1369,13 +1378,6 @@ object WebHost {
         // The next page has to know from its start whether it is in the car, and whether anybody sees it.
         web?.takeIf { scriptPlace != scriptPlace() }?.let(::installScript)
         js("window.__aay&&window.__aay.audioMode&&window.__aay.audioMode(${carAudioRetained.value},${!pipEntering && backgroundWebAudio()})")
-        smartSong.onSignalsChanged(
-            screenOn = PerformanceMonitor.screenOn(),
-            appVisible = shown,
-            inPip = pipEntering || inPip.value,
-            inCar = carDisplay || carShown,
-            carMusic = carAudioRetained.value,
-        )
     }
 
     fun refreshBackgroundQuality() {
@@ -1394,18 +1396,7 @@ object WebHost {
     }
 
     private val unseenVideo = UnseenVideo(main, { web as? BackgroundWebView }, { PerformanceMonitor.screenOn() }) {
-        UnseenVideoPolicy.mayHide(shown, inPip.value, carDisplay || carProjectionActive(), Features.current.backgroundPlay)
-    }
-
-    /** Smart Song Mode: the smallest picture while nobody looks. The page changes it without a gap (cover.js). */
-    internal val smartSong: SmartSongController = SmartSongController(
-        later = { run, ms -> main.postDelayed(run, ms) }, cancel = { main.removeCallbacks(it) },
-        now = SystemClock::elapsedRealtime, features = { Features.current },
-        hot = { PerformanceMonitor.level.value.ordinal >= 1 },
-    ) { entering ->
-        // The next page has to start like this one goes on.
-        web?.takeIf { scriptPlace != scriptPlace() }?.let(::installScript)
-        js("window.__aay&&window.__aay.songMode&&window.__aay.songMode($entering)")
+        Features.current.suspendBackgroundVideo && UnseenVideoPolicy.mayHide(shown, inPip.value, carDisplay || carProjectionActive(), Features.current.backgroundPlay)
     }
 
     fun openUrl(url: String) {
@@ -1482,6 +1473,7 @@ object WebHost {
     private val recentWebCpu = ArrayDeque<Int>()
     private val previewPressure = ProcessPressurePolicy()
     internal fun underProcessPressure(): Boolean = previewPressure.active(SystemClock.elapsedRealtime())
+    internal fun underOptionalProcessPressure(): Boolean = previewPressure.optionalActive(SystemClock.elapsedRealtime())
 
     internal fun onJsPerformance(payload: String, generation: Int) {
         if (payload.length > 1024) return
@@ -1510,13 +1502,15 @@ object WebHost {
             PerformanceMonitor.onDroppedFrames(if (d.optBoolean("audioOnly", false)) -1 else dropPolicyPct)
             val tier = d.optString("tier").take(12).filter { it.isLetterOrDigit() }
             val codec = d.optString("codec").take(45).filter { it.isLetterOrDigit() || it in ".,- " }
+            val decoderMode = d.optString("decoderMode").takeIf { it in setOf("video", "track-verified", "track-testing", "chromium-hidden", "background-fallback") } ?: "unknown"
             AppLog.add("PERF", "sec=$sec webCpuPct=$pct webAvgPct=$avg webPeakPct=$peak previewPressure=${previewPressure.active(now)} " +
                 "rendererCpuPct=adb-only domTicks=${metric("ticks")} domMs=${metric("tickMs")} " +
                 "mutations=${metric("mutations")} resourceLoads=${metric("sourceLoads")} " +
                 "layoutChanges=${metric("layout")} refits=${metric("refits")} " +
                 "recoveries=${metric("recoveries")} longTasks=${metric("longTasks")} " +
                 "frames=${metric("frames")} droppedPct=$droppedPct dropPolicyPct=$dropPolicyPct " +
-                "decodedFrames=${metric("decoded")} presentedEstFrames=${metric("presentedEst")} " +
+                "decodedFrames=${d.optInt("decoded", -1).coerceIn(-1, 1_000_000)} presentedEstFrames=${d.optInt("presentedEst", -1).coerceIn(-1, 1_000_000)} " +
+                "frameCountersValid=${d.optBoolean("frameCountersValid", false)} clockProgressMs=${d.optInt("clockProgressMs", -1).coerceIn(-1, 600_000)} decoderMode=$decoderMode " +
                 "displayedFrames=${d.optInt("displayed", -1).coerceIn(-1, 1_000_000)} " +
                 "bufferEvents=${metric("bufferEvents", 1_000)} bufferMs=${metric("bufferMs", 600_000)} " +
                 "clockStallMs=${metric("clockStallMs", 600_000)} " +
@@ -1535,7 +1529,7 @@ object WebHost {
 
     /** Adaptive performance level changed: page-side work, quality ceiling and diagnostics window follow. */
     internal fun applyPerformanceLevel(level: PerfLevel) {
-        js("window.__aay&&window.__aay.perfLevel&&window.__aay.perfLevel(${level.ordinal},${PerformanceMonitor.diagnosticsIntervalMs()})")
+        js("window.__aay&&window.__aay.perfLevel&&window.__aay.perfLevel(${level.ordinal},${PerformanceMonitor.diagnosticsIntervalMs()},${PerformanceMonitor.optionalWorkPressure})")
     }
 
     /** Called only for explicit player-quality menu picks, never for adaptive playback changes. */
@@ -1903,7 +1897,6 @@ object WebHost {
         }
         // No renderer, no playback session: the performance engine stops with it (any release).
         // A crashed page is replaced at once and nobody looks any more than before: the new one starts small, too.
-        if (!preserveCarOwners) smartSong.destroy()
         PerformanceMonitor.reset()
         NetworkMonitor.stop()
         main.removeCallbacks(networkResume)
@@ -2182,35 +2175,9 @@ object WebHost {
     /** Called on a WebView thread by [WebBridge]. */
     fun onJsState(json: String, generation: Int = webGeneration) {
         if (generation != webGeneration) return
-        var qualityReloadMs = 0L
-        val report = runCatching {
-            val o = JSONObject(json)
-            qualityReloadMs = o.optLong("qualityReloadMs").coerceIn(0L, OtherMediaHoldPolicy.QUALITY_RELOAD_MAX_MS)
-            Snap(
-                id = o.optString("id"),
-                title = o.optString("title"),
-                artist = o.optString("artist"),
-                art = o.optString("art"),
-                playing = o.optBoolean("playing"),
-                userPaused = o.optBoolean("userPaused"),
-                buffering = o.optBoolean("buffering"),
-                stuck = o.optBoolean("stuck"),
-                ended = o.optBoolean("ended"),
-                follow = o.optString("follow"),
-                live = o.optBoolean("live"),
-                ad = o.optBoolean("ad"),
-                posMs = (o.optDouble("pos", 0.0) * 1000).toLong(),
-                durMs = (o.optDouble("dur", 0.0) * 1000).toLong(),
-                rate = o.optDouble("rate", 1.0).toFloat(),
-                canNext = o.optBoolean("next"),
-                canPrev = o.optBoolean("prev"),
-                queue = o.optJSONArray("queue")?.let { a ->
-                    (0 until minOf(a.length(), 40)).mapNotNull { i ->
-                        a.optJSONObject(i)?.let { q -> QItem(q.optString("id"), q.optString("t"), q.optString("a")) }
-                    }.filter { it.id.isNotEmpty() }
-                }.orEmpty(),
-            )
-        }.getOrNull() ?: return
+        val decoded = StateReportParser.decode(json) ?: return
+        val report = decoded.report
+        val qualityReloadMs = decoded.qualityReloadMs
         main.post {
             if (generation != webGeneration) return@post
             // Until the change-over the video is where it is heard. The new page's own place is seconds ahead,
@@ -2279,14 +2246,12 @@ object WebHost {
     private var userPausedAt = 0L
     // Last confirmed user/page intent; do not freeze a dropped stream that
     // should recover, even after the initial native retry window expires.
-    private var playbackWanted = false
-    private var resumeTries = 0
-    private var resumeWindowAt = 0L
-    private var unexpectedPauseRecoveryUntil = 0L
+    @Volatile private var playbackWanted = false
+    @Volatile private var unexpectedPauseRecoveryUntil = 0L
+    private val resumeBudget = PlaybackResumeBudget()
 
     private fun resetResumeBudget() {
-        resumeTries = 0
-        resumeWindowAt = 0L
+        resumeBudget.reset()
         unexpectedPauseRecoveryUntil = 0L
     }
 
@@ -2336,15 +2301,11 @@ object WebHost {
     /** Only our own attempts count, not the pauses: another app's short videos cause many of those. */
     private fun mayResumeAgain(): Boolean {
         val now = SystemClock.elapsedRealtime()
-        if (now - resumeWindowAt > 60_000L) {
-            resumeWindowAt = now
-            resumeTries = 0
-        }
-        if (resumeTries >= 2) {
-            AppLog.add("PLAY", "Unexpected pause: native recovery budget exhausted")
+        val resumeTries = resumeBudget.attempt(now)
+        if (resumeTries == 0L) {
+            AppLog.add("PLAY", "Unexpected pause: recovery budget exhausted")
             return false
         }
-        resumeTries++
         AppLog.add("PLAY", "Native resume $resumeTries/2")
         return true
     }
@@ -2357,6 +2318,9 @@ object WebHost {
         main.removeCallbacks(droppedResumeJudge)
         endOtherMediaHold(reason)
         unregisterOtherMediaWatch() // idempotent: also clears a stray timed wake lock
+        ownSound.clear()
+        ownSoundAt = 0L
+        lastRecoveryAudioDecision = null
     }
 
     // Device heat: above SEVERE the page caps quality at 1080p until it cools.
@@ -2445,10 +2409,26 @@ object WebHost {
             main.postDelayed(droppedResume, qualityDelay)
             return@Runnable
         }
-        val active = otherMediaActive()
+        val decision = recoveryAudioDecision()
         othersHeard = false
-        AppLog.add("FOCUS", "Native recovery decision: external audio or residual output=$active")
-        if (active) startOtherMediaHold("native resume") else if (mayResumeAgain()) autoPlay()
+        if (lastRecoveryAudioDecision != decision) {
+            lastRecoveryAudioDecision = decision
+            AppLog.add("FOCUS", "Native recovery audio decision: " + when (decision) {
+                OtherMediaHoldPolicy.AudioDecision.CLEAR -> "quiet or deliberate own handoff"
+                OtherMediaHoldPolicy.AudioDecision.DEFER -> "possible output tail or transient focus grace; waiting without a hold"
+                OtherMediaHoldPolicy.AudioDecision.HOLD -> "external or unverified active output / call"
+            })
+        }
+        when (decision) {
+            OtherMediaHoldPolicy.AudioDecision.HOLD -> startOtherMediaHold("native resume")
+            OtherMediaHoldPolicy.AudioDecision.DEFER -> deferRecoveryJudge()
+            OtherMediaHoldPolicy.AudioDecision.CLEAR -> if (mayResumeAgain()) autoPlay(recovery = true)
+        }
+    }
+
+    private fun deferRecoveryJudge() {
+        main.removeCallbacks(droppedResumeJudge)
+        main.postDelayed(droppedResumeJudge, OtherMediaHoldPolicy.DEFER_POLL_MS)
     }
 
     // ------------------------------------------------- other app's media (audio focus)
@@ -2457,29 +2437,48 @@ object WebHost {
     private var otherMediaCallbackPending = false
     private var otherMediaQuietFromCallback = false
 
-    /**
-     * [ownStop]: our player stopped for a reason of our own, a change between Video and Music or the end of a video. Then
-     * what is left of its sound is no other app. After any other stop it counts as one, because another app may have
-     * taken the sound already and still be loading its own: it needs that time.
-     */
-    internal fun otherMediaActive(ownStop: Boolean = modeHandoffStartedAt != 0L): Boolean = !handover.active && runCatching {
-        val am = app.getSystemService(android.media.AudioManager::class.java)
-        OtherMediaHoldPolicy.othersActive(am.isMusicActive && !(ownStop && ownSound.onlyOurs(outputs(am), SystemClock.elapsedRealtime())), am.mode)
-    }.getOrDefault(false)
+    /** Deliberate handoffs retain their existing tail handling. Unexpected
+     * pauses distinguish possible residual output from unknown/external
+     * sound: let Chromium's focus gain resume naturally without declaring a
+     * hold, and never acquire focus solely because a tail looks familiar. */
+    internal fun otherMediaActive(ownStop: Boolean = modeHandoffStartedAt != 0L): Boolean =
+        recoveryAudioDecision(ownStop) == OtherMediaHoldPolicy.AudioDecision.HOLD
+
+    internal fun recoveryAudioDecision(ownStop: Boolean = modeHandoffStartedAt != 0L): OtherMediaHoldPolicy.AudioDecision =
+        runCatching {
+            val am = app.getSystemService(android.media.AudioManager::class.java)
+            val mode = am.mode
+            if (handover.active && mode <= 0) return@runCatching OtherMediaHoldPolicy.AudioDecision.CLEAR
+            val music = am.isMusicActive
+            val now = SystemClock.elapsedRealtime()
+            val output = if (music) runCatching { outputs(am) }.getOrDefault(emptySet()) else emptySet()
+            OtherMediaHoldPolicy.recoveryAudio(music, mode, ownStop,
+                ownStop && ownSound.onlyOurs(output, now), music && ownSound.possibleTail(output, now),
+                ownSound.quietGrace(now) && !(visibilityChangedAt != 0L && now - visibilityChangedAt in 0..2_500L))
+        }.getOrDefault(OtherMediaHoldPolicy.AudioDecision.HOLD)
 
     private val ownSound = OwnSound()
     private var ownSoundAt = 0L
+    private var lastRecoveryAudioDecision: OtherMediaHoldPolicy.AudioDecision? = null
 
-    /** The players that sound now, by Android's own numbers. One without a number is nobody's we know. */
-    private fun outputs(am: android.media.AudioManager): Set<String> =
-        am.activePlaybackConfigurations.mapTo(HashSet()) { OwnSound.key(it.toString()) ?: "?" }
+    /** Best-effort numbered playback configurations, not platform UID
+     * identity. Duplicate or missing numbers make a sample ambiguous. */
+    private fun outputs(am: android.media.AudioManager): Set<String> {
+        val configs = am.activePlaybackConfigurations
+        val identifiers = configs.mapTo(HashSet()) { OwnSound.key(it.toString()) ?: "?" }
+        if (identifiers.size != configs.size) identifiers.add("?")
+        return identifiers
+    }
 
-    /** Our player is heard: these outputs belong to it. */
     private fun noteOwnSound() {
         val now = SystemClock.elapsedRealtime()
         if (now - ownSoundAt < 1_000L) return
         ownSoundAt = now
-        runCatching { ownSound.playing(outputs(app.getSystemService(android.media.AudioManager::class.java)), now) }
+        val observed = runCatching {
+            val am = app.getSystemService(android.media.AudioManager::class.java)
+            if (am.mode == android.media.AudioManager.MODE_NORMAL && am.isMusicActive) outputs(am) else emptySet()
+        }.getOrDefault(emptySet())
+        ownSound.playing(observed, now)
     }
 
     // ---------------------------------------------------------------- connection loss
@@ -2530,7 +2529,7 @@ object WebHost {
         otherMediaQuietFromCallback = false
         main.removeCallbacks(droppedResume)
         main.removeCallbacks(droppedResumeJudge)
-        AppLog.add("FOCUS", "Another app is playing media; paused until it stops ($reason)")
+        AppLog.add("FOCUS", "External or unverified active audio; waiting for quiet ($reason)")
         js("window.__aay&&window.__aay.mediaHold&&window.__aay.mediaHold(true)")
         registerOtherMediaWatch()
         main.removeCallbacks(otherMediaPoll)
@@ -2608,7 +2607,7 @@ object WebHost {
             if (otherMediaHeldSince == 0L) return
             if (!playbackWanted) { endOtherMediaHold("playback no longer wanted", giveUp = true); return }
             val now = SystemClock.elapsedRealtime()
-            val active = otherMediaActive()
+            val active = recoveryAudioDecision() != OtherMediaHoldPolicy.AudioDecision.CLEAR
             if (active) otherMediaQuietFromCallback = false
             else if (otherMediaCallbackPending) otherMediaQuietFromCallback = true
             otherMediaCallbackPending = false
@@ -2621,7 +2620,7 @@ object WebHost {
                     OtherMediaHoldPolicy.pollDelay(active, otherMediaQuietSince, now, otherMediaQuietFromCallback))
                 OtherMediaHoldPolicy.Step.RESUME -> {
                     endOtherMediaHold("other media stopped")
-                    if (keepRecovering()) autoPlay()
+                    if (keepRecovering()) autoPlay(recovery = true)
                 }
                 OtherMediaHoldPolicy.Step.GIVE_UP -> {
                     endOtherMediaHold("hold expired", giveUp = true)
@@ -2687,6 +2686,7 @@ object WebHost {
         if (nextVideo.active) playbackWanted = true
         else if (incoming.ended || incoming.id.isBlank()) playbackWanted = false
         if (incoming.playing || incoming.buffering || incoming.id != previous.id || !playbackWanted) {
+            lastRecoveryAudioDecision = null
             // A decision for an older video or playback state is obsolete.
             main.removeCallbacks(droppedResume)
             main.removeCallbacks(droppedResumeJudge)
@@ -2708,15 +2708,14 @@ object WebHost {
             AppLog.add("PLAY", "id=${s.id} \"${s.title}\" playing=${s.playing} buffering=${s.buffering} stuck=${s.stuck} ad=${s.ad} ended=${s.ended} live=${s.live} pos=${s.posMs / 1000}s/${s.durMs / 1000}s rate=${s.rate} next=${s.canNext} prev=${s.canPrev}")
         }
         if (s.id.isNotBlank() && s.posMs > 0L && !s.ad) { lastGoodId = s.id; lastGoodPosMs = s.posMs }
-        if (s.id != previous.id || s.title != previous.title) {
-            smartSong.onContentChanged(s.title, s.artist, s.durMs)
-        }
         snapshot.value = s
         updateBackgroundPlaybackProbe()
         // The video may have been paused or loading when it could have been hidden: try again as it plays.
         if (!s.playing && !s.buffering && previous.playing) unseenVideo.onPaused { snapshot.value.let { !it.playing && !it.buffering } }
         if (s.playing) unseenVideo.refresh()
-        else if (unexpectedlySilent()) unseenVideo.onSilence { unexpectedlySilent() && !otherMediaActive() }
+        else if (unexpectedlySilent()) unseenVideo.onSilence {
+            unexpectedlySilent() && recoveryAudioDecision() == OtherMediaHoldPolicy.AudioDecision.CLEAR
+        }
         PhoneMirror.onEngineState(previous, s)
         if (s.playing) unexpectedPauseRecoveryUntil = 0L
         send(Msg.STATE, s.toBundle())
@@ -3045,6 +3044,14 @@ class WebBridge(private val generation: Int, private val bridgeToken: String) {
         WebHost.onJsPerformance(payload, generation)
     }
 
+    /** Pure bounded Rust transition reducer. The document carries opaque state and executes actions;
+     * no page-supplied value can start playback or change preferences in this bridge. */
+    @JavascriptInterface
+    fun qualityTransition(op: Int, flags: Int, aheadMs: Long, elapsedMs: Long, token: String?): Int {
+        if (!authorized(token)) return 0
+        return NativeMediaPolicy.qualityTransition(op, flags, aheadMs, elapsedMs)
+    }
+
     /** Persist only explicit quality menu selections (not YouTube's adaptive downgrades). */
     @JavascriptInterface
     fun quality(value: String, token: String?) {
@@ -3066,6 +3073,15 @@ class WebBridge(private val generation: Int, private val bridgeToken: String) {
         val active = WebHost.otherMediaActive()
         if (active) WebHost.postOtherMediaHold(generation)
         return active
+    }
+
+    /** CLEAR=0, DEFER=1 (no ownership assertion or hard hold), HOLD=2. */
+    @JavascriptInterface
+    fun otherMediaRecoveryState(token: String?): Int {
+        if (!authorized(token)) return 2
+        val decision = WebHost.recoveryAudioDecision()
+        if (decision == OtherMediaHoldPolicy.AudioDecision.HOLD) WebHost.postOtherMediaHold(generation)
+        return decision.ordinal
     }
 
     /** Swipe down on the playing video. */

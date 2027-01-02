@@ -47,7 +47,8 @@ internal object UnseenVideoPolicy {
     fun settleMs(screenOn: Boolean): Long = if (screenOn) SETTLE_SCREEN_ON_MS else SETTLE_MS
 
     /** Decoded pictures counted twice, [DECODER_WATCH_MS] apart. A smaller count is a new stream. */
-    fun stillDecoding(before: Long, after: Long): Boolean = before >= 0L && after - before > 8L
+    fun comparableFrames(before: Long, after: Long): Boolean = before >= 0L && after >= before
+    fun stillDecoding(before: Long, after: Long): Boolean = comparableFrames(before, after) && after - before > 8L
 }
 
 /**
@@ -165,6 +166,7 @@ internal class UnseenVideo(
     private fun cancel() {
         step++
         busySince = 0L
+        covering = 0
         main.removeCallbacks(start)
     }
 
@@ -233,15 +235,20 @@ internal class UnseenVideo(
     private fun watch() {
         val w = view() ?: return
         if (!w.unseen) return
-        ask("unseenFrames") { before ->
+        ask("unseenProbeStart") { before ->
             later(UnseenVideoPolicy.DECODER_WATCH_MS) {
-                ask("unseenFrames") { after ->
-                    if (UnseenVideoPolicy.stillDecoding(before.toLongOrNull() ?: -1L, after.toLongOrNull() ?: -1L)) {
+                ask("unseenProbeFinish") { after ->
+                    val first = before.toLongOrNull() ?: -1L
+                    val last = after.toLongOrNull() ?: -1L
+                    if (!UnseenVideoPolicy.comparableFrames(first, last)) {
+                        // Unavailable or reset counters are not proof that rendering stopped.
+                        state = "hidden, decoder state unknown"
+                    } else if (UnseenVideoPolicy.stillDecoding(first, last)) {
                         state = "hidden, still decoding"
                         failed(w)
                         ask("unseenUseless") {}
                     } else {
-                        state = "hidden, decoding stopped"
+                        state = if (last == first) "hidden, zero frames observed" else "hidden, residual frames observed"
                         failures = 0
                     }
                 }

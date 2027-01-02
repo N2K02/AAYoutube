@@ -15,6 +15,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.mutableStateOf
+import androidx.core.view.WindowCompat
+import dev.n2k02.theme.N2K02PlatformPalette
 
 /**
  * The screen. Runs in the ":web" process, next to the WebView. It also tells the media service
@@ -60,6 +62,7 @@ class MainActivity : ComponentActivity() {
         // On the car display a reopened video plays by itself; on the phone it waits for you.
         WebHost.setCarScreen(!onPhoneScreen())
         enableEdgeToEdge()
+        updatePhoneSystemBarContrast(resources.configuration)
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
@@ -286,10 +289,27 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** This activity handles uiMode changes rather than being recreated.
+     * Update appearance only: never show/hide the bars or touch the player or car window. */
+    private fun updatePhoneSystemBarContrast(config: Configuration) {
+        if (!onPhoneScreen()) return
+        val dark = (config.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        val palette = N2K02PlatformPalette.resolve(this, darkTheme = dark)
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            // The native header uses surface; the native panel uses background.
+            isAppearanceLightStatusBars = android.graphics.Color.luminance(palette.surface) > 0.5f
+            isAppearanceLightNavigationBars = android.graphics.Color.luminance(palette.background) > 0.5f
+        }
+        // Bounded platform palette facts; no wallpaper, theme identity or media data.
+        fun rgb(value: Int) = "%06X".format(java.util.Locale.ROOT, value and 0xffffff)
+        AppLog.add("UI", "platform palette dark=$dark primary=${rgb(palette.primary)} selected=${rgb(palette.selectedContainer)} surface=${rgb(palette.surface)} background=${rgb(palette.background)}")
+    }
+
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         // The screen can move between the phone and the car display without being recreated.
         WebHost.setCarScreen(!onPhoneScreen())
+        updatePhoneSystemBarContrast(newConfig)
     }
 
     /** Android 15 and newer say when the move begins. */

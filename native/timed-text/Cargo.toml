@@ -1,0 +1,17 @@
+[package]
+name = "aay-timed-text"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.101"
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[features]
+lean = []
+
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = 3
+panic = "abort"

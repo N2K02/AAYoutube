@@ -14,3 +14,5 @@ captures/
 *.p12
 keys.tar
 __pycache__/
+
+/native/timed-text/target/

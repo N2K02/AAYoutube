@@ -21,6 +21,9 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Card
+import dev.n2k02.theme.N2K02DashboardPanel
+import dev.n2k02.theme.N2K02DashboardStatusChip
+import dev.n2k02.theme.N2K02DashboardTone
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -195,21 +198,17 @@ fun AndroidAutoInstallationPage() {
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-            Column(
-                Modifier.fillMaxWidth().padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+        N2K02DashboardPanel(Modifier.fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("AAYT Video not appearing?", style = MaterialTheme.typography.titleMedium)
                 Text(
                     "Check Android Auto → Customize launcher. In Developer settings, enable Unknown sources if available, then reconnect your car.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                Text(
+                N2K02DashboardStatusChip(
                     if (declared) "Projection service: enabled on this phone"
                     else "Projection service: not discoverable or disabled",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
+                    if (declared) N2K02DashboardTone.GOOD else N2K02DashboardTone.WARN,
                 )
                 Text(source.status, style = MaterialTheme.typography.labelLarge)
                 if (source.mayAffectDiscovery) {
@@ -235,14 +234,9 @@ fun AndroidAutoInstallationPage() {
             val installed = remember(installer.packageName, packageCheckRevision) {
                 AndroidAutoInstallHelp.isInstalled(context, installer)
             }
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor =
-                    if (installed) MaterialTheme.colorScheme.surfaceContainer
-                    else MaterialTheme.colorScheme.surfaceContainerLow),
-            ) {
+            N2K02DashboardPanel(Modifier.fillMaxWidth(), compact = true) {
                 Column(
-                    Modifier.fillMaxWidth().padding(16.dp),
+                    Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Row(
@@ -258,17 +252,7 @@ fun AndroidAutoInstallationPage() {
                         Text(installer.name, modifier = Modifier.weight(1f),
                             style = MaterialTheme.typography.titleMedium)
                         if (installed) {
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = MaterialTheme.colorScheme.secondaryContainer,
-                            ) {
-                                Text(
-                                    "Installed",
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                )
-                            }
+                            N2K02DashboardStatusChip("Installed", N2K02DashboardTone.GOOD, compact = true)
                         } else {
                             TextButton(onClick = {
                                 AndroidAutoInstallHelp.openLink(context, installer.url)

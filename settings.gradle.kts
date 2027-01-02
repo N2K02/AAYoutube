@@ -11,10 +11,11 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        maven { url = uri("https://maven.mozilla.org/maven2/"); content { includeGroup("org.mozilla.geckoview") } }
         run {
             val token = providers.environmentVariable("N2K02_PACKAGES_TOKEN").orNull
             require(!token.isNullOrBlank()) { "N2K02_PACKAGES_TOKEN is required" }
-            listOf("n2k02theme" to "theme", "n2k02updater" to "updater").forEach { (repo, artifact) ->
+            listOf("n2k02theme" to "theme", "n2k02updater" to "updater", "n2k02NetworkCore" to "networkcore").forEach { (repo, artifact) ->
                 maven {
                     name = "N2K02_" + artifact
                     url = uri("https://maven.pkg.github.com/N2K02/$repo")
@@ -31,4 +32,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "AAYoutube"
 include(":app")
+if (providers.gradleProperty("geckoOnly").orNull == "true") include(":gecko")
 

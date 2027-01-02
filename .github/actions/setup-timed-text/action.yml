@@ -1,0 +1,23 @@
+name: Set up pinned Rust timed text
+description: Install the exact Rust/NDK targets and test the dependency-free native parser
+inputs:
+  host-parity:
+    description: Build host JNI library for Kotlin/JUnit parity
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        set -euo pipefail
+        rustup toolchain install 1.101.0 --profile minimal
+        rustup target add --toolchain 1.101.0 aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android
+        SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+        yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+        "$SDK/cmdline-tools/latest/bin/sdkmanager" --install 'ndk;28.2.13676358'
+        cargo +1.101.0 test --manifest-path native/timed-text/Cargo.toml --locked --offline --target-dir "$RUNNER_TEMP/aay-rust-native-test"
+    - shell: bash
+      if: inputs.host-parity == 'true'
+      run: |
+        python3 native/timed-text/build.py --host --output "$RUNNER_TEMP/aay-timed-text-host" --target-dir "$RUNNER_TEMP/aay-rust-host"
+        echo "AAY_TIMED_TEXT_HOST_LIBS=$RUNNER_TEMP/aay-timed-text-host" >> "$GITHUB_ENV"

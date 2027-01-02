@@ -7,8 +7,11 @@ class SettingsConsistencyContractTest {
     private fun src(p: String) = listOf(File(p), File("../$p")).first { it.isFile }.readText()
     @Test fun settingsHaveLyricsAndUpdatesWithoutInAppLogs() {
         val ui = src("app/src/main/java/com/aayoutube/app/Screens.kt")
-        assertTrue(ui.contains("listOf(Tab.Features, Tab.SleepTimer, Tab.InstallationHelp, Tab.Lyrics, Tab.Info, Tab.Update)"))
-        assertTrue(ui.contains("if (destination == Tab.Update) HorizontalDivider()"))
+        assertTrue(ui.contains("\"Playback\" to listOf(Tab.Features, Tab.SleepTimer)"))
+        assertTrue(ui.contains("\"Tools\" to listOf(Tab.InstallationHelp, Tab.Lyrics)"))
+        assertTrue(ui.contains("\"App\" to listOf(Tab.Info, Tab.Update)"))
+        assertTrue(ui.contains("N2K02SettingsDivider()"))
+        assertTrue(ui.contains("if (index > 0) N2K02SettingsDivider()"))
         assertFalse(ui.contains("Tab.Logs"))
     }
     @Test fun logcatRemainsAvailableAcrossProcesses() {

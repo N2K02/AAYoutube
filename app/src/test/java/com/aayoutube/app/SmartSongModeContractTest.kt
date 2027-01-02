@@ -4,47 +4,38 @@ import java.io.File
 import org.junit.Assert.*
 import org.junit.Test
 
-/** What the page scripts do with it is tested in miniplayer.test.cjs and cover.test.cjs. */
+/** The old persisted setting now selects simple single-stream quality switching. */
 class SmartSongModeContractTest {
     private fun src(path: String) = listOf(File("src/main/$path"), File("app/src/main/$path")).first { it.isFile }.readText()
 
-    @Test fun itIsOnUnlessSwitchedOffAndNeedsBackgroundPlay() {
+    @Test fun backgroundQualityUsesExistingPreferenceAndRequiresBackgroundPlay() {
         assertTrue(FeatureFlags().smartSongMode)
-        val row = src("java/com/aayoutube/app/Screens.kt").substringAfter("Toggle(\"Smart Song Mode\"").substringBefore("\n")
+        val row = src("java/com/aayoutube/app/Screens.kt").substringAfter("Toggle(\"Low background video quality\"").substringBefore("\n")
         assertTrue(row.contains("enabled = f.backgroundPlay") && row.contains("copy(smartSongMode = v)"))
         assertTrue(src("assets/aay.js").contains("CFG.smartSongMode !== false && CFG.backgroundPlay !== false"))
     }
 
-    @Test fun theSoundIsCopiedFromTheFirstPieceOn() {
-        // Before aay.js and YouTube: a header that was missed cannot be had again, and its listeners must be the first.
-        val script = src("java/com/aayoutube/app/WebHost.kt").substringAfter("internal fun script(): String {").substringBefore("\n    }")
-        assertTrue(script.contains("asset(\"cover.js\") + "))
-        assertTrue(script.indexOf("asset(\"cover.js\")") < script.indexOf("asset(\"aay.js\")"))
-    }
-
-    @Test fun theNextPageStartsLikeThisOneGoesOn() {
+    @Test fun singleStreamNeverInjectsOrStartsAudioCopy() {
         val host = src("java/com/aayoutube/app/WebHost.kt")
-        assertTrue(host.contains("\";window.__AAY_SONG_MODE=\" + smartSong.active"))
-        assertTrue(host.contains("private fun scriptPlace() = Triple(carDisplay || carShown, carAudioRetained.value, smartSong.active)"))
-        val told = host.substringAfter("internal val smartSong: SmartSongController = SmartSongController(").substringBefore("fun openUrl(")
-        assertTrue(told.contains("scriptPlace != scriptPlace()") && told.contains("installScript"))
+        val js = src("assets/aay.js")
+        assertFalse(host.contains("asset(\"cover.js\")"))
+        assertFalse(host.contains("SmartSongController("))
+        assertFalse(js.contains("__aayCover"))
+        assertFalse(js.contains("changeCovered("))
+        assertFalse(js.contains("cover.standby("))
+        assertTrue(host.contains("backgroundQualityActive()"))
     }
 
-    @Test fun everyChangeOfScreenAndCarIsReported() {
-        val sync = src("java/com/aayoutube/app/WebHost.kt").substringAfter("private fun syncWebAudioMode(").substringBefore("\n    }\n")
-        assertTrue(sync.contains("smartSong.onSignalsChanged("))
-        assertTrue(sync.contains("inCar = carDisplay || carShown") && sync.contains("carMusic = carAudioRetained.value"))
-    }
-
-    @Test fun nothingOfTheSoundLeavesThePage() {
-        val cover = src("assets/cover.js")
-        for (way in listOf("fetch(", "XMLHttpRequest", "localStorage", "indexedDB", "AAYNative", "sendBeacon", "caches"))
-            assertFalse(way, cover.contains(way))
-    }
-
-    @Test fun lifecycleCleanupOnRendererRelease() {
+    @Test fun visibilityAllowsMeasuredDecoderFallbackAndPreservesQuality() {
         val host = src("java/com/aayoutube/app/WebHost.kt")
-        val release = host.substringAfter("fun release(preserveCarOwners").substringBefore("PerformanceMonitor.reset()")
-        assertTrue("a page that is replaced after a crash keeps the mode", release.contains("if (!preserveCarOwners) smartSong.destroy()"))
+        val js = src("assets/aay.js")
+        assertFalse(host.contains("!Features.current.smartSongMode && UnseenVideoPolicy.mayHide"))
+        assertTrue(host.contains("UnseenVideoPolicy.mayHide(shown, inPip.value, carDisplay || carProjectionActive(), Features.current.backgroundPlay)"))
+        assertTrue(js.contains("if (decodeSession || decodeCheck) return 'independent track pending or active'"))
+        assertFalse(js.contains("if (songModeOn()) return 'single stream'"))
+        assertTrue(host.contains("__aay.setBg("))
+        val bg = js.substringAfter("A.setBg = function").substringBefore("\n  };")
+        assertTrue(bg.contains("applyPreferredQuality();"))
+        assertTrue(js.contains("if (songWanted()) return song.dry === qualityVideoId() ? 'tiny' : capForDevice(unseenTier());"))
     }
 }

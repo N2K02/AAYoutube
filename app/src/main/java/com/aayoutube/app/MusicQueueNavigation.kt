@@ -3,28 +3,28 @@ package com.aayoutube.app
 /** Pure, bounded fallback when YouTube reports no transport capability for
  * an otherwise valid playlist or Mix. Never crosses the visible queue bounds. */
 internal object MusicQueueNavigation {
-    fun next(current: String, queue: List<QItem>): String? {
+    private fun select(current: String, queue: List<QItem>, forward: Boolean, transport: Boolean): String? {
         val index = queue.indexOfFirst { it.id == current }
-        return when {
-            index >= 0 -> queue.getOrNull(index + 1)?.id
-            current.isNotBlank() -> queue.firstOrNull()?.id?.takeIf { it != current }
-            else -> null
-        }
+        val native = NativeMediaPolicy.call(9, NativeMediaPolicy.flags(forward, transport, current.isNotBlank()),
+            index.toLong(), queue.size.toLong())
+        val candidate = native?.toInt() ?: indexKotlin(index, queue.size, forward, transport, current.isNotBlank())
+        return queue.getOrNull(candidate)?.id
     }
-    fun previous(current: String, queue: List<QItem>): String? {
-        val index = queue.indexOfFirst { it.id == current }
-        return queue.getOrNull(index - 1)?.id
+
+    internal fun indexKotlin(index: Int, size: Int, forward: Boolean, transport: Boolean, nonBlank: Boolean): Int {
+        val candidate = if (index >= 0) {
+            if (forward) index + 1 else index - 1
+        } else if (forward && !transport && nonBlank) 0 else -1
+        return if (candidate in 0 until size) candidate else -1
     }
-    /** Prefer the native queue for hardware/Android Auto transport controls.
-     * A JavaScript MediaSession handler can acknowledge a skip without advancing
-     * the YouTube page. Only trust a queue that contains the current video. */
-    fun transportNext(current: String, queue: List<QItem>): String? =
-        if (queue.any { it.id == current }) next(current, queue) else null
 
-    fun transportPrevious(current: String, queue: List<QItem>): String? =
-        if (queue.any { it.id == current }) previous(current, queue) else null
+    fun next(current: String, queue: List<QItem>): String? = select(current, queue, true, false)
+    fun previous(current: String, queue: List<QItem>): String? = select(current, queue, false, false)
 
-    /** Nothing comes before it: Previous starts it again, as in every other player, instead of doing nothing. */
+    /** Hardware transport never jumps to an unrelated queue. */
+    fun transportNext(current: String, queue: List<QItem>): String? = select(current, queue, true, true)
+    fun transportPrevious(current: String, queue: List<QItem>): String? = select(current, queue, false, true)
+
     fun isFirst(current: String, queue: List<QItem>): Boolean =
         current.isNotBlank() && queue.firstOrNull()?.id == current
 

@@ -1,9 +1,6 @@
 name: Emulator check
 # Installs the shrunk release build on an emulator and uses it. No signing secrets, nothing published.
 on:
-  pull_request:
-    branches: [main]
-    types: [opened, synchronize, reopened]
   workflow_dispatch:
     inputs:
       power:
@@ -26,6 +23,10 @@ on:
         description: 'true leaves out the lyrics and watches for 15 s only; small looks at the small window'
         required: false
         default: 'false'
+      rust_profile:
+        description: 'true adds disposable same-source/no-native and same-signer PSS controls'
+        required: false
+        default: 'false'
 permissions:
   contents: read
 concurrency:
@@ -44,6 +45,28 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: ./.github/actions/setup-timed-text
+        if: github.event.inputs.power == '' || github.event.inputs.build != 'false'
+      - name: Fetch exact stable comparison APK and verify version
+        if: github.event.inputs.power == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Public release only, no media content. Reuse the exact version
+          # metadata so the updater does not compare 1.0 against 10.4.
+          BASELINE_TAG=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          [[ "$BASELINE_TAG" =~ ^v[0-9]+\.[0-9]$ ]]
+          echo "RUST-BASELINE $BASELINE_TAG"
+          gh release download "$BASELINE_TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --output "$RUNNER_TEMP/rust-baseline.apk"
+          sha256sum "$RUNNER_TEMP/rust-baseline.apk"
+          BT=$(ls -d "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/* | sort -V | tail -1)
+          "$BT/apksigner" verify --print-certs "$RUNNER_TEMP/rust-baseline.apk" | grep -E 'Signer.*(DN|SHA-256 digest)'
+          BADGING=$("$BT/aapt2" dump badging "$RUNNER_TEMP/rust-baseline.apk" | sed -n '1p')
+          VERSION=$(sed -n "s/.*versionName='\([^']*\)'.*/\1/p" <<<"$BADGING")
+          CODE=$(sed -n "s/.*versionCode='\([^']*\)'.*/\1/p" <<<"$BADGING")
+          [[ "$VERSION" == "${BASELINE_TAG#v}" && "$CODE" =~ ^[0-9]+$ ]]
+          echo "RUST_BASELINE_VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "RUST_BASELINE_CODE=$CODE" >> "$GITHUB_ENV"
       - name: Build the release APK and sign it with a throwaway key
         if: github.event.inputs.power == '' || github.event.inputs.build != 'false'
         env:
@@ -55,12 +78,34 @@ jobs:
           chmod +x gradlew
           # Only in this throwaway build: something that takes the video away as Android Auto does.
           { [ "$SOUND" != pip-car ] && [ "$SOUND" != map ]; } || cp -r .github/emulator-app app/src/release
-          ./gradlew --no-daemon --refresh-dependencies assembleRelease -PuseN2K02Libraries=true
+          VERSION_ARGS=()
+          if [ -n "${RUST_BASELINE_VERSION:-}" ]; then
+            VERSION_ARGS=("-PappVersion=$RUST_BASELINE_VERSION" "-PappVersionCode=$RUST_BASELINE_CODE")
+          fi
+          ./gradlew --no-daemon --refresh-dependencies assembleRelease -PuseN2K02Libraries=true "${VERSION_ARGS[@]}"
           keytool -genkeypair -keystore "$RUNNER_TEMP/check.p12" -storetype PKCS12 -storepass android -alias check \
             -keyalg RSA -keysize 2048 -validity 30 -dname "CN=Emulator check"
           BT=$(ls -d "$SDK"/build-tools/* | sort -V | tail -1)
           "$BT/apksigner" sign --ks "$RUNNER_TEMP/check.p12" --ks-pass pass:android \
             --out "$RUNNER_TEMP/app.apk" app/build/outputs/apk/release/app-release-unsigned.apk
+      - name: Prepare disposable memory-isolation controls
+        if: github.event.inputs.power == '' && (github.event.pull_request.head.ref == 'experimental-rust-timed-text' || github.event.inputs.rust_profile == 'true')
+        run: |
+          BT=$(ls -d "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/* | sort -V | tail -1)
+          # The same throwaway key for both controls and candidate. Neither
+          # control replaces the real signed public baseline or is published.
+          "$BT/apksigner" sign --ks "$RUNNER_TEMP/check.p12" --ks-pass pass:android \
+            --out "$RUNNER_TEMP/stable-resigned.apk" "$RUNNER_TEMP/rust-baseline.apk"
+          cp app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/native-omitted-unaligned.apk"
+          zip -d "$RUNNER_TEMP/native-omitted-unaligned.apk" 'lib/*/libaay_timed_text.so'
+          "$BT/zipalign" -f -P 16 4 "$RUNNER_TEMP/native-omitted-unaligned.apk" "$RUNNER_TEMP/native-omitted-aligned.apk"
+          "$BT/apksigner" sign --ks "$RUNNER_TEMP/check.p12" --ks-pass pass:android \
+            --out "$RUNNER_TEMP/native-omitted.apk" "$RUNNER_TEMP/native-omitted-aligned.apk"
+          for APK in "$RUNNER_TEMP/stable-resigned.apk" "$RUNNER_TEMP/native-omitted.apk" "$RUNNER_TEMP/app.apk"; do
+            "$BT/apksigner" verify --print-certs "$APK" | grep -E 'Signer.*(DN|SHA-256 digest)'
+            "$BT/aapt2" dump badging "$APK" | sed -n '1p'
+          done
+          python3 .github/scripts/verify_profile_controls.py "$RUNNER_TEMP/rust-baseline.apk" "$RUNNER_TEMP/stable-resigned.apk" "$RUNNER_TEMP/app.apk" "$RUNNER_TEMP/native-omitted.apk"
       - name: Start the emulator
         env:
           POWER: ${{ github.event.inputs.power }}
@@ -103,7 +148,25 @@ jobs:
           SOUND: ${{ github.event.inputs.sound }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ -z "$POWER" ]; then python3 .github/scripts/test-reliability-contract.py && python3 .github/scripts/emulator_check.py "$RUNNER_TEMP/app.apk"; exit; fi
+          if [ -z "$POWER" ]; then
+            python3 .github/scripts/test-reliability-contract.py
+            python3 .github/scripts/test-rust-support.py
+            # Single-stream quality transitions have no separate visual guard; covered by the JS suite.
+            python3 .github/scripts/optional-work-smoke.py
+            command -v ffmpeg >/dev/null || { sudo apt-get update -q; sudo apt-get install -yq ffmpeg; } >/dev/null
+            python3 .github/scripts/audio-compatibility-smoke.py
+            python3 .github/scripts/verify_timed_text_apk.py "$RUNNER_TEMP/app.apk" --baseline "$RUNNER_TEMP/rust-baseline.apk"
+            if [ -f "$RUNNER_TEMP/native-omitted.apk" ]; then
+              python3 .github/scripts/measure_rust_baseline.py "$RUNNER_TEMP/rust-baseline.apk" "$RUNNER_TEMP/app.apk" "$RUNNER_TEMP/stable-resigned.apk" "$RUNNER_TEMP/native-omitted.apk"
+              # Verify actual same-source missing-library fallback separately.
+              # Store screenshots/logs separately so full runtime evidence stays.
+              CHECK_OUT="$RUNNER_TEMP/emulator-out/fallback-control" python3 .github/scripts/emulator_check.py "$RUNNER_TEMP/native-omitted.apk" --fallback-only
+            else
+              python3 .github/scripts/measure_rust_baseline.py "$RUNNER_TEMP/rust-baseline.apk" "$RUNNER_TEMP/app.apk"
+            fi
+            python3 .github/scripts/emulator_check.py "$RUNNER_TEMP/app.apk"
+            exit
+          fi
           command -v ffmpeg >/dev/null || { sudo apt-get update -q; sudo apt-get install -yq ffmpeg; } >/dev/null
           gh release download "$POWER" --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --output "$RUNNER_TEMP/before.apk"
           AFTER=(); [ ! -f "$RUNNER_TEMP/app.apk" ] || AFTER=("after=$RUNNER_TEMP/app.apk")

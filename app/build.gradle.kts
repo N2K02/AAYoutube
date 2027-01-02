@@ -1,5 +1,13 @@
 import java.net.URL
 import java.security.MessageDigest
+import java.util.zip.ZipFile
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.tasks.Internal
+import org.gradle.api.tasks.LocalState
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.TaskAction
+import org.gradle.process.ExecOperations
+import javax.inject.Inject
 
 plugins {
     id("com.android.application")
@@ -22,9 +30,28 @@ val v = mapOf(
     "coroutines" to "1.11.0",
 )
 
+val enableGeckoLab = providers.gradleProperty("enableGeckoLab").orNull == "true"
 android {
+    if (enableGeckoLab) {
+        sourceSets.getByName("debug").apply {
+            java.srcDir("src/geckoLab/java")
+            assets.srcDir("src/geckoLab/assets")
+            manifest.srcFile("src/geckoLab/AndroidManifest.xml")
+        }
+    }
     namespace = "com.aayoutube.app"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
+    ndkVersion = "28.2.13676358"
+    sourceSets.getByName("main").assets.srcDir(rootProject.file("licenses"))
+    // Authenticated CI builds the host library from the same Rust and JNI
+    // sources, then exercises it against Kotlin in the test JVM.
+    testOptions.unitTests.all {
+        System.getenv("AAY_TIMED_TEXT_HOST_LIBS")?.let { nativeDir ->
+            it.systemProperty("java.library.path", nativeDir)
+            it.systemProperty("aay.requireNativeTimedText", "true")
+            it.testLogging.showStandardStreams = true
+        }
+    }
 
     defaultConfig {
         applicationId = "com.aayoutube.app"
@@ -127,14 +154,19 @@ dependencies {
 }
 
 // Shared theme and updater are real pinned runtime dependencies.
+// Exact public experimental dashboard artifact independently verified before adoption.
+val themeVersion = "0.1.0-exp-bbf520932885"
+val themeChecksum = "dcb9757972cdc9c35683446157456371b9269a3ceb307e1c4f830e2b3878b812"
 dependencies {
-    implementation("dev.n2k02:theme:0.1.21")
-    implementation("dev.n2k02:updater:0.1.52")
+    implementation("dev.n2k02:theme:$themeVersion") { version { strictly(themeVersion) } }
+    implementation("dev.n2k02:updater:0.1.0-exp-f5b2db900457") { version { strictly("0.1.0-exp-f5b2db900457") } }
+    implementation("dev.n2k02:networkcore:0.1.0-exp-0da0bf8b156e")
 }
 
  
 // Shared updater compatibility contract: every Android build must use a pinned
-// dev.n2k02:updater version >= 0.1.19. This task is also available standalone.
+// dev.n2k02:updater stable >= 0.1.19 or the single verified immutable experimental pin.
+// This task is also available standalone.
 val verifySharedUpdaterVersion = tasks.register("verifySharedUpdaterVersion") {
     group = "verification"
     description = "Reject missing, dynamic, or outdated shared Android updater dependencies"
@@ -148,6 +180,10 @@ val verifySharedUpdaterVersion = tasks.register("verifySharedUpdaterVersion") {
         }
         updaterDependencies.forEach { dependency ->
             val version = dependency.version ?: error("dev.n2k02:updater must have a pinned version >= 0.1.19")
+            // Only the independently verified immutable experimental artifact is exempt;
+            // verifyUpdaterArtifact still checks its SHA and all resolved classpaths.
+            if (version == "0.1.0-exp-f5b2db900457") return@forEach
+            check(Regex("""\d+(?:\.\d+){2,}""").matches(version)) { "Updater must be a pinned numeric release or the exact verified experiment." }
             val segments = version.split('.').map { it.toIntOrNull() }
             check(segments.size >= 3 && segments.all { it != null }) {
                 "dev.n2k02:updater:$version is not a pinned numeric release version."
@@ -173,7 +209,7 @@ val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3Run
     description = "Verify resolved Material 3 ABI and published shared-library pins in debug and release"
     doLast {
         val expected = requireNotNull(v["material3"])
-        val shared = mapOf("theme" to "0.1.21", "updater" to "0.1.52")
+        val shared = mapOf("theme" to themeVersion, "updater" to "0.1.0-exp-f5b2db900457")
         listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath")
             .forEach { name ->
                 val resolved = configurations.getByName(name).incoming.resolutionResult.allComponents
@@ -197,4 +233,156 @@ val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3Run
 }
 tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
     dependsOn(verifyComposeMaterial3RuntimeAbi)
+}
+
+// Compile all Android ABIs into each variant's generated source directory.
+// AGP 9+ disallows Provider values in AndroidSourceSet: the Variant API wires
+// the typed task output directly to native packaging (and Studio's generated
+// read-only source view). Separate Cargo targets avoid cross-variant races.
+abstract class BuildRustTimedTextTask : DefaultTask() {
+    @get:Internal abstract val sourceRoot: DirectoryProperty
+    @get:Internal abstract val sdkRoot: DirectoryProperty
+    @get:LocalState abstract val cargoTarget: DirectoryProperty
+    @get:OutputDirectory abstract val jniOutput: DirectoryProperty
+    @get:Inject abstract val execOperations: ExecOperations
+
+    @TaskAction
+    fun compileNative() {
+        val python = if (System.getProperty("os.name").startsWith("Windows")) "python" else "python3"
+        execOperations.exec {
+            commandLine(python, sourceRoot.file("build.py").get().asFile.absolutePath,
+                "--android-sdk", sdkRoot.get().asFile.absolutePath,
+                "--output", jniOutput.get().asFile.absolutePath,
+                "--target-dir", cargoTarget.get().asFile.absolutePath)
+        }.assertNormalExitValue()
+    }
+}
+val rustTextRoot = rootProject.layout.projectDirectory.dir("native/timed-text")
+val sdkDir = androidComponents.sdkComponents.sdkDirectory
+androidComponents.onVariants { variant ->
+    val variantName = variant.name
+    val task = tasks.register<BuildRustTimedTextTask>("build${variantName.replaceFirstChar { it.uppercaseChar() }}RustTimedText") {
+        group = "build"
+        description = "Build pinned Rust timed text for ${variantName}'s four Android ABIs"
+        sourceRoot.set(rustTextRoot)
+        sdkRoot.set(sdkDir)
+        cargoTarget.set(layout.buildDirectory.dir("rustTimedTextTarget/${variantName}"))
+        jniOutput.set(layout.buildDirectory.dir("generated/rustTimedText/${variantName}/jniLibs"))
+        inputs.files(fileTree(rustTextRoot) {
+            include("src/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "bridge.c", "build.py")
+        })
+    }
+    requireNotNull(variant.sources.jniLibs).addGeneratedSourceDirectory(task, BuildRustTimedTextTask::jniOutput)
+}
+
+// Set these only from the exact independently verified shared ARNE package.
+val networkCoreVersion = "0.1.0-exp-0da0bf8b156e"
+val networkCoreChecksum = "274d5549e4918b3be87618b368bcd51a68c9b189e5e4a87ead7b5eaf1c52bcb7"
+val verifyNetworkCoreArtifact = tasks.register("verifyNetworkCoreArtifact") {
+    group = "verification"
+    doLast {
+        val dep = dependencies.create("dev.n2k02:networkcore:$networkCoreVersion@aar")
+        val original = configurations.detachedConfiguration(dep).apply { isTransitive = false }.singleFile
+        val digest = MessageDigest.getInstance("SHA-256")
+        original.inputStream().use { input ->
+            val buf = ByteArray(65536)
+            while (true) { val n = input.read(buf); if (n < 0) break; digest.update(buf, 0, n) }
+        }
+        val sha = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+        check(sha == networkCoreChecksum) { "ARNE AAR checksum mismatch" }
+        for (name in listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath")) {
+            val versions = configurations.getByName(name).incoming.resolutionResult.allComponents
+                .mapNotNull { it.moduleVersion }.filter { it.group == "dev.n2k02" && it.name == "networkcore" }
+                .map { it.version }.distinct()
+            check(versions == listOf(networkCoreVersion)) { "$name must resolve the verified ARNE version: $versions" }
+        }
+    }
+}
+tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach { dependsOn(verifyNetworkCoreArtifact) }
+
+// Verified exact immutable Maven artifact; no dynamic or general experimental version exception.
+val verifiedUpdaterVersion = "0.1.0-exp-f5b2db900457"
+val verifiedUpdaterChecksum = "c0e408f754269ff56a32f541b53ec6b8178c3f95a1398bb4c5550e55590b6fa4"
+val verifyUpdaterArtifact = tasks.register("verifyUpdaterArtifact") {
+    group = "verification"
+    doLast {
+        val dep = dependencies.create("dev.n2k02:updater:$verifiedUpdaterVersion@aar")
+        val original = configurations.detachedConfiguration(dep).apply { isTransitive = false }.singleFile
+        val digest = MessageDigest.getInstance("SHA-256")
+        original.inputStream().use { input ->
+            val buf = ByteArray(65536)
+            while (true) { val n = input.read(buf); if (n < 0) break; digest.update(buf, 0, n) }
+        }
+        val sha = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+        check(sha == verifiedUpdaterChecksum) { "Updater AAR checksum mismatch" }
+        ZipFile(original).use { aar ->
+            for (abi in listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")) {
+                val entry = aar.getEntry("jni/$abi/libn2k02_updater_metadata.so")
+                check(entry != null && entry.size > 0) { "Updater AAR missing $abi native metadata" }
+            }
+        }
+        for (name in listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath")) {
+            val result = configurations.getByName(name).incoming.resolutionResult
+            val components = result.allComponents.mapNotNull { it.moduleVersion }
+            val up = components.filter { it.group == "dev.n2k02" && it.name == "updater" }.map { it.version }.distinct()
+            val core = components.filter { it.group == "dev.n2k02" && it.name == "networkcore" }.map { it.version }.distinct()
+            check(up == listOf(verifiedUpdaterVersion)) { "$name must resolve exact verified updater: $up" }
+            check(core == listOf(networkCoreVersion)) { "$name must resolve exact verified NetworkCore: $core" }
+            // Updater declares implementation(networkcore), so its edge is exposed at runtime.
+            if (name.endsWith("RuntimeClasspath")) {
+                val edges = result.allDependencies.filterIsInstance<org.gradle.api.artifacts.result.ResolvedDependencyResult>()
+                    .filter { edge ->
+                        val from = edge.from.moduleVersion
+                        val requested = edge.requested as? org.gradle.api.artifacts.component.ModuleComponentSelector
+                        from?.let { it.group == "dev.n2k02" && it.name == "updater" } == true &&
+                            requested != null && requested.group == "dev.n2k02" && requested.module == "networkcore"
+                    }
+                check(edges.isNotEmpty() && edges.all { edge ->
+                    val requested = edge.requested as org.gradle.api.artifacts.component.ModuleComponentSelector
+                    requested.version == networkCoreVersion && edge.selected.moduleVersion?.version == networkCoreVersion
+                }) { "$name must resolve updater's exact declared NetworkCore edge" }
+                logger.lifecycle("$name verified updater's declared NetworkCore edge $networkCoreVersion")
+            }
+            logger.lifecycle("$name verified updater $verifiedUpdaterVersion and NetworkCore $networkCoreVersion")
+        }
+    }
+}
+tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
+    dependsOn(verifyUpdaterArtifact, verifyNetworkCoreArtifact)
+}
+
+verifySharedUpdaterVersion.configure { dependsOn(verifyUpdaterArtifact, verifyNetworkCoreArtifact) }
+
+// Verify the immutable dashboard AAR independently of platform transforms; the
+// existing resolved ABI guard checks this exact selected version on all four classpaths.
+val verifyDashboardThemeArtifact = tasks.register("verifyDashboardThemeArtifact") {
+    group = "verification"
+    doLast {
+        val dep = dependencies.create("dev.n2k02:theme:$themeVersion@aar")
+        val original = configurations.detachedConfiguration(dep).apply { isTransitive = false }.singleFile
+        val digest = MessageDigest.getInstance("SHA-256")
+        original.inputStream().use { input ->
+            val buf = ByteArray(65536)
+            while (true) { val n = input.read(buf); if (n < 0) break; digest.update(buf, 0, n) }
+        }
+        val sha = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+        check(sha == themeChecksum) { "Dashboard Theme AAR checksum mismatch" }
+        for (name in listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath")) {
+            val resolved = configurations.getByName(name).incoming.resolutionResult.allComponents
+                .mapNotNull { it.moduleVersion }.filter { it.group == "dev.n2k02" && it.name == "theme" }.map { it.version }.distinct()
+            check(resolved == listOf(themeVersion)) { "$name must resolve exact verified Theme version: $resolved" }
+        }
+    }
+}
+tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
+    dependsOn(verifyDashboardThemeArtifact)
+}
+
+if (enableGeckoLab) {
+    dependencies {
+        add("debugImplementation", "org.mozilla.geckoview:geckoview:${rootProject.file("gecko/gecko-version.txt").readText().trim()}")
+        add("debugImplementation", "androidx.media3:media3-exoplayer:1.11.1")
+        add("debugImplementation", "androidx.media3:media3-ui:1.11.1")
+        add("debugImplementation", "com.google.guava:guava:33.7.2-android")
+    }
 }

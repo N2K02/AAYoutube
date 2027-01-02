@@ -1,0 +1,24 @@
+(() => {
+  "use strict";
+  let previous = null;
+  function sample() {
+    const v = document.querySelector("video");
+    if (!v || v.paused || v.ended || v.seeking || v.readyState < 3 || v.muted || v.volume === 0) { previous = null; return; }
+    let count = -1;
+    const kind = typeof v.mozDecodedFrames === "number" ? "gecko-decoded" : "browser-total";
+    try {
+      const n = kind === "gecko-decoded" ? v.mozDecodedFrames : v.getVideoPlaybackQuality().totalVideoFrames;
+      if (Number.isSafeInteger(n) && n >= 0) count = n;
+    } catch (_) {}
+    const next = {v, src:v.currentSrc, route:location.href, clock:v.currentTime, count, kind, rate:v.playbackRate, hidden:document.hidden, at:performance.now()};
+    const p = previous; previous = next;
+    if (!p) return;
+    const same = p.v === v && p.src === next.src && p.route === next.route && p.rate === next.rate &&
+      p.hidden === next.hidden && p.kind === kind && count >= p.count && p.count >= 0;
+    browser.runtime.sendNativeMessage("decoderLab", {kind,same,hidden:next.hidden,elapsedMs:Math.round(next.at-p.at),
+      advanceMs:Math.round((next.clock-p.clock)*1000),frames:same?count-p.count:-1,rate:next.rate}).catch(() => {});
+  }
+  ["seeking","emptied","loadstart","pause","waiting","ratechange","visibilitychange"].forEach(e =>
+    window.addEventListener(e, () => { previous = null; }, true));
+  setInterval(sample, 10000);
+})();

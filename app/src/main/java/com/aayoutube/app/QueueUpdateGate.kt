@@ -10,12 +10,11 @@ internal class QueueUpdateGate {
 
     fun items(): List<QItem> = queue
 
+    internal fun normalizedKotlin(reported: List<QItem>): List<QItem> = reported.asSequence()
+        .filter { it.id.isNotBlank() }.distinctBy { it.id }.take(40).toList()
+
     fun update(reported: List<QItem>, retainDuringTransition: Boolean = false): Boolean {
-        val next = reported.asSequence()
-            .filter { it.id.isNotBlank() }
-            .distinctBy { it.id }
-            .take(40)
-            .toList()
+        val next = NativeMediaPolicy.uniqueQueue(reported) ?: normalizedKotlin(reported)
         if (next.isEmpty() && retainDuringTransition) return false
         if (next == queue) return false
         queue = next

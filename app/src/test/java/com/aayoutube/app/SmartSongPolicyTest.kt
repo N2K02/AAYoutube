@@ -239,4 +239,21 @@ class SmartSongPolicyTest {
         val hot = SmartSongPolicy.signalWeight(signals(screenOn = false, thermalElevated = true))
         assertTrue(hot > normal)
     }
+    @Test fun learnedPhoneReturnDoesNotDelayScreenOffOrCarMusic() {
+        val screenOff=signals(screenOn=false,isMusicContent=true)
+        val car=signals(isMusicContent=true).copy(carMusic=true)
+        for (base in listOf(screenOff,car)) {
+            assertEquals(SmartSongPolicy.evaluate(base).delayMs,
+                SmartSongPolicy.evaluate(base.copy(averageReturnMs=14_000)).delayMs)
+        }
+    }
+
+    @Test fun unknownDurationAndGenericMetadataAreNotMusicConfidence() {
+        assertFalse(SmartSongPolicy.isMusicContent("Official video of a meeting","Official",0))
+        assertFalse(SmartSongPolicy.isMusicContent("Sound test","Sound Central",180_000))
+        assertFalse(SmartSongPolicy.isMusicContent("Unknown","Music Channel",0))
+        assertFalse(SmartSongPolicy.isMusicContent("Audio equipment review","Entertainment",240_000))
+        assertTrue(SmartSongPolicy.isMusicContent("Track (Official Music Video)","Artist",0))
+    }
+
 }

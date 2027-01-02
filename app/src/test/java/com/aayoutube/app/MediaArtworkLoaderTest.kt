@@ -23,4 +23,12 @@ class MediaArtworkLoaderTest {
             "https://i.ytimg.com:8443/a", "file:///etc/passwd"
         )) assertEquals("Rejected: $url", "", MediaArtworkLoader.allowedUrl(url))
     }
+    @Test fun arneArtworkRequestRevalidatesCallerInputAndHidesUrlInDiagnostics() {
+        assertNull(MediaArtworkLoader.arneRequest("https://ytimg.com.evil.test/image.jpg"))
+        assertNull(MediaArtworkLoader.arneRequest("https://i.ytimg.com/image.jpg#fragment"))
+        assertNull(MediaArtworkLoader.arneRequest("https://i.ytimg.com/" + "x".repeat(8192)))
+        val request = MediaArtworkLoader.arneRequest("https://i.ytimg.com/vi/example/image.jpg?fixture=private")
+        assertNotNull(request)
+        assertFalse(request.toString().contains("fixture=private"))
+    }
 }

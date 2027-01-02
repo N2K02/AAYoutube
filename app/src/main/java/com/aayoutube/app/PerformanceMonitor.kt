@@ -44,6 +44,9 @@ internal object PerformanceMonitor {
     private var batteryReadAt = 0L
     private var batteryTemp = PerfSignals.UNKNOWN_TEMP
     private var charging = false
+    var optionalWorkPressure = false
+        private set
+    private var pushedOptional = false
     private var pushedLevel = PerfLevel.NORMAL
     private var pushedDiagMs = 30_000L
 
@@ -57,10 +60,37 @@ internal object PerformanceMonitor {
         session.rendererChanged()
     }
 
+    private var decoderCheckStarted = false
+
+    // At most once per process, only after sustained drops. Inventory is
+    // independent of the current stream and never drives player selection.
+    private fun observeDecoders() {
+        if (decoderCheckStarted || Build.VERSION.SDK_INT < 29) return
+        decoderCheckStarted = true
+        try {
+            java.util.concurrent.ForkJoinPool.commonPool().execute {
+                try {
+                    if (!NativeTimedText.available()) return@execute
+                    val list = android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS)
+                    var hardware = 0
+                    for (codec in list.codecInfos) {
+                        if (codec.isEncoder || !codec.isHardwareAccelerated) continue
+                        for (mime in codec.supportedTypes) {
+                            hardware = hardware or NativeTimedTextBridge.decoderBit(mime)
+                        }
+                    }
+                    AppLog.add("PERF-STATE", "Advertised HW decoders mask=$hardware (AVC=1 HEVC=2 VP9=4 AV1=8)")
+                } catch (_: RuntimeException) { }
+                catch (_: LinkageError) { }
+            }
+        } catch (_: RuntimeException) { }
+    }
+
     /** Page diagnostics window: sustained dropped frames of the primary player. */
     fun onDroppedFrames(droppedPct: Int) {
         if (!session.active) return
         session.onDroppedFrames(droppedPct)
+        if (session.droppedLevel.atLeast(PerfLevel.HIGH)) observeDecoders()
         evaluate(force = true)
     }
 
@@ -103,14 +133,24 @@ internal object PerformanceMonitor {
             PhoneMirror.onPerformanceLevel(t.to)
         }
         // The page follows level changes and screen on/off (diagnostics window) changes alike.
+        // Earlier main-process/RAM signals reduce optional page work and unused preview
+        // lifetime only. They must not set the video quality ceiling or visible mirror tier.
+        val optional = WebHost.underOptionalProcessPressure() || PhoneMirror.optionalMemoryPressure() ||
+            thermal >= AdaptivePerformancePolicy.THERMAL_LIGHT
+        if (optional != optionalWorkPressure) {
+            optionalWorkPressure = optional
+            if (optional) PhoneMirror.onOptionalWorkPressure()
+            AppLog.add("PERF-STATE", "optionalWorkPressure=$optional rendererCpuPct=adb-only")
+        }
         val diagMs = diagnosticsIntervalMs()
-        if (pushedLevel != governor.level || pushedDiagMs != diagMs) {
+        if (pushedLevel != governor.level || pushedDiagMs != diagMs || pushedOptional != optionalWorkPressure) {
+            pushedOptional = optionalWorkPressure
             pushedLevel = governor.level
             pushedDiagMs = diagMs
             WebHost.applyPerformanceLevel(governor.level)
         }
         main.removeCallbacks(recoveryTick)
-        if (result.needsRecoveryTick) main.postDelayed(recoveryTick, RECOVERY_TICK_MS)
+        if (result.needsRecoveryTick || optionalWorkPressure) main.postDelayed(recoveryTick, RECOVERY_TICK_MS)
         return result.level
     }
 
@@ -129,6 +169,8 @@ internal object PerformanceMonitor {
         session.stop()
         evaluatedAt = 0L
         pushedLevel = PerfLevel.NORMAL
+        optionalWorkPressure = false
+        pushedOptional = false
         pushedDiagMs = 30_000L
         _level.value = PerfLevel.NORMAL
     }

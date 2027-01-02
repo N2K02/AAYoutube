@@ -25,6 +25,7 @@ import androidx.media.MediaBrowserServiceCompat
  */
 class PlaybackService : MediaBrowserServiceCompat() {
     private lateinit var session: MediaSessionCompat
+    private val mediaHostDiagnostics = MediaHostDiagnostics()
     private var outgoing: Messenger? = null
     private var bound = false
     private val pending = ArrayDeque<Pair<Int, Bundle>>()
@@ -153,7 +154,8 @@ class PlaybackService : MediaBrowserServiceCompat() {
         else (minOf(now, wakeRefreshedAt + WakeLockPolicy.TIMEOUT_MS) - wakeAcquiredAt).coerceAtLeast(0L)
 
     private fun releaseWakeLock(reason: String) {
-        playbackWakeLock?.let { lock -> if (lock.isHeld) lock.release() }
+        runCatching { playbackWakeLock?.let { lock -> if (lock.isHeld) lock.release() } }
+            .onFailure { AppLog.add("POWER", "Audio wake lock release failed: ${it.javaClass.simpleName}") }
         if (wakeAcquiredAt > 0L) {
             val held = currentHoldMs(android.os.SystemClock.elapsedRealtime())
             wakeHeldTotalMs += held
@@ -198,7 +200,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
         // Wanted (playing or recovering) but the media clock has not moved: bounded by WakeLockPolicy.
         if (!WakeLockPolicy.hold(true, mediaClock.stalledSince(now), now)) {
             cancelStallRelease()
-            if (playbackWakeLock?.isHeld == true) {
+            if (playbackWakeLock?.isHeld == true || wakeAcquiredAt > 0L) {
                 wakeStallReleases++
                 releaseWakeLock("stalled-recovery")
             }
@@ -912,6 +914,19 @@ class PlaybackService : MediaBrowserServiceCompat() {
         rootHints: Bundle?
     ): BrowserRoot {
         AppLog.add("MEDIA", "Browse root requested from " + clientPackageName)
+        // Observation only: a failed diagnostic never changes the media root or session.
+        if (clientPackageName == MediaHostDiagnostics.ANDROID_AUTO_PACKAGE) {
+            mediaHostDiagnostics.recordOnce(
+                androidApi = android.os.Build.VERSION.SDK_INT,
+                appVersion = BuildConfig.VERSION_NAME,
+                hostVersion = {
+                    @Suppress("DEPRECATION")
+                    packageManager.getPackageInfo(MediaHostDiagnostics.ANDROID_AUTO_PACKAGE, 0).versionName
+                },
+                webViewVersion = { android.webkit.WebView.getCurrentWebViewPackage()?.versionName },
+                log = { AppLog.add("CAR", it) },
+            )
+        }
         return BrowserRoot(ROOT, null)
     }
 

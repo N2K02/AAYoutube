@@ -62,7 +62,9 @@ internal object WebViewHealthPolicy {
         val maker = fromMaker(i.packageName)
         val days = daysSince(i.lastUpdateMs, i.nowMs)
         val stable = i.packageName == STABLE_PACKAGE
-        val status = when {
+        val status = NativeMediaPolicy.call(24, NativeMediaPolicy.flags(!i.packageName.isNullOrBlank(), maker,
+            i.documentStartScript), major?.toLong() ?: 0L, days ?: -1L)?.toInt()?.let { Status.entries.getOrNull(it) }
+            ?: when {
             i.packageName.isNullOrBlank() || major == null -> Status.UNKNOWN
             major < (if (maker) MAKER_MIN_MAJOR else MIN_MAJOR) -> Status.TOO_OLD
             !i.documentStartScript -> Status.MISSING_FEATURE
