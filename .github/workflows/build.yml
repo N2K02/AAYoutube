@@ -251,3 +251,114 @@ jobs:
               --title "$EXPERIMENTAL_TITLE" --notes-file release-notes.md --prerelease --latest=false
           fi
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,assets --jq '.url'
+
+  # The existing WebView release job remains the version authority. Both APKs
+  # use the same Android package, signing key and versionCode for this commit.
+  gecko-main:
+    name: Build and publish Gecko from main
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      GECKO_ONLY: 'true'
+      BUILD_VARIANT: Release
+      APK_INPUT: gecko/build/outputs/apk/release/gecko-release-unsigned.apk
+      VERSION: ${{ needs.build.outputs.version }}
+      VERSION_CODE: ${{ needs.build.outputs.version_code }}
+      VERSION_SUFFIX: ''
+      APK_NAME: AAYoutube-gecko-${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0   # full history + tags, for the version number and release notes
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: ./.github/actions/setup-timed-text
+        with:
+          host-parity: 'true'
+
+      - name: Verify injected JavaScript and mini-player behavior
+        run: |
+          if [ "${GECKO_ONLY:-}" = true ]; then
+            python3 .github/scripts/gecko_version.py --self-test
+            python3 .github/scripts/gecko_version.py --check
+            node --check gecko/src/main/assets/decoder-lab/probe.js
+            node --check gecko/src/main/assets/decoder-lab/features.js
+            node --test .github/scripts/gecko-probe.test.cjs .github/scripts/gecko-features.test.cjs
+            if grep -RE 'android\.webkit\.(WebView|CookieManager)|androidx\.webkit' gecko/src/main/java; then exit 1; fi
+            echo "Gecko pinned version: $(cat gecko/gecko-version.txt)"
+          else
+            node --check app/src/main/assets/aay.js
+            node --test .github/scripts/miniplayer.test.cjs
+          fi
+
+      - name: Build APK
+        env:
+          SIGNING_PASSPHRASE: ${{ secrets.SIGNING_PASSPHRASE }}
+          N2K02_PACKAGES_TOKEN: ${{ secrets.N2K02_PACKAGES_TOKEN }}
+        run: |
+          echo "Android SDK: ${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          yes | "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          chmod +x gradlew
+          set -o pipefail
+          if [ "${GECKO_ONLY:-}" = true ]; then
+            tasks=(:gecko:testDebugUnitTest :gecko:assembleRelease -PgeckoOnly=true -PgeckoCompressNative=true)
+            suffix="$VERSION_SUFFIX-gecko"
+          else
+            tasks=(:app:testDebugUnitTest ":app:assemble$BUILD_VARIANT")
+            suffix="$VERSION_SUFFIX"
+          fi
+          ./gradlew --no-daemon --refresh-dependencies "${tasks[@]}" -PuseN2K02Libraries=true -PappVersion="$VERSION" -PappVersionCode="$VERSION_CODE" -PappVersionSuffix="$suffix" 2>&1 | tee build.log || {
+            # One annotation with the full error text (GitHub caps annotations per step at 10).
+            msg=$(grep -E '^e: |error:|What went wrong|Dependency .* requires|compileSdk|Android Gradle plugin' -A3 build.log | head -80 | sed -e 's/%/%25/g' | awk 'BEGIN{ORS="%0A"} {print}')
+            echo "::error title=Build failed::$msg"
+            exit 1
+          }
+          # Sign with the app's private key. It is stored encrypted in signing/keys.tar.enc and
+          # unlocked with the SIGNING_PASSPHRASE repository secret, only for this step.
+          if [ -z "$SIGNING_PASSPHRASE" ]; then
+            echo "::error title=Missing signing secret::Add the SIGNING_PASSPHRASE secret: repo Settings > Secrets and variables > Actions > New repository secret"
+            exit 1
+          fi
+          K="$RUNNER_TEMP/keys"; mkdir -p "$K"; chmod 700 "$K"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in signing/keys.tar.enc -pass env:SIGNING_PASSPHRASE | tar -xf - -C "$K"
+          BT=$(ls -d "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/* | sort -V | tail -1)
+          export RP=$(cat "$K/release.pass")
+          "$BT/apksigner" sign \
+            --ks "$K/release.p12" --ks-pass env:RP --ks-key-alias release --key-pass env:RP \
+            --out "${APK_NAME:-$APP-$VERSION}.apk" $APK_INPUT
+          rm -rf "$K"
+          "$BT/apksigner" verify --print-certs "${APK_NAME:-$APP-$VERSION}.apk" | grep -E "Signer.*(DN|SHA-256 digest)"
+          if [ "${GECKO_ONLY:-}" = true ]; then
+            python3 .github/scripts/verify_gecko_apk.py "${APK_NAME:-$APP-$VERSION}.apk" --native-packaging compressed
+          else
+            python3 .github/scripts/verify_timed_text_apk.py "${APK_NAME:-$APP-$VERSION}.apk"
+          fi
+          "$BT/zipalign" -c -P 16 4 "${APK_NAME:-$APP-$VERSION}.apk"
+
+      - name: Upload Gecko APK (workflow artifact)
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.APK_NAME }}
+          path: ${{ env.APK_NAME }}.apk
+
+      - name: Prepare Gecko main release notes
+        run: |
+          set -euo pipefail
+          printf '## AAYouTube Gecko %s\nVersion code: %s\n\nEmbedded GeckoView %s · ARM64 only.\nIndependent Gecko edition; same application ID and signing key as WebView.\nDownload the APK below to switch manually.\n\nBuilt from `%s`\n' "$VERSION" "$VERSION_CODE" "$(cat gecko/gecko-version.txt)" "$BUILD_COMMIT" > gecko-release-notes.md
+
+      - name: Publish signed Gecko main APK
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: gecko-v${{ env.VERSION }}
+          target_commitish: ${{ env.BUILD_COMMIT }}
+          name: AAYouTube Gecko ${{ env.VERSION }}
+          body_path: gecko-release-notes.md
+          files: ${{ env.APK_NAME }}.apk
+          prerelease: false
+          make_latest: false
+          fail_on_unmatched_files: true

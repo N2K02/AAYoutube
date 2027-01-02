@@ -98,6 +98,27 @@ class PublicReleaseContract(unittest.TestCase):
         self.assertLess(build.index('verify_gecko_apk.py'), build.index('      - name: Publish signed Gecko experimental APK'))
         self.assertLess(build.index('zipalign" -c -P 16'), build.index('      - name: Publish signed Gecko experimental APK'))
 
+    def test_main_retains_two_independent_apks(self):
+        build = (ROOT / '.github/workflows/build.yml').read_text()
+        webview, gecko = build.split('\n  gecko-main:\n', 1)
+        self.assertIn('tag_name: v${{ env.VERSION }}', webview)
+        self.assertIn('make_latest: true', webview)
+        self.assertIn('needs: build', gecko)
+        self.assertIn("github.ref == 'refs/heads/main'", gecko)
+        self.assertIn('VERSION_CODE: ${{ needs.build.outputs.version_code }}', gecko)
+        self.assertIn('VERSION: ${{ needs.build.outputs.version }}', gecko)
+        self.assertIn('APK_NAME: AAYoutube-gecko-', gecko)
+        self.assertIn('tag_name: gecko-v', gecko)
+        self.assertIn('make_latest: false', gecko)
+        self.assertIn('prerelease: false', gecko)
+        self.assertLess(gecko.index('verify_gecko_apk.py'), gecko.index('Publish signed Gecko main APK'))
+        for module in ('app', 'gecko'):
+            gradle = (ROOT / module / 'build.gradle.kts').read_text()
+            self.assertRegex(gradle, r'applicationId\s*=\s*"com\.aayoutube\.app"')
+        validation = (ROOT / '.github/workflows/validate-pr.yml').read_text()
+        self.assertIn(':app:testDebugUnitTest', validation)
+        self.assertIn(':gecko:testDebugUnitTest', validation)
+
     def test_both_channels_keep_real_version_metadata(self):
         workflows = [p.read_text() for p in (ROOT / '.github/workflows').glob('*.yml')]
         publishers = [t for t in workflows if '--notes-file release-notes.md' in t or 'body_path: release-notes.md' in t]

@@ -36,7 +36,7 @@ jobs:
             node --check gecko/src/main/assets/decoder-lab/features.js
             node --test .github/scripts/gecko-probe.test.cjs .github/scripts/gecko-features.test.cjs
             chmod +x ./gradlew
-            ./gradlew --no-daemon :gecko:testDebugUnitTest :gecko:assembleRelease -PgeckoOnly=true
+            ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug :gecko:testDebugUnitTest :gecko:assembleRelease -PgeckoOnly=true -PuseN2K02Libraries=true
           elif [ -f ./gradlew ]; then
             chmod +x ./gradlew
             ./gradlew --no-daemon --refresh-dependencies testDebugUnitTest assembleDebug -PuseN2K02Libraries=true
