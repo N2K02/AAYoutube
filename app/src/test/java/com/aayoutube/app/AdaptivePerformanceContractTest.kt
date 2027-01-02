@@ -196,7 +196,7 @@ class AdaptivePerformanceContractTest {
         // Playback events remain registered.
         assertTrue(js.contains("v.addEventListener('timeupdate'"))
         // Adaptive diagnostics window with decoded/presented frames and stall estimates.
-        assertTrue(js.contains("decoded: df, presentedEst: Math.max(0, df - dd), displayed: displayed,"))
+        assertTrue(js.contains("decoded: countersValid ? df : -1, presentedEst: countersValid ? Math.max(0, df - dd) : -1, displayed: displayed,"))
         assertTrue(js.contains("v.requestVideoFrameCallback(function (t, md) {"))
         assertTrue(js.contains("clockStallMs: clockStallMs,"))
         assertTrue(js.contains("var perfTimer = setInterval(perfSample, perfState.diagMs);"))

@@ -197,7 +197,9 @@ jobs:
           "$BT/zipalign" -c -P 16 4 "${APK_NAME:-$APP-$VERSION}.apk"
           # Verify actual signed package/version and engine, not just the filename.
           "$BT/aapt2" dump badging "${APK_NAME:-$APP-$VERSION}.apk" > apk-badging.txt
-          python3 .github/scripts/verify_apk_edition.py "${APK_NAME:-$APP-$VERSION}.apk" apk-badging.txt "$VERSION_CODE" "$VERSION$suffix" "${GECKO_ONLY:-false}"
+          expected_name="$VERSION$suffix"
+          if [ "$BUILD_VARIANT" = Debug ]; then expected_name="$expected_name-debug"; fi
+          python3 .github/scripts/verify_apk_edition.py "${APK_NAME:-$APP-$VERSION}.apk" apk-badging.txt "$VERSION_CODE" "$expected_name" "${GECKO_ONLY:-false}"
 
       - name: Upload APK (workflow artifact)
         uses: actions/upload-artifact@v7
@@ -346,7 +348,9 @@ jobs:
           "$BT/zipalign" -c -P 16 4 "${APK_NAME:-$APP-$VERSION}.apk"
           # Verify actual signed package/version and engine, not just the filename.
           "$BT/aapt2" dump badging "${APK_NAME:-$APP-$VERSION}.apk" > apk-badging.txt
-          python3 .github/scripts/verify_apk_edition.py "${APK_NAME:-$APP-$VERSION}.apk" apk-badging.txt "$VERSION_CODE" "$VERSION$suffix" "${GECKO_ONLY:-false}"
+          expected_name="$VERSION$suffix"
+          if [ "$BUILD_VARIANT" = Debug ]; then expected_name="$expected_name-debug"; fi
+          python3 .github/scripts/verify_apk_edition.py "${APK_NAME:-$APP-$VERSION}.apk" apk-badging.txt "$VERSION_CODE" "$expected_name" "${GECKO_ONLY:-false}"
 
       - name: Upload Gecko APK (workflow artifact)
         uses: actions/upload-artifact@v7
