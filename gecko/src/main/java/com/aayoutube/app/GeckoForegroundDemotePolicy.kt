@@ -11,7 +11,9 @@ import android.os.SystemClock
  *
  * Same-to-same port of the WebView module's [ForegroundDemotePolicy].
  */
-internal class GeckoForegroundDemotePolicy {
+internal class GeckoForegroundDemotePolicy(
+    private val elapsedRealtime: () -> Long = SystemClock::elapsedRealtime,
+) {
     enum class Phase { PLAYING, GRACE, DEMOTED }
 
     private var phase = Phase.DEMOTED
@@ -27,7 +29,7 @@ internal class GeckoForegroundDemotePolicy {
     fun onPause(userInitiated: Boolean) {
         if (phase == Phase.PLAYING) {
             phase = Phase.GRACE
-            pausedAt = SystemClock.elapsedRealtime()
+            pausedAt = elapsedRealtime()
         }
     }
 
@@ -44,7 +46,7 @@ internal class GeckoForegroundDemotePolicy {
         return when (phase) {
             Phase.PLAYING -> true
             Phase.GRACE -> {
-                val elapsed = SystemClock.elapsedRealtime() - pausedAt
+                val elapsed = elapsedRealtime() - pausedAt
                 if (elapsed < GRACE_MS) true
                 else { phase = Phase.DEMOTED; false }
             }
@@ -55,7 +57,7 @@ internal class GeckoForegroundDemotePolicy {
     /** Remaining grace time in ms, or 0 if already demoted. */
     fun remainingGraceMs(): Long {
         if (phase != Phase.GRACE || pausedAt < 0) return 0L
-        return (GRACE_MS - (SystemClock.elapsedRealtime() - pausedAt)).coerceAtLeast(0L)
+        return (GRACE_MS - (elapsedRealtime() - pausedAt)).coerceAtLeast(0L)
     }
 
     companion object {

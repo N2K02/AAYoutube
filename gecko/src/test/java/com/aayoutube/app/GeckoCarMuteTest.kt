@@ -1,15 +1,9 @@
 package com.aayoutube.app
 
-import android.os.SystemClock
 import org.junit.Before
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.shadows.ShadowSystemClock
-import java.time.Duration
 import kotlin.test.assertEquals
 
-@RunWith(RobolectricTestRunner::class)
 class GeckoCarMuteTest {
 
     private lateinit var mute: GeckoCarMute
@@ -21,14 +15,14 @@ class GeckoCarMuteTest {
 
     @Test
     fun `first pause press returns PAUSE`() {
-        val now = SystemClock.elapsedRealtime()
+        val now = 10_000L
         val result = mute.pressed(paused = false, now = now)
         assertEquals(GeckoCarMute.Press.PAUSE, result)
     }
 
     @Test
     fun `mute then unmute press returns PLAY`() {
-        val now = SystemClock.elapsedRealtime()
+        val now = 10_000L
         mute.pressed(paused = false, now = now)
         // Second press must be after SAME_PRESS_MS (300ms) to avoid dedup,
         // but within LATE_STATE_MS (2000ms) to still be recognized as unmute
@@ -38,7 +32,7 @@ class GeckoCarMuteTest {
 
     @Test
     fun `played resets mute state`() {
-        val now = SystemClock.elapsedRealtime()
+        val now = 10_000L
         mute.pressed(paused = false, now = now)
         mute.played()
         // After played(), a press should be a fresh PAUSE
@@ -48,7 +42,7 @@ class GeckoCarMuteTest {
 
     @Test
     fun `over resets all state`() {
-        val now = SystemClock.elapsedRealtime()
+        val now = 10_000L
         mute.pressed(paused = false, now = now)
         mute.over()
         val result = mute.pressed(paused = false, now = now + 5000)
@@ -56,10 +50,8 @@ class GeckoCarMuteTest {
     }
 
     @Test
-    fun `press when already paused and not quick double returns PAUSE`() {
-        val now = SystemClock.elapsedRealtime()
-        mute.pressed(paused = false, now = now)
-        // Wait longer than SAME_PRESS_MS (300ms)
+    fun `already paused without car initiated pause stays paused`() {
+        val now = 10_000L
         val result = mute.pressed(paused = true, now = now + 500)
         assertEquals(GeckoCarMute.Press.PAUSE, result)
     }
@@ -67,7 +59,20 @@ class GeckoCarMuteTest {
     @Test
     fun `playKey learns car sends play on unmute`() {
         mute.playKey()
-        // After playKey, the mute should know car sends Play on unmute
-        // This affects internal state tracking
+        mute.pressed(paused = false, now = 10_000L)
+        assertEquals(GeckoCarMute.Press.PAUSE, mute.pressed(paused = true, now = 10_400L))
+    }
+    @Test
+    fun `duplicate press is ignored until threshold`() {
+        mute.pressed(paused = false, now = 10_000L)
+        assertEquals(GeckoCarMute.Press.SAME, mute.pressed(paused = true, now = 10_299L))
+        assertEquals(GeckoCarMute.Press.PLAY, mute.pressed(paused = true, now = 10_300L))
+    }
+
+    @Test
+    fun `waiting ends at timeout`() {
+        mute.pressed(paused = false, now = 10_000L)
+        assertEquals(true, mute.waits(10_000L + GeckoCarMute.WAIT_MS - 1))
+        assertEquals(false, mute.waits(10_000L + GeckoCarMute.WAIT_MS))
     }
 }
