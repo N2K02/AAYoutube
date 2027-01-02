@@ -113,4 +113,14 @@ class GeckoPolicyTest {
         assertEquals("unknown",GeckoPolicy.evidence(30000,30000,-1,1.0,true))
         assertEquals("unknown",GeckoPolicy.evidence(30000,30000,0,1.0,false))
     }
+    @Test fun audioOnlySuspendPolicy(){
+        // Suspend video when car is shown but phone is not visible
+        assertTrue(GeckoPolicy.audioOnlySuspend(carShown=true,phoneVisible=false,playing=true))
+        // Don't suspend when phone is also visible (user might be watching)
+        assertFalse(GeckoPolicy.audioOnlySuspend(carShown=true,phoneVisible=true,playing=true))
+        // Don't suspend when not playing
+        assertFalse(GeckoPolicy.audioOnlySuspend(carShown=true,phoneVisible=false,playing=false))
+        // Don't suspend when car is not shown
+        assertFalse(GeckoPolicy.audioOnlySuspend(carShown=false,phoneVisible=false,playing=true))
+    }
 }

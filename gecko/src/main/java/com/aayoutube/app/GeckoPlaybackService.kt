@@ -28,6 +28,21 @@ class GeckoPlaybackService : MediaBrowserService() {
             private set
         private const val CHANNEL="aay_gecko_media"
         private const val ID=703
+        private const val ACTION_CAR_ATTACHED="com.aayoutube.app.CAR_ATTACHED"
+        private const val ACTION_CAR_DETACHED="com.aayoutube.app.CAR_DETACHED"
+
+        /** Called by the car screen when it is created / destroyed. */
+        fun carAttached(context: android.content.Context, attached: Boolean) {
+            runCatching {
+                val intent = Intent(context, GeckoPlaybackService::class.java)
+                    .setAction(if (attached) ACTION_CAR_ATTACHED else ACTION_CAR_DETACHED)
+                if (android.os.Build.VERSION.SDK_INT >= 26) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            }.onFailure { android.util.Log.w("GeckoMedia", "Car foreground request failed: ${it.javaClass.simpleName}") }
+        }
     }
     private lateinit var controls: MediaSession
     private val handler=Handler(Looper.getMainLooper())
@@ -37,7 +52,8 @@ class GeckoPlaybackService : MediaBrowserService() {
     private var receiverRegistered=false
     private var pauseDeadline=-1L
     private var hadPlayback=false
-    private val idle=Runnable { if(!GeckoHost.playing) finishPlayback() }
+    private var carAttached=false
+    private val idle=Runnable { if(!GeckoHost.playing && !carAttached) finishPlayback() }
     private val noisy=object:BroadcastReceiver(){
         override fun onReceive(context:Context?,intent:Intent?){
             if(intent?.action==AudioManager.ACTION_AUDIO_BECOMING_NOISY && GeckoHost.playing) GeckoHost.pause()
@@ -55,20 +71,60 @@ class GeckoPlaybackService : MediaBrowserService() {
             setCallback(object : MediaSession.Callback() {
                 override fun onPlay() { if(GeckoHost.hasMedia){stopping=false;GeckoHost.play()} }
                 override fun onPlayFromMediaId(mediaId:String?,extras:Bundle?){
-                    if(mediaId=="current" && GeckoHost.hasMedia){stopping=false;GeckoHost.play()}
-                    else if(mediaId!=null && GeckoHost.session!=null && (GeckoLibrary.recents+GeckoLibrary.favourites).any{it.id==mediaId}) GeckoHost.openSaved(mediaId)
+                    when {
+                        mediaId=="current" && GeckoHost.hasMedia -> {stopping=false;GeckoHost.play()}
+                        mediaId?.startsWith("q:")==true -> onPlayFromSearch(mediaId.removePrefix("q:"),extras)
+                        mediaId!=null && GeckoHost.session!=null && (GeckoLibrary.recents+GeckoLibrary.favourites).any{it.id==mediaId} -> GeckoHost.openSaved(mediaId)
+                    }
                 }
                 override fun onPause()=GeckoHost.pause()
                 override fun onStop()=GeckoHost.stopPlayback()
                 override fun onSkipToNext()=GeckoHost.next()
                 override fun onSkipToPrevious()=GeckoHost.previous()
                 override fun onSeekTo(pos: Long)=GeckoHost.seek(pos)
+                override fun onPlayFromSearch(query: String?, extras: Bundle?) {
+                    if (query.isNullOrBlank()) onPlay()
+                    else GeckoHost.search(query)
+                }
+                override fun onFastForward() {
+                    if (GeckoHost.positionMs>=0 && GeckoHost.supports(GeckoMediaSession.Feature.SEEK_TO)) {
+                        val target=(GeckoHost.positionMs+30_000L).coerceAtMost(if(GeckoHost.durationMs>0) GeckoHost.durationMs else Long.MAX_VALUE)
+                        GeckoHost.seek(target)
+                    }
+                }
+                override fun onRewind() {
+                    if (GeckoHost.positionMs>=0 && GeckoHost.supports(GeckoMediaSession.Feature.SEEK_TO)) {
+                        GeckoHost.seek((GeckoHost.positionMs-10_000L).coerceAtLeast(0L))
+                    }
+                }
+                override fun onCustomAction(action: String, extras: Bundle?) {
+                    when (action) {
+                        "favourite" -> { if(GeckoHost.videoId.isNotEmpty()) GeckoLibrary.toggle(GeckoHost.videoId,GeckoHost.title,GeckoHost.artist) }
+                        "exit" -> finishPlayback()
+                    }
+                }
             }); isActive=true
         }
         sessionToken=controls.sessionToken
     }
     override fun onStartCommand(intent: Intent?,flags: Int,startId: Int): Int {
-        // Start intents never dispatch media commands; only the private receiver and media session do.
+        when (intent?.action) {
+            ACTION_CAR_ATTACHED -> {
+                carAttached=true
+                handler.removeCallbacks(idle)
+                stopping=false
+                if (GeckoHost.playing || GeckoHost.hasMedia) refresh(requireForeground=true)
+                return START_NOT_STICKY
+            }
+            ACTION_CAR_DETACHED -> {
+                carAttached=false
+                if (!GeckoHost.playing) {
+                    val remaining=(pauseDeadline-SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+                    if (remaining==0L) finishPlayback() else handler.postDelayed(idle,remaining)
+                }
+                return START_NOT_STICKY
+            }
+        }
         if (intent?.action != null || GeckoHost.session == null) { if (!GeckoHost.playing) stopSelf(startId); return START_NOT_STICKY }
         stopping=false
         refresh(requireForeground=intent?.action==null); return START_NOT_STICKY
@@ -80,7 +136,7 @@ class GeckoPlaybackService : MediaBrowserService() {
         val metadata=MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE,GeckoHost.title).putString(MediaMetadata.METADATA_KEY_ARTIST,GeckoHost.artist)
         if(GeckoHost.durationMs>=0) metadata.putLong(MediaMetadata.METADATA_KEY_DURATION,GeckoHost.durationMs)
         controls.setMetadata(metadata.build())
-        var actions=PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP
+        var actions=PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP or PlaybackState.ACTION_PLAY_FROM_SEARCH or PlaybackState.ACTION_PLAY_FROM_MEDIA_ID or PlaybackState.ACTION_FAST_FORWARD or PlaybackState.ACTION_REWIND
         if(GeckoHost.supports(GeckoMediaSession.Feature.NEXT_TRACK) || GeckoPreferences.skipSeeks && GeckoHost.supports(GeckoMediaSession.Feature.SEEK_TO)) actions=actions or PlaybackState.ACTION_SKIP_TO_NEXT
         if(GeckoHost.supports(GeckoMediaSession.Feature.PREVIOUS_TRACK) || GeckoPreferences.skipSeeks && GeckoHost.supports(GeckoMediaSession.Feature.SEEK_TO)) actions=actions or PlaybackState.ACTION_SKIP_TO_PREVIOUS
         if(GeckoHost.supports(GeckoMediaSession.Feature.SEEK_TO)) actions=actions or PlaybackState.ACTION_SEEK_TO
@@ -114,10 +170,12 @@ class GeckoPlaybackService : MediaBrowserService() {
         try {
             if(playing || requireForeground){startForeground(ID,notification);foreground=true}
             if(!playing){
-                if(foreground){stopForeground(STOP_FOREGROUND_DETACH);foreground=false}
+                if(foreground && !carAttached){stopForeground(STOP_FOREGROUND_DETACH);foreground=false}
                 getSystemService(NotificationManager::class.java).notify(ID,notification)
-                val remaining=(pauseDeadline-SystemClock.elapsedRealtime()).coerceAtLeast(0L)
-                if(remaining==0L) finishPlayback() else handler.postDelayed(idle,remaining)
+                if(!carAttached){
+                    val remaining=(pauseDeadline-SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+                    if(remaining==0L) finishPlayback() else handler.postDelayed(idle,remaining)
+                }
             }
         } catch(_:RuntimeException){GeckoHost.pause();finishPlayback()}
     }
@@ -144,6 +202,10 @@ class GeckoPlaybackService : MediaBrowserService() {
         return if(trusted) BrowserRoot("root",null) else null
     }
     internal fun libraryChanged(){notifyChildrenChanged("recent");notifyChildrenChanged("favourites")}
+    override fun onSearch(query:String,extras:Bundle?,result:Result<MutableList<MediaBrowser.MediaItem>>){
+        result.sendResult(mutableListOf(MediaBrowser.MediaItem(MediaDescription.Builder().setMediaId("q:$query")
+            .setTitle("Play search results").setSubtitle(query).build(),MediaBrowser.MediaItem.FLAG_PLAYABLE)))
+    }
     override fun onLoadChildren(parentId:String,result:Result<MutableList<MediaBrowser.MediaItem>>){
         val items=mutableListOf<MediaBrowser.MediaItem>()
         if(parentId=="root" && GeckoHost.hasMedia) {

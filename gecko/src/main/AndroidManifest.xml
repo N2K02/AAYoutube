@@ -3,12 +3,31 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
-    <queries><package android:name="com.google.android.projection.gearhead"/><package android:name="com.google.android.gms"/></queries>
+    <!-- Car App Library media templates (not navigation or video projection). -->
+    <uses-permission android:name="androidx.car.app.MEDIA_TEMPLATES" />
+    <!-- GeckoFullscreenCarService: NavigationTemplate raw-surface access (VirtualDisplay projection). -->
+    <uses-permission android:name="androidx.car.app.ACCESS_SURFACE" />
+    <uses-permission android:name="androidx.car.app.MAP_TEMPLATES" />
+    <uses-permission android:name="androidx.car.app.NAVIGATION_TEMPLATES" />
+    <queries>
+        <package android:name="com.google.android.projection.gearhead"/>
+        <package android:name="com.google.android.gms"/>
+    </queries>
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="moe.shizuku.manager.permission.API_V23" tools:node="remove"/>
     <application android:label="AAYouTube" android:icon="@mipmap/ic_launcher" android:allowBackup="false" android:hardwareAccelerated="true"
         android:usesCleartextTraffic="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+
+        <meta-data
+            android:name="androidx.car.app.minCarApiLevel"
+            android:value="8" />
+        <meta-data
+            android:name="distractionOptimized"
+            android:value="true" />
+        <meta-data android:name="moe.shizuku.client.V3_SUPPORT" tools:node="remove"/>
+        <meta-data android:name="com.google.android.gms.car.application" android:resource="@xml/gecko_automotive_app_desc"/>
+
         <activity android:name=".GeckoMainActivity" android:exported="true" android:launchMode="singleTop"
             android:supportsPictureInPicture="true" android:resizeableActivity="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode">
@@ -21,11 +40,61 @@
             </intent-filter>
             <intent-filter><action android:name="android.intent.action.SEND"/><category android:name="android.intent.category.DEFAULT"/><data android:mimeType="text/plain"/></intent-filter>
         </activity>
-        <meta-data android:name="moe.shizuku.client.V3_SUPPORT" tools:node="remove"/>
-        <meta-data android:name="com.google.android.gms.car.application" android:resource="@xml/gecko_automotive_app_desc"/>
+
         <receiver android:name=".GeckoMediaActionReceiver" android:exported="false"/>
+
+        <!-- MediaBrowserService for Android Auto audio/media controls -->
         <service android:name=".GeckoPlaybackService" android:exported="true" android:foregroundServiceType="mediaPlayback">
             <intent-filter><action android:name="android.media.browse.MediaBrowserService"/></intent-filter>
         </service>
+
+        <!-- Legacy AABrowser CarActivityService entry (CATEGORY_PROJECTION).
+             CarActivity is instantiated by the projection SDK; it is NOT a manifest Activity. -->
+        <service
+            android:name=".GeckoLegacyProjectionService"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="AAYT Gecko Video">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="com.google.android.gms.car.category.CATEGORY_PROJECTION" />
+                <category android:name="com.google.android.gms.car.category.CATEGORY_PROJECTION_OEM" />
+            </intent-filter>
+        </service>
+
+        <!-- Modern Car App Library MEDIA entry, separate from video projection. -->
+        <service
+            android:name=".GeckoCarMediaTemplateService"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="AAYT Gecko Media">
+            <intent-filter>
+                <action android:name="androidx.car.app.CarAppService" />
+                <category android:name="androidx.car.app.category.MEDIA" />
+            </intent-filter>
+            <meta-data android:name="androidx.car.app.minCarApiLevel" android:value="8" />
+        </service>
+
+        <!-- Modern AndroidX Car App Library fullscreen video projection.
+             Uses NavigationTemplate + SurfaceCallback → VirtualDisplay → Presentation
+             hosting the GeckoView on the head-unit's surface.
+             Runs alongside the legacy CATEGORY_PROJECTION entry; Android Auto picks
+             whichever it supports on the connected head unit. -->
+        <service
+            android:name=".GeckoFullscreenCarService"
+            android:enabled="true"
+            android:exported="true"
+            android:foregroundServiceType="mediaPlayback"
+            android:icon="@mipmap/ic_launcher"
+            android:label="AAYT Gecko Fullscreen">
+            <intent-filter>
+                <action android:name="androidx.car.app.CarAppService" />
+                <category android:name="androidx.car.app.category.NAVIGATION" />
+            </intent-filter>
+            <meta-data android:name="androidx.car.app.minCarApiLevel" android:value="7" />
+        </service>
+
     </application>
 </manifest>

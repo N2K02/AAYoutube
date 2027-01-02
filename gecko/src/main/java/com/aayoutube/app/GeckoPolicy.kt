@@ -87,6 +87,10 @@ internal object GeckoPolicy {
     fun position(seconds: Double,duration: Long): Long = milliseconds(seconds).let { if(it>=0 && duration>=0) it.coerceAtMost(duration) else it }
     fun rate(value: Double): Float = if(value.isFinite() && value in 0.25..4.0) value.toFloat() else 1f
     fun seek(position: Long,duration: Long): Long? = if(position<0) null else if(duration>=0) position.coerceAtMost(duration) else position
+    /** Whether to suspend GeckoView video decoding when only car audio is needed. */
+    fun audioOnlySuspend(carShown: Boolean, phoneVisible: Boolean, playing: Boolean): Boolean =
+        carShown && !phoneVisible && playing
+
     fun evidence(elapsed: Long, advance: Long, frames: Long, rate: Double, same: Boolean, decodedCounter:Boolean=true): String {
         if (!same || elapsed !in 5000L..120000L || advance < 0 || frames !in 0L..600000L ||
             !rate.isFinite() || rate !in 0.25..4.0) return "unknown"

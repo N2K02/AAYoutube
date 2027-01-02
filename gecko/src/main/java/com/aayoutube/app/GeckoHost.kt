@@ -22,6 +22,13 @@ internal object GeckoHost {
     var session: GeckoSession? = null
         private set
     private var media by mutableStateOf<MediaSession?>(null)
+
+    // ---- Car projection state -----------------------------------------------
+    /** Whether Android Auto video projection is connected. */
+    var carShown by mutableStateOf(false)
+    /** Called by the modern FullscreenCarService when it expects video projection. */
+    fun expectCarVideo() { log("car video projection expected") }
+    // ---- End car state ------------------------------------------------------
     val hasMedia get() = media != null
     var fullscreen by mutableStateOf(false)
         private set
@@ -360,6 +367,7 @@ internal object GeckoHost {
         session?.setPriorityHint(if(GeckoPolicy.highPriority(foreground,playing)) GeckoSession.PRIORITY_HIGH else GeckoSession.PRIORITY_DEFAULT)
     }
     fun open(url: String) { if(allowed(url)) { videoId="";lyricTrack=null;lyricClock=GeckoLyricClock();lastPageVideoId="";resetRecovery();resetSong();pendingUri=url; if(ready) session?.loadUri(url) } }
+    fun search(query: String) { open("https://m.youtube.com/results?search_query=${java.net.URLEncoder.encode(query,"UTF-8")}") }
     fun home()=open(HOME)
     fun back() { if(fullscreen) session?.exitFullScreen() else if(canGoBack) session?.goBack() else if(authenticationActive) home() }
     fun exitFullscreen(){if(fullscreen) session?.exitFullScreen()}

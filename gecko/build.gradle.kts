@@ -1,3 +1,5 @@
+import java.net.URL
+import java.security.MessageDigest
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.LocalState
@@ -54,14 +56,58 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 }
+// Use the exact archived projection AAR consumed by AABrowser (v4/aauto.aar).
+// Pinned to upstream commit + Git blob SHA; never silently take a newer proprietary binary.
+val legacySdkFile = layout.buildDirectory.file("aabrowser-projection/aauto.aar")
+val fetchLegacySdk = tasks.register("fetchAABrowserProjectionSdk") {
+    group = "build setup"
+    description = "Fetch the exact upstream AABrowser legacy projection SDK artifact"
+    outputs.file(legacySdkFile)
+    doLast {
+        val target = legacySdkFile.get().asFile
+        val expectedGitBlob = "678f4afb0434ceb97b23c2237ce4489bc52b4394"
+        val digest = MessageDigest.getInstance("SHA-1")
+        fun shaGitBlob(bytes: ByteArray): String {
+            digest.reset()
+            digest.update("blob ${bytes.size}".toByteArray(Charsets.UTF_8))
+            digest.update(0.toByte())
+            digest.update(bytes)
+            return digest.digest().joinToString("") { "%02x".format(it) }
+        }
+        if (target.isFile && shaGitBlob(target.readBytes()) == expectedGitBlob) return@doLast
+        val source = URL(
+            "https://raw.githubusercontent.com/fcaronte/AABrowser/" +
+                "dca3f543c83445ee4b38761eed824eb92208109f/browser/libs/v4/aauto.aar"
+        )
+        val conn = source.openConnection().apply {
+            connectTimeout = 20_000
+            readTimeout = 30_000
+        }
+        val bytes = conn.getInputStream().use { it.readBytes() }
+        check(bytes.size == 313859 && shaGitBlob(bytes) == expectedGitBlob) {
+            "Upstream AABrowser legacy SDK does not match the pinned artifact"
+        }
+        target.parentFile.mkdirs()
+        target.writeBytes(bytes)
+    }
+}
+val aabrowserProjectionSdk = files(legacySdkFile).builtBy(fetchLegacySdk)
+
 dependencies {
     implementation("org.mozilla.geckoview:geckoview-arm64-v8a:$geckoVersion") { version { strictly(geckoVersion) } }
+    // AABrowser's exact legacy Android Auto projection integration (CarActivityService).
+    implementation(aabrowserProjectionSdk)
+    // AndroidX Car App Library for modern car services (media template + fullscreen projection).
+    implementation("androidx.car.app:app:1.8.0")
     implementation("androidx.activity:activity-compose:1.13.1")
     implementation("androidx.compose.material3:material3:1.6.0-alpha03")
     implementation("androidx.compose.material:material-icons-extended:1.7.8")
     implementation("dev.n2k02:theme:0.1.0-exp-bbf520932885") { version { strictly("0.1.0-exp-bbf520932885") } }
     implementation("com.google.guava:guava:33.7.2-android")
     implementation("dev.n2k02:updater:0.1.0-exp-f5b2db900457") { version { strictly("0.1.0-exp-f5b2db900457") } }
+    // Lifecycle for Presentation owner support
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.1")
+    implementation("androidx.savedstate:savedstate:1.3.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }
