@@ -1,7 +1,8 @@
 // Gecko isolated content script. No visibility spoofing or duplicate player.
 (() => {
   "use strict";
-  let cfg=null, pending=false, applied="", video=null, style=null, sbKey="", sb=[], rydKey="", dislikes=null;
+  let cfg=null, pending=false, video=null, style=null, sbKey="", sb=[], rydKey="", dislikes=null;
+  let appliedRoute="", appliedSpeed=null, appliedQuality=null, appliedCaptions=null, appliedLoop=null, retryQualityAt=0, retryCaptionsAt=0;
   const id=()=>{const u=new URL(location.href);const v=u.pathname==="/watch"?u.searchParams.get("v"):(u.pathname.match(/^\/(?:live|shorts)\/([A-Za-z0-9_-]{11})\/?$/)||[])[1];return /^[A-Za-z0-9_-]{11}$/.test(v||"")?v:"";};
   const ad=()=>!!document.querySelector(".html5-video-player.ad-showing");
   const channel=()=>String(navigator.mediaSession?.metadata?.artist||"").slice(0,200);
@@ -21,31 +22,44 @@
     if(style.textContent!==rules)style.textContent=rules;
   }
   function setPlayer(v){
-    if(!v||ad()||!id())return;
-    const key=[id(),cfg.speed,cfg.quality,cfg.captions,cfg.loopVideo].join("|");
-    if(video===v&&applied===key)return;
-    video=v;applied=key;
-    rateAppliedAt=Date.now();rateExpected=Number(cfg.speed);
-    v.loop=!!cfg.loopVideo;
-    const p=player(),rate=Number(cfg.speed);
-    if(Number.isFinite(rate)&&rate>=.5&&rate<=2&&Number.isFinite(v.duration)){
-      try{if(p&&typeof p.setPlaybackRate==="function")p.setPlaybackRate(rate);v.playbackRate=rate;}catch(_){}
+    const route=id();
+    if(!v||ad()||!route||v.readyState<1)return;
+    if(video!==v||appliedRoute!==route){
+      video=v;appliedRoute=route;appliedSpeed=null;appliedQuality=null;appliedCaptions=null;appliedLoop=null;
+      retryQualityAt=0;retryCaptionsAt=0;clearTimeout(rateTimer);
     }
-    try{
-      if(p&&typeof p.setPlaybackQualityRange==="function"){
-        const q=cfg.quality;if(["auto","tiny","small","medium","large","hd720","hd1080","hd1440","hd2160","highres"].includes(q))
+    const p=player(),rate=Number(cfg.speed),now=Date.now();
+    if(appliedLoop!==!!cfg.loopVideo){v.loop=!!cfg.loopVideo;appliedLoop=v.loop;}
+    if(appliedSpeed!==rate&&Number.isFinite(rate)&&rate>=.5&&rate<=2){
+      rateAppliedAt=now;rateExpected=rate;
+      try{v.playbackRate=rate;appliedSpeed=rate;}catch(_){}
+    }
+    const q=cfg.quality;
+    if(appliedQuality!==q&&now>=retryQualityAt){
+      retryQualityAt=now+5000;
+      try{
+        if(p&&typeof p.setPlaybackQualityRange==="function"&&["auto","tiny","small","medium","large","hd720","hd1080","hd1440","hd2160","highres"].includes(q)){
           p.setPlaybackQualityRange(q==="auto"?"tiny":q,q==="auto"?"highres":q);
-      }
-    }catch(_){}
-    try{
-      if(cfg.captions==="off"){if(p&&typeof p.unloadModule==="function")p.unloadModule("captions");for(const t of v.textTracks)t.mode="disabled";}
-      else if(cfg.captions==="on"){
-        if(p&&typeof p.loadModule==="function")p.loadModule("captions");
-        if(p&&typeof p.getOption==="function"&&typeof p.setOption==="function"){
-          const tracks=p.getOption("captions","tracklist");if(tracks&&tracks.length)p.setOption("captions","track",tracks[0]);
-        }else if(v.textTracks.length)v.textTracks[0].mode="showing";
-      }
-    }catch(_){}
+          appliedQuality=q;
+        }
+      }catch(_){}
+    }
+    if(appliedCaptions!==cfg.captions&&now>=retryCaptionsAt){
+      retryCaptionsAt=now+5000;
+      try{
+        if(cfg.captions==="default"){appliedCaptions=cfg.captions;}
+        else if(cfg.captions==="off"){
+          if(p&&typeof p.unloadModule==="function")p.unloadModule("captions");
+          for(const t of v.textTracks)t.mode="disabled";
+          if(v.textTracks.length||p&&typeof p.unloadModule==="function")appliedCaptions=cfg.captions;
+        }else if(cfg.captions==="on"){
+          if(p&&typeof p.loadModule==="function")p.loadModule("captions");
+          if(p&&typeof p.getOption==="function"&&typeof p.setOption==="function"){
+            const tracks=p.getOption("captions","tracklist");if(tracks&&tracks.length){p.setOption("captions","track",tracks[0]);appliedCaptions=cfg.captions;}
+          }else if(v.textTracks.length){v.textTracks[0].mode="showing";appliedCaptions=cfg.captions;}
+        }
+      }catch(_){}
+    }
   }
   async function communities(){
     const current=id(),sk=cfg.sponsorBlock&&current?current+":"+!!cfg.sponsorExtra:"",rk=cfg.returnDislike?current:"";
@@ -64,6 +78,7 @@
   }
   function tick(){
     if(!cfg)return;
+    if(!cfg.returnDislike||rydKey!==id())document.querySelectorAll(".aay-gecko-ryd").forEach(x=>x.remove());
     const v=document.querySelector(".html5-main-video")||document.querySelector("#movie_player video")||document.querySelector("video");
     if(v){
       if(cfg.blockAds&&ad()){const b=document.querySelector(".ytp-skip-ad-button,.ytp-ad-skip-button,.ytp-ad-skip-button-modern");if(b)b.click();}
@@ -75,7 +90,7 @@
       }}
       setPlayer(v);
     }
-    if(cfg.returnDislike&&rydKey===id()&&dislikes!==null){const b=document.querySelector("dislike-button-view-model button,#dislike-button button,button[aria-label*='islike']");if(b){let s=b.querySelector(".aay-gecko-ryd");if(!s){s=document.createElement("span");s.className="aay-gecko-ryd";s.style.marginLeft="6px";b.appendChild(s);}s.textContent=new Intl.NumberFormat(undefined,{notation:"compact"}).format(dislikes);}}
+    if(cfg.returnDislike&&rydKey===id()&&dislikes!==null){const b=document.querySelector("dislike-button-view-model button,#dislike-button button,button[aria-label^='Dislike' i],button[aria-label^='Disliked' i]");if(b){let s=b.querySelector(".aay-gecko-ryd");if(!s){s=document.createElement("span");s.className="aay-gecko-ryd";s.style.marginLeft="6px";b.appendChild(s);}s.textContent=new Intl.NumberFormat(undefined,{notation:"compact"}).format(dislikes);}}
   }
   async function refresh(){
     if(pending)return;pending=true;
@@ -92,7 +107,7 @@
       browser.runtime.sendNativeMessage("decoderLab",{kind:"rememberSpeed",id:selected,channel:channel(),rate}).then(()=>refresh()).catch(()=>{});
     },400);
   },true);
-  window.addEventListener("loadedmetadata",()=>{applied="";tick();void refresh();},true);
+  window.addEventListener("loadedmetadata",()=>{tick();void refresh();},true);
   window.addEventListener("timeupdate",e=>{if(cfg&&e.target===video&&!document.hidden)tick();},true);
   setInterval(refresh,5000);setInterval(tick,1000);void refresh();
 })();

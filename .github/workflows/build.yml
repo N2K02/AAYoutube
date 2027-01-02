@@ -143,7 +143,7 @@ jobs:
             python3 .github/scripts/gecko_version.py --check
             node --check gecko/src/main/assets/decoder-lab/probe.js
             node --check gecko/src/main/assets/decoder-lab/features.js
-            node --test .github/scripts/gecko-probe.test.cjs
+            node --test .github/scripts/gecko-probe.test.cjs .github/scripts/gecko-features.test.cjs
             if grep -RE 'android\.webkit\.(WebView|CookieManager)|androidx\.webkit' gecko/src/main/java; then exit 1; fi
             echo "Gecko pinned version: $(cat gecko/gecko-version.txt)"
           else
