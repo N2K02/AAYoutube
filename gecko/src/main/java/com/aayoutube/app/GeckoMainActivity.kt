@@ -91,7 +91,12 @@ class GeckoMainActivity : ComponentActivity() {
         pip=isInPictureInPictureMode
         settings=savedInstanceState?.getBoolean("settings")==true && !pip
         subpage=GeckoSettingsPage.fromKey(savedInstanceState?.getString("subpage").orEmpty()).key
-        val browser=GeckoView(this).also { it.setSession(GeckoHost.ensure(this)) } // Default SurfaceView: never replace the backend during PiP.
+        val browser=GeckoView(this).also { player->
+            // Use Gecko's default SurfaceView; establish stacking once before attaching.
+            // The browse SurfaceView stays below the original player, both below Compose controls.
+            for(i in 0 until player.childCount)(player.getChildAt(i) as? android.view.SurfaceView)?.setZOrderMediaOverlay(true)
+            player.setSession(GeckoHost.ensure(this))
+        }
         GeckoHost.uiEvent("view attached")
         view=browser
         mini=savedInstanceState?.getBoolean("mini")==true&&GeckoHost.canUseAppMini

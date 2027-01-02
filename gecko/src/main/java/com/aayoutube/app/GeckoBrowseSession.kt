@@ -86,7 +86,8 @@ internal fun GeckoBrowsePane(onVideo:(String)->Unit){
     val browse=remember{GeckoHost.newBrowseSession{latest(it)}}
     if(browse==null){Text("Browsing is temporarily unavailable.");return}
     AndroidView(factory={context->GeckoView(context).apply{
-        setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW)
+        // Gecko's TextureView backend creates a new Surface on every texture update.
+        // The default SurfaceView avoids that churn; the player is a media overlay above it.
         setSession(browse.session)
     }},modifier=Modifier.fillMaxSize(),onRelease={view->view.releaseSession();GeckoHost.releaseBrowse(browse)})
 }
