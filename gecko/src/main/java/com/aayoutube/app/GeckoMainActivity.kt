@@ -46,7 +46,7 @@ class GeckoMainActivity : ComponentActivity() {
     private var pipPending by mutableStateOf(false)
     private var lastAutoPip:Boolean?=null
     private val pipHandler=android.os.Handler(android.os.Looper.getMainLooper())
-    private val cancelPendingPip=Runnable{if(!isInPictureInPictureMode){pipPending=false;GeckoHost.phonePipLayout(false);syncVisibility()}}
+    private val cancelPendingPip=Runnable{if(!isInPictureInPictureMode){pipPending=false;lastAutoPip=null;GeckoHost.phonePipLayout(false);syncVisibility()}}
     private fun preparePip(){
         if(pipPending||pip)return
         pipPending=true;GeckoHost.uiEvent("pip preparing");GeckoHost.phonePipLayout(true);syncVisibility()
@@ -71,7 +71,7 @@ class GeckoMainActivity : ComponentActivity() {
         if (eligiblePip()) {
             preparePip()
             if(!runCatching { enterPictureInPictureMode(pipParams(false)) }.getOrDefault(false)){
-                pipHandler.removeCallbacks(cancelPendingPip);pipPending=false;GeckoHost.phonePipLayout(false);syncVisibility()
+                pipHandler.removeCallbacks(cancelPendingPip);pipPending=false;lastAutoPip=null;GeckoHost.phonePipLayout(false);syncVisibility()
             }
         }
     }

@@ -140,10 +140,12 @@ class GeckoPlaybackService : MediaBrowserService() {
     internal fun refreshState() {
         if(!::controls.isInitialized) return
         val playing=GeckoHost.playing
-        val metadata=MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE,GeckoHost.title).putString(MediaMetadata.METADATA_KEY_ARTIST,GeckoHost.artist)
-        if(GeckoHost.durationMs>=0) metadata.putLong(MediaMetadata.METADATA_KEY_DURATION,GeckoHost.durationMs)
         val metadataKey=listOf(GeckoHost.title,GeckoHost.artist,GeckoHost.durationMs)
-        if(lastMetadata!=metadataKey){controls.setMetadata(metadata.build());lastMetadata=metadataKey}
+        if(lastMetadata!=metadataKey){
+            val metadata=MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE,GeckoHost.title).putString(MediaMetadata.METADATA_KEY_ARTIST,GeckoHost.artist)
+            if(GeckoHost.durationMs>=0)metadata.putLong(MediaMetadata.METADATA_KEY_DURATION,GeckoHost.durationMs)
+            controls.setMetadata(metadata.build());lastMetadata=metadataKey
+        }
         var actions=PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP or PlaybackState.ACTION_PLAY_FROM_SEARCH or PlaybackState.ACTION_PLAY_FROM_MEDIA_ID or PlaybackState.ACTION_FAST_FORWARD or PlaybackState.ACTION_REWIND
         if(GeckoHost.canSkip(true)) actions=actions or PlaybackState.ACTION_SKIP_TO_NEXT
         if(GeckoHost.canSkip(false)) actions=actions or PlaybackState.ACTION_SKIP_TO_PREVIOUS
@@ -166,10 +168,12 @@ class GeckoPlaybackService : MediaBrowserService() {
         val next=GeckoHost.canSkip(true)
         val previous=GeckoHost.canSkip(false)
         val key=NoticeKey(playing,GeckoHost.title,GeckoHost.artist,previous,next)
+        if(playing&&foreground&&lastNotice==key&&!requireForeground)return
         val builder=Notification.Builder(this,CHANNEL).setSmallIcon(com.aayoutube.app.R.drawable.ic_stat_app).setContentTitle(GeckoHost.title).setContentText(GeckoHost.artist.ifBlank{"AAYouTube"})
-            .setCategory(Notification.CATEGORY_TRANSPORT).setOnlyAlertOnce(true).setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+            .setCategory(Notification.CATEGORY_TRANSPORT).setOnlyAlertOnce(true)
             .setContentIntent(PendingIntent.getActivity(this,1,Intent(this,GeckoMainActivity::class.java),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
             .setOngoing(playing).setVisibility(Notification.VISIBILITY_PUBLIC)
+        if(Build.VERSION.SDK_INT>=31)builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
         if(previous) builder.addAction(Notification.Action.Builder(android.R.drawable.ic_media_previous,"Previous",action("previous",4)).build())
         builder.addAction(Notification.Action.Builder(if(playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,if(playing) "Pause" else "Play",action(if(playing) "pause" else "play",2)).build())
         if(next) builder.addAction(Notification.Action.Builder(android.R.drawable.ic_media_next,"Next",action("next",5)).build())

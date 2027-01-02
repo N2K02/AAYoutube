@@ -41,7 +41,7 @@
     button.click();
     return true;
   }
-  let port, browsing=false, transportKey="", transportTimer=null, lastLayoutEvent=0;
+  let port, browsing=false, transportTimer=null, lastLayoutEvent=0;
   function transportCapabilities(){
     const v=video(),node=document.querySelector("#movie_player")||document.querySelector(".html5-video-player"),p=node&&(node.wrappedJSObject||node);
     const seek=!!(v&&Number.isFinite(v.duration)&&v.duration>0&&v.seekable?.length);
@@ -49,8 +49,9 @@
   }
   function reportTransport(){
     if(browsing)return;
-    const {next,previous,seek}=transportCapabilities(),key=String(next)+String(previous)+String(seek);
-    if(key!==transportKey){transportKey=key;try{port.postMessage({kind:"transportState",next,previous,seek});}catch(_){}}
+    const {next,previous,seek}=transportCapabilities();
+    // Native side deduplicates changes; repeat bounded reports after same-document navigation resets.
+    try{port.postMessage({kind:"transportState",next,previous,seek});}catch(_){}
   }
   function transport(kind,seconds){
     if(browsing)return false;
@@ -85,7 +86,7 @@
   }
   function setBrowse(on){
     if(browsing===on)return;
-    browsing=on;transportKey="";
+    browsing=on;
     if(on){
       setPip(false);
       document.querySelectorAll("video,audio").forEach(stopMedia);

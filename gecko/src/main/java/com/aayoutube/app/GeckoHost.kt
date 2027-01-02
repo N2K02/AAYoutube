@@ -57,6 +57,7 @@ internal object GeckoHost {
     private var thermalCalm=Long.MIN_VALUE/2
     private var screenVisible=false
     private var lastSessionActive:Boolean?=null
+    private var lastPriority:Int?=null
     private var hiddenSince=-1L
     private var songReduced=false
     private fun resetSong(){songReduced=false;hiddenSince=if(browserVisible)-1L else SystemClock.elapsedRealtime()}
@@ -259,7 +260,7 @@ internal object GeckoHost {
         val s=GeckoSession(GeckoSessionSettings.Builder().usePrivateMode(false).suspendMediaWhenInactive(false)
             .userAgentMode(if(GeckoPreferences.desktop) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP else GeckoSessionSettings.USER_AGENT_MODE_MOBILE)
             .viewportMode(if(GeckoPreferences.desktop) GeckoSessionSettings.VIEWPORT_MODE_DESKTOP else GeckoSessionSettings.VIEWPORT_MODE_MOBILE).build())
-        session=s;fullscreen=false;lastSessionActive=null;pageProgress=0;pageLoading=false;pageProblem="";authenticationActive=false;currentPageIsYoutube=false;canGoBack=false
+        session=s;fullscreen=false;lastSessionActive=null;lastPriority=null;pageProgress=0;pageLoading=false;pageProblem="";authenticationActive=false;currentPageIsYoutube=false;canGoBack=false
         ready=false; pendingUri=if(context.getSharedPreferences("aay_features",Context.MODE_PRIVATE).getBoolean("resumeLastPage",false)) GeckoLibrary.url(GeckoLibrary.lastId,GeckoLibrary.lastSeconds)?:HOME else HOME
         val mine=++generation
         s.contentDelegate=object : GeckoSession.ContentDelegate {
@@ -338,9 +339,9 @@ internal object GeckoHost {
                 if(GeckoHost.session!==session)return
                 if(!GeckoPolicy.allowPlayback(currentPageIsYoutube,authenticationActive)){mediaSession.pause();return}
                 if(media!==mediaSession){resetMediaState();resetRecovery()}
-                media=mediaSession;pauseRequested=false;log("media play pip=$phonePip visible=$screenVisible");updatePlaying(true)
+                media=mediaSession;pauseRequested=false;if(!playing)log("media play pip=$phonePip visible=$screenVisible");updatePlaying(true)
             }
-            override fun onPause(session: GeckoSession,mediaSession: MediaSession) { if(GeckoHost.session===session && media===mediaSession){log("media pause pip=$phonePip visible=$screenVisible explicit=$pauseRequested");updatePlaying(false)} }
+            override fun onPause(session: GeckoSession,mediaSession: MediaSession) { if(GeckoHost.session===session && media===mediaSession){if(playing)log("media pause pip=$phonePip visible=$screenVisible explicit=$pauseRequested");updatePlaying(false)} }
             override fun onStop(session: GeckoSession,mediaSession: MediaSession) { if(GeckoHost.session===session && media===mediaSession){log("media stop pip=$phonePip visible=$screenVisible explicit=$pauseRequested");updatePlaying(false)} }
         }
         s.open(rt)
@@ -440,7 +441,9 @@ internal object GeckoHost {
     }
     fun reassertVisibleSession(){if(screenVisible){session?.setActive(true);lastSessionActive=true;log("visible PiP session reasserted")}}
     private fun syncPriority(){
-        session?.setPriorityHint(if(GeckoPolicy.highPriority(foreground,playing)) GeckoSession.PRIORITY_HIGH else GeckoSession.PRIORITY_DEFAULT)
+        val s=session?:return
+        val priority=if(GeckoPolicy.highPriority(foreground,playing))GeckoSession.PRIORITY_HIGH else GeckoSession.PRIORITY_DEFAULT
+        if(lastPriority!=priority){lastPriority=priority;s.setPriorityHint(priority)}
     }
     fun open(url: String) { if(allowed(url)) { clearTransport();videoId="";lyricTrack=null;lyricClock=GeckoLyricClock();lastPageVideoId="";resetRecovery();resetSong();pendingUri=url; if(ready) session?.loadUri(url) } }
     fun search(query: String) { open("https://m.youtube.com/results?search_query=${java.net.URLEncoder.encode(query,"UTF-8")}") }
@@ -464,7 +467,7 @@ internal object GeckoHost {
         layoutPort?.disconnect();layoutPort=null;phonePip=false;phoneMini=false;layoutExtension=null;clearTransport()
         GeckoSleep.cancel();fullscreen=false;lyricTrack=null;lyricClock=GeckoLyricClock();videoId="";lastPageVideoId="";generation++; ready=false; handler.removeCallbacks(thermalSample)
         val oldSession=session;val oldMedia=media
-        session=null;media=null;resetMediaState();playing=false;lastSessionActive=null;loadEpoch++;pageLoading=false;pageProblem=""
+        session=null;media=null;resetMediaState();playing=false;lastSessionActive=null;lastPriority=null;loadEpoch++;pageLoading=false;pageProblem=""
         screenVisible=false;browserVisible=false;hiddenSince=-1L;songReduced=false;foreground=false;thermalLevel=0;thermalChanged=0;thermalCalm=Long.MIN_VALUE/2
         GeckoPlaybackService.instance?.finishPlayback()
         oldMedia?.stop();oldSession?.close();authenticationActive=false;currentPageIsYoutube=false;canGoBack=false;status="Stopped"
