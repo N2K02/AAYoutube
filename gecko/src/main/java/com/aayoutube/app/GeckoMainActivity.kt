@@ -68,7 +68,7 @@ class GeckoMainActivity : ComponentActivity() {
         autoPip=prefs.getBoolean("auto_pip",getSharedPreferences("aay_features",MODE_PRIVATE).getBoolean("autoPip",true))
         pip=isInPictureInPictureMode
         settings=savedInstanceState?.getBoolean("settings")==true && !pip
-        subpage=savedInstanceState?.getString("subpage").orEmpty()
+        subpage=GeckoSettingsPage.fromKey(savedInstanceState?.getString("subpage").orEmpty()).key
         val browser=GeckoView(this).also { it.setSession(GeckoHost.ensure(this)) }
         GeckoHost.uiEvent("view attached")
         view=browser; if(savedInstanceState==null) handle(intent)
@@ -110,59 +110,14 @@ class GeckoMainActivity : ComponentActivity() {
                                 onSettings={changeSettings(true)},onQuit={GeckoHost.quit();finishAndRemoveTask()},onPip=if(pipSupported) ::enterPip else null)
                         }
                     }
-                    if(settings&&!pip) Surface(Modifier.fillMaxSize().zIndex(30f),color=MaterialTheme.colorScheme.surface){
-                    Column(Modifier.fillMaxSize()) {
-                    Row(Modifier.fillMaxWidth().padding(12.dp),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
-                        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                            if(settings&&subpage.isNotEmpty())IconButton(onClick={subpage=""}){Icon(Icons.AutoMirrored.Filled.ArrowBack,"Back")}
-                            else Icon(if(settings)Icons.Filled.Settings else Icons.Filled.Home,contentDescription=null,modifier=Modifier.size(24.dp))
-                            Text(if(settings)subpage.ifBlank{"Settings"} else "Home",style=MaterialTheme.typography.titleLarge)
-                        }
-                        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                            Icon(painterResource(R.drawable.ic_stat_app),contentDescription=null,modifier=Modifier.size(24.dp))
-                            Text("AAYouTube",style=MaterialTheme.typography.titleMedium)
-                        }
-                    }
-                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly) {
-                        TextButton(onClick={changeSettings(false)}) { Icon(Icons.Filled.Home,null,Modifier.size(18.dp));Spacer(Modifier.width(4.dp));Text("Home") }
-                        TextButton(onClick={changeSettings(!settings)}) { Icon(Icons.Filled.Settings,null,Modifier.size(18.dp));Spacer(Modifier.width(4.dp));Text("Settings") }
-                        if(pipSupported && !settings) TextButton(onClick={enterPip()},enabled=eligiblePip()) { Text("PiP") }
-                        IconButton(onClick={GeckoHost.quit();finishAndRemoveTask()}) { Icon(Icons.Filled.Close,"Quit") }
-                    }
-                    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                        when(subpage){
-                        "" -> {
-                            for((section,pages) in listOf("Playback" to listOf("Features","Library","Sleep timer"),"Tools" to listOf("Android Auto","Lyrics","Logs"),"App" to listOf("Info","About & updates"))){
-                                dev.n2k02.theme.N2K02SettingsGroup(section){pages.forEachIndexed{index,page->
-                                    if(index>0)dev.n2k02.theme.N2K02SettingsDivider()
-                                    TextButton(onClick={subpage=page},modifier=Modifier.fillMaxWidth()){Text(page)}
-                                }}
-                            }
-                        }
-                        "Features" -> {
-                        Text("Gecko engine",style=MaterialTheme.typography.titleMedium)
-                        Text(GeckoHost.status); Text("ARM64 · Background video suspension requested")
-                        if(pipSupported) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
-                            Column(Modifier.weight(1f)) {
-                                Text("Automatic picture-in-picture")
-                                Text("Off keeps hidden playback eligible for audio-only mode.",style=MaterialTheme.typography.bodySmall)
-                            }
-                            Switch(checked=autoPip,onCheckedChange={autoPip=it;prefs.edit().putBoolean("auto_pip",it).apply();getSharedPreferences("aay_features",MODE_PRIVATE).edit().putBoolean("autoPip",it).apply();updatePip()})
-                        }
-                        dev.n2k02.theme.N2K02SettingsToggleRow(title="Background audio",subtitle="Continue sound when the app is hidden.",checked=GeckoHost.backgroundAudio,onCheckedChange={GeckoHost.changeBackgroundAudio(it)})
-                        dev.n2k02.theme.N2K02SettingsToggleRow(title="Recover stalled playback",subtitle="One bounded resume attempt; never restart a user-paused video.",checked=GeckoHost.recoveryEnabled,onCheckedChange={GeckoHost.changeRecoveryEnabled(it)})
-                        GeckoPreferencesPanel()
-                        }
-                        "Library" -> GeckoLibraryPanel { id,seconds -> changeSettings(false);GeckoHost.openSaved(id,seconds) }
-                        "Sleep timer" -> GeckoSleepPanel()
-                        "Lyrics" -> GeckoLyricsPanel()
-                        "About & updates" -> GeckoUpdaterPanel()
-                        "Android Auto" -> Text("Media controls and saved-video folders are available for a connected Android Auto host. Parked video projection has not been restored yet.")
-                        "Info" -> {Text(GeckoHost.status);Text("ARM64 · Embedded Gecko · No WebView fallback");Text("Thermal policy level: ${GeckoHost.thermalLevel}");Text("Decoder evidence: ${GeckoHost.evidence}")}
-                        "Logs" -> Text(GeckoHost.logs,style=MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                    }
+                    if(settings&&!pip) Surface(Modifier.fillMaxSize().zIndex(30f),color=MaterialTheme.colorScheme.background){
+                        GeckoSettingsScreen(page=GeckoSettingsPage.fromKey(subpage),
+                            onSelect={subpage=it.key},
+                            onBack={if(subpage.isNotEmpty())subpage="" else changeSettings(false)},
+                            onQuit={GeckoHost.quit();finishAndRemoveTask()},
+                            pipSupported=pipSupported,autoPip=autoPip,
+                            onAutoPip={autoPip=it;prefs.edit().putBoolean("auto_pip",it).apply();getSharedPreferences("aay_features",MODE_PRIVATE).edit().putBoolean("autoPip",it).apply();updatePip()},
+                            openSaved={id,seconds->changeSettings(false);GeckoHost.openSaved(id,seconds)})
                     }
                 }
             }

@@ -1,0 +1,13 @@
+package com.aayoutube.app
+import org.junit.Assert.*
+import org.junit.Test
+class GeckoSettingsPageTest{
+    @Test fun everyDestinationIsUniqueAndReachable(){
+        val all=GeckoSettingsPage.sections.values.flatten()
+        assertEquals(8,all.size)
+        assertEquals(all.size,all.map{it.key}.distinct().size)
+        assertEquals(GeckoSettingsPage.entries.filter{it!=GeckoSettingsPage.ROOT}.toSet(),all.toSet())
+        all.forEach{assertEquals(it,GeckoSettingsPage.fromKey(it.key))}
+        assertEquals(GeckoSettingsPage.ROOT,GeckoSettingsPage.fromKey("unknown"))
+    }
+}

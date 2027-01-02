@@ -8,7 +8,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.window.Dialog
 import dev.n2k02.updater.*
 
 internal object GeckoUpdater {
@@ -46,22 +45,15 @@ internal object GeckoUpdater {
 @Composable
 internal fun GeckoUpdaterPanel(){
     val context=LocalContext.current
-    Text("Updates",style=MaterialTheme.typography.titleMedium)
-    Text("Gecko-only updates. Pause playback before manual installation; legacy releases are excluded.")
     val controller=GeckoUpdater.current
-    if(controller==null){Button(onClick={GeckoUpdater.init(context)}){Text("Retry updater")}}
-    else {
-        var open by remember {mutableStateOf(false)}
-        Button(onClick={open=true}){Text("About & updates")}
-        if(open) Dialog(onDismissRequest={open=false}){
-            Surface(Modifier.fillMaxSize()){
-                Column {
-                    TextButton(onClick={open=false}){Text("Close")}
-                    N2K02UpdatePage(controller=controller,installGuard=GeckoUpdater.guard,
-                        modifier=Modifier.fillMaxWidth().weight(1f),experimentalEnabled=GeckoUpdater.experimental,
-                        onExperimentalEnabledChange=GeckoUpdater::select)
-                }
-            }
+    if(controller==null){
+        Column(Modifier.fillMaxSize().padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+            Text("Updates are temporarily unavailable. Playback is unaffected.")
+            Button(onClick={GeckoUpdater.init(context)}){Text("Retry")}
         }
+    }else{
+        N2K02UpdatePage(controller=controller,installGuard=GeckoUpdater.guard,
+            modifier=Modifier.fillMaxSize(),experimentalEnabled=GeckoUpdater.experimental,
+            onExperimentalEnabledChange=GeckoUpdater::select)
     }
 }
