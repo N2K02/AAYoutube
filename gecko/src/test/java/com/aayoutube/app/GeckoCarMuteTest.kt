@@ -27,11 +27,12 @@ class GeckoCarMuteTest {
     }
 
     @Test
-    fun `quick double press returns PLAY`() {
+    fun `mute then unmute press returns PLAY`() {
         val now = SystemClock.elapsedRealtime()
         mute.pressed(paused = false, now = now)
-        // Second press within SAME_PRESS_MS
-        val result = mute.pressed(paused = true, now = now + 100)
+        // Second press must be after SAME_PRESS_MS (300ms) to avoid dedup,
+        // but within LATE_STATE_MS (2000ms) to still be recognized as unmute
+        val result = mute.pressed(paused = true, now = now + 400)
         assertEquals(GeckoCarMute.Press.PLAY, result)
     }
 

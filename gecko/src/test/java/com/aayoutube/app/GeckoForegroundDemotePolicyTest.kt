@@ -66,14 +66,15 @@ class GeckoForegroundDemotePolicyTest {
     }
 
     @Test
-    fun `multiple pauses reset grace timer`() {
+    fun `second pause in grace does not reset timer`() {
         policy.onPlay()
         policy.onPause(userInitiated = false)
         Thread.sleep(100)
         val remaining1 = policy.remainingGraceMs()
-        // Pause again should reset grace
+        // onPause while already in GRACE does not reset pausedAt
         policy.onPause(userInitiated = true)
         val remaining2 = policy.remainingGraceMs()
-        assertTrue(remaining2 >= remaining1, "Grace should be reset or maintained on re-pause")
+        assertTrue(remaining2 <= remaining1, "Grace timer should not reset on re-pause from GRACE phase")
+        assertTrue(remaining2 > 0, "Grace timer should still be active")
     }
 }

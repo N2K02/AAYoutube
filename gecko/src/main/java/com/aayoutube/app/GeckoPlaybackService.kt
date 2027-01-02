@@ -90,7 +90,7 @@ class GeckoPlaybackService : MediaBrowserService() {
                     if(GeckoHost.hasMedia){ GeckoHost.play() }
                     else {
                         val lastId=GeckoLibrary.lastId; val lastSec=GeckoLibrary.lastSeconds
-                        if(!lastId.isNullOrEmpty() && GeckoHost.session!=null) GeckoHost.openSaved(lastId,lastSec)
+                        if(lastId.isNotEmpty() && GeckoHost.session!=null) GeckoHost.openSaved(lastId,lastSec)
                     }
                 }
                 override fun onPlayFromMediaId(mediaId:String?,extras:Bundle?){
@@ -262,7 +262,7 @@ class GeckoPlaybackService : MediaBrowserService() {
         saved.forEach{ entry->
             val desc=MediaDescription.Builder().setMediaId(entry.id).setTitle(entry.title).setSubtitle(entry.artist)
             val iconUrl=GeckoArtworkLoader.urlFor(entry.id)
-            if(iconUrl!=null) desc.setIconUri(Uri.parse(iconUrl))
+            if(iconUrl.isNotEmpty()) desc.setIconUri(Uri.parse(iconUrl))
             items.add(MediaBrowser.MediaItem(desc.build(),MediaBrowser.MediaItem.FLAG_PLAYABLE))
         }
         result.sendResult(items)
@@ -273,6 +273,7 @@ class GeckoPlaybackService : MediaBrowserService() {
         releaseWakeLock()
         carFocus.release("destroy")
         if(receiverRegistered){unregisterReceiver(noisy);receiverRegistered=false}
+        artworkLoader?.shutdown()
         if(instance===this){instance=null;if(GeckoHost.playing) GeckoHost.pause();getSystemService(NotificationManager::class.java).cancel(ID)}
         if(::controls.isInitialized){controls.isActive=false;controls.release()}
         super.onDestroy()
