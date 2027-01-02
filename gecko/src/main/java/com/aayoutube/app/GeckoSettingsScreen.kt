@@ -28,7 +28,7 @@ internal enum class GeckoSettingsPage(val key:String,val title:String,val sectio
     AUTO("Android Auto","Android Auto","Tools","Car media controls and compatibility"),
     LYRICS("Lyrics","Lyrics","Tools","Overlay and lyrics provider preferences"),
     BROWSER_DATA("Browser data","Browser data","App","Cache, cookies and YouTube sign-out"),
-    INFO("Info","Info","App","App version and embedded engine"),
+    INFO("Info","Info","App","Version, playback health and live decoder evidence"),
     UPDATES("About & updates","About & updates","App","Version, release channel and updates");
     companion object {
         fun fromKey(key:String)=if(key=="YouTube account")BROWSER_DATA else entries.firstOrNull{it.key==key}?:ROOT
@@ -159,12 +159,52 @@ private fun GeckoInfoPanel(){
         N2K02SettingsDivider()
         GeckoDetail("Browser architecture","Single Gecko engine; no Chromium fallback.")
     }
+    N2K02SettingsGroup("Playback"){
+        GeckoDetail("Playback state",if(GeckoHost.playing)"Playing" else if(GeckoHost.hasMedia)"Paused / not playing" else "No active media session")
+        N2K02SettingsDivider()
+        GeckoDetail("Background audio",if(GeckoHost.backgroundAudio)"Enabled" else "Disabled")
+        N2K02SettingsDivider()
+        GeckoDetail("Presentation",GeckoHost.diagnosticPresentation)
+        N2K02SettingsDivider()
+        GeckoDetail("Last media callback",GeckoHost.diagnosticLastMediaEvent)
+        N2K02SettingsDivider()
+        GeckoDetail("Last pause",GeckoHost.diagnosticLastPause)
+        N2K02SettingsDivider()
+        GeckoDetail("Pauses without app request", "${GeckoHost.diagnosticUnexpectedPauses} since process start · may include website controls")
+        N2K02SettingsDivider()
+        GeckoDetail("Latest page event",GeckoHost.diagnosticPageEvent)
+        N2K02SettingsDivider()
+        GeckoDetail("Playback speed","${GeckoHost.speed}×")
+    }
     N2K02SettingsGroup("Runtime"){
         GeckoDetail("Engine status",GeckoHost.status)
         N2K02SettingsDivider()
-        GeckoDetail("Thermal level",GeckoHost.thermalLevel.toString())
+        GeckoDetail("Session visibility",GeckoHost.diagnosticSession)
+        N2K02SettingsDivider()
+        GeckoDetail("Browser bridge",GeckoHost.diagnosticExtension)
+        N2K02SettingsDivider()
+        GeckoDetail("Media service",GeckoHost.diagnosticService)
+        N2K02SettingsDivider()
+        GeckoDetail("Thermal policy level","${GeckoHost.thermalLevel} / 3 (app policy)")
+    }
+    N2K02SettingsGroup("Decoder & playback clock"){
+        GeckoDetail("Hardware decoding","Requested · active hardware codec not verified")
         N2K02SettingsDivider()
         GeckoDetail("Decoder evidence",GeckoHost.evidence)
+        val sample=GeckoHost.decoderSample
+        N2K02SettingsDivider()
+        GeckoDetail("Counter source",when(sample?.kind){"gecko-decoded"->"Gecko decoded frames";"browser-total"->"Browser total frames (not decoder proof)";else->"No valid sample"})
+        if(sample!=null){
+            var now by remember(sample){mutableLongStateOf(android.os.SystemClock.elapsedRealtime())}
+            LaunchedEffect(sample){while(true){now=android.os.SystemClock.elapsedRealtime();kotlinx.coroutines.delay(2000)}}
+            val age=(now-sample.atMs).coerceAtLeast(0L)/1000
+            N2K02SettingsDivider()
+            GeckoDetail("Last measurement","${age}s ago · "+(if(sample.hidden)"document hidden" else "document visible")+(if(age>30)" · stale" else ""))
+            N2K02SettingsDivider()
+            GeckoDetail("Playback clock","${sample.advanceMs} ms advanced in ${sample.elapsedMs} ms")
+            N2K02SettingsDivider()
+            GeckoDetail("Frame counter delta","${sample.frames} frames during that sample")
+        }
     }
 }
 @Composable

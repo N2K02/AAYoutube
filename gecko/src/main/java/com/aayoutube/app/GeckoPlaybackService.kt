@@ -56,11 +56,11 @@ class GeckoPlaybackService : MediaBrowserService() {
         if(attached){stopping=false;carFocus.keep();if(GeckoHost.playing)refresh()}
         else{carFocus.release("car_detached");carMute.over(SystemClock.elapsedRealtime());if(!GeckoHost.playing&&hadPlayback)refresh()}
     }
-    private val demote=Runnable { if(!GeckoHost.playing&&!carAttached&&foreground&&!demotePolicy.shouldBeForeground(false,carAttached)){stopForeground(STOP_FOREGROUND_DETACH);foreground=false} }
+    private val demote=Runnable { if(!GeckoHost.playing&&!carAttached&&foreground&&!demotePolicy.shouldBeForeground(false,carAttached)){stopForeground(STOP_FOREGROUND_DETACH);foreground=false;GeckoHost.serviceDiagnostic("Running (not foreground)")} }
     private val idle=Runnable { if(!GeckoHost.playing && !carAttached) finishPlayback() }
     private val noisy=object:BroadcastReceiver(){
         override fun onReceive(context:Context?,intent:Intent?){
-            if(intent?.action==AudioManager.ACTION_AUDIO_BECOMING_NOISY && GeckoHost.playing) GeckoHost.pause()
+            if(intent?.action==AudioManager.ACTION_AUDIO_BECOMING_NOISY && GeckoHost.playing) GeckoHost.pause("audio output disconnected")
         }
     }
     private fun acquireWakeLock(){
@@ -73,7 +73,7 @@ class GeckoPlaybackService : MediaBrowserService() {
     }
     private fun releaseWakeLock(){ wakeLock?.takeIf{it.isHeld}?.release() }
     override fun onCreate() {
-        super.onCreate(); instance=this;carAttached=GeckoHost.carShown
+        super.onCreate(); instance=this;carAttached=GeckoHost.carShown;GeckoHost.serviceDiagnostic("Running (not foreground)")
         GeckoLibrary.init(this)
         carFocus=GeckoCarFocus(handler){ getSystemService(AudioManager::class.java) }
         artworkLoader=GeckoArtworkLoader(256){ handler.post{refresh()} }
@@ -103,7 +103,7 @@ class GeckoPlaybackService : MediaBrowserService() {
                 override fun onPause(){
                     val press=carMute.pressed(paused=false,now=SystemClock.elapsedRealtime())
                     if(press==GeckoCarMute.Press.PLAY){ GeckoHost.play(); return }
-                    GeckoHost.pause()
+                    GeckoHost.pause("Android media controller")
                     if(carAttached) carFocus.keep()
                 }
                 override fun onStop()=GeckoHost.stopPlayback()
@@ -207,10 +207,10 @@ class GeckoPlaybackService : MediaBrowserService() {
         val now=SystemClock.elapsedRealtime()
         pauseDeadline=GeckoPolicy.pausedDeadline(playing,pauseDeadline,now)
         try {
-            if(playing || requireForeground){if(!foreground||lastNotice!=key||requireForeground){startForeground(ID,notification);foreground=true}}
+            if(playing || requireForeground){if(!foreground||lastNotice!=key||requireForeground){startForeground(ID,notification);foreground=true;GeckoHost.serviceDiagnostic("Foreground")}}
             if(!playing){
                 val graceMs=demotePolicy.remainingGraceMs()
-                if(foreground && !carAttached && !demotePolicy.shouldBeForeground(false,carAttached))handler.postDelayed(demote,graceMs.coerceAtLeast(500L))
+                if(foreground && !carAttached)handler.postDelayed(demote,graceMs.coerceAtLeast(1L))
                 if(lastNotice!=key)getSystemService(NotificationManager::class.java).notify(ID,notification)
                 if(!carAttached){
                     val remaining=(pauseDeadline-SystemClock.elapsedRealtime()).coerceAtLeast(0L)
@@ -218,7 +218,7 @@ class GeckoPlaybackService : MediaBrowserService() {
                 }
             }
             lastNotice=key
-        } catch(e:RuntimeException){android.util.Log.w("GeckoMedia","notification update failed: "+e.javaClass.simpleName);if(!foreground){GeckoHost.pause();finishPlayback()}}
+        } catch(e:RuntimeException){android.util.Log.w("GeckoMedia","notification update failed: "+e.javaClass.simpleName);if(!foreground){GeckoHost.pause("foreground notification failure");finishPlayback()}}
     }
     internal fun finishPlayback(){
         handler.removeCallbacks(idle)
@@ -228,7 +228,7 @@ class GeckoPlaybackService : MediaBrowserService() {
         carMute.over(SystemClock.elapsedRealtime())
         demotePolicy.onFinish()
         stopping=true;pauseDeadline=-1L;hadPlayback=false;lastNotice=null;lastState=null;lastMetadata=null
-        stopForeground(STOP_FOREGROUND_REMOVE);foreground=false
+        stopForeground(STOP_FOREGROUND_REMOVE);foreground=false;GeckoHost.serviceDiagnostic("Stopping")
         getSystemService(NotificationManager::class.java).cancel(ID)
         stopSelf()
     }
@@ -274,7 +274,7 @@ class GeckoPlaybackService : MediaBrowserService() {
         carFocus.release("destroy")
         if(receiverRegistered){unregisterReceiver(noisy);receiverRegistered=false}
         artworkLoader?.shutdown()
-        if(instance===this){instance=null;if(GeckoHost.playing) GeckoHost.pause();getSystemService(NotificationManager::class.java).cancel(ID)}
+        if(instance===this){instance=null;GeckoHost.serviceDiagnostic("Not running");if(GeckoHost.playing) GeckoHost.pause("media service destroyed");getSystemService(NotificationManager::class.java).cancel(ID)}
         if(::controls.isInitialized){controls.isActive=false;controls.release()}
         super.onDestroy()
     }
