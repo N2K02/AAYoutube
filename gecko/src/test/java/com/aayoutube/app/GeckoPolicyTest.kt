@@ -62,6 +62,16 @@ class GeckoPolicyTest {
         assertFalse(GeckoPolicy.songReduction(true,true,true,true,true,7999))
         assertFalse(GeckoPolicy.songReduction(false,true,true,true,true,9000))
     }
+    @Test fun floatingMenuOnEveryBrowserPage(){
+        // Home, search, accounts and videos all use the same browser tab.
+        // No video id, media session or extension message is needed.
+        for(started in listOf(false,true)) for(settings in listOf(false,true)) for(pip in listOf(false,true)){
+            assertEquals(started&&!settings&&!pip,GeckoPolicy.floatingMenuAllowed(started,settings,pip))
+        }
+        assertTrue(GeckoPolicy.floatingMenuAllowed(true,false,false))
+        assertFalse(GeckoPolicy.floatingMenuAllowed(true,true,false))
+        assertFalse(GeckoPolicy.floatingMenuAllowed(true,false,true))
+    }
     @Test fun proof(){
         assertEquals("zero-browser-frames-unverified",GeckoPolicy.evidence(30000,30000,0,1.0,true,false))
         assertEquals("zero-frames-observed",GeckoPolicy.evidence(30000,30000,0,1.0,true))

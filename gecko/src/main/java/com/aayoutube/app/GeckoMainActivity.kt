@@ -57,7 +57,7 @@ class GeckoMainActivity : ComponentActivity() {
     private var railEpoch by mutableIntStateOf(0)
     private fun revealRail(){railVisible=true;railEpoch++}
     override fun dispatchTouchEvent(event:MotionEvent):Boolean {
-        if((event.actionMasked==MotionEvent.ACTION_DOWN||event.actionMasked==MotionEvent.ACTION_UP) && !settings && !pip) revealRail()
+        if((event.actionMasked==MotionEvent.ACTION_DOWN||event.actionMasked==MotionEvent.ACTION_UP) && GeckoPolicy.floatingMenuAllowed(started,settings,pip)) revealRail()
         return super.dispatchTouchEvent(event)
     }
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -78,16 +78,18 @@ class GeckoMainActivity : ComponentActivity() {
                 if(GeckoHost.fullscreen&&!settings&&!pip)bars.hide(WindowInsetsCompat.Type.systemBars()) else bars.show(WindowInsetsCompat.Type.systemBars())
             }
             BackHandler(enabled=!pip) { if(settings&&subpage.isNotEmpty())subpage="" else if(settings)changeSettings(false) else GeckoHost.back() }
-            val watch= !settings && (GeckoHost.watchSelected || GeckoHost.videoId.isNotEmpty() || GeckoHost.fullscreen)
-            LaunchedEffect(watch,started,pip){if(watch && started && !pip)revealRail()}
-            LaunchedEffect(watch,started,pip,railEpoch,railVisible,GeckoPreferences.menuTimeout){
+            // Legacy Tab.Watch is the entire browser (home/search/watch/account), not
+            // a detected video. The menu must work even if the extension is unavailable.
+            val railAllowed=GeckoPolicy.floatingMenuAllowed(started,settings,pip)
+            LaunchedEffect(railAllowed){if(railAllowed)revealRail()}
+            LaunchedEffect(railAllowed,railEpoch,railVisible,GeckoPreferences.menuTimeout){
                 val timeout=GeckoPolicy.menuTimeoutMs(GeckoPreferences.menuTimeout)
-                if(watch&&started&&!pip&&railVisible&&timeout>0L){delay(timeout);railVisible=false}
+                if(railAllowed&&railVisible&&timeout>0L){delay(timeout);railVisible=false}
             }
             Surface(Modifier.fillMaxSize()) {
                 val immersive=GeckoHost.fullscreen&&!settings
                 Column(if(pip||immersive) Modifier.fillMaxSize() else Modifier.fillMaxSize().safeDrawingPadding()) {
-                    if(!pip&&!immersive&&!watch) {
+                    if(settings&&!pip) {
                     Row(Modifier.fillMaxWidth().padding(12.dp),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
                         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                             if(settings&&subpage.isNotEmpty())IconButton(onClick={subpage=""}){Icon(Icons.AutoMirrored.Filled.ArrowBack,"Back")}
@@ -142,7 +144,7 @@ class GeckoMainActivity : ComponentActivity() {
                         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()){
                             AndroidView(factory={browser},modifier=Modifier.fillMaxSize())
                             if(started&&!pip)GeckoLyricsOverlay(Modifier.align(Alignment.BottomCenter))
-                            if(watch&&started&&!pip&&railVisible){
+                            if(railAllowed&&railVisible){
                                 GeckoFloatingRail(maxWidth,maxHeight,onActivity=::revealRail,
                                     onSettings={changeSettings(true)},onQuit={GeckoHost.quit();finishAndRemoveTask()},onPip=if(pipSupported) ::enterPip else null)
                             }
